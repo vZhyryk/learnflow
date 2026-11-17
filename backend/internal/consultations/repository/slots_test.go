@@ -118,14 +118,45 @@ func TestGetAvailableSlotsRows(t *testing.T) {
 
 func TestGetAllSlots(t *testing.T) {
 	Convey("Given a consultations repository", t, func() {
+		var queryErr error
 		var rows *testutil.MockRows
 		var gotArgs []any
 		repo := newTestRepo(&testutil.MockQueryRunner{
 			QueryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row { return countRow(2) },
 			QueryFn: func(_ context.Context, _ string, args ...any) (pgx.Rows, error) {
 				gotArgs = args
+				if queryErr != nil {
+					return nil, queryErr
+				}
 				return rows, nil
 			},
+		})
+
+		Convey("When the query fails", func() {
+			queryErr = testutil.ErrDBUnexpected
+
+			_, _, err := repo.GetAllSlots(context.Background(), rangeFrom, rangeTo, nil)
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "repository.GetAllSlots")
+		})
+
+		Convey("When a row fails to scan", func() {
+			rows = &testutil.MockRows{Rows: []*testutil.MockRow{{ScanFn: func(_ ...any) error { return testutil.ErrDBUnexpected }}}}
+
+			_, _, err := repo.GetAllSlots(context.Background(), rangeFrom, rangeTo, nil)
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "scan")
+		})
+
+		Convey("When rows.Err() reports a failure", func() {
+			rows = &testutil.MockRows{RowsErr: testutil.ErrDBUnexpected}
+
+			_, _, err := repo.GetAllSlots(context.Background(), rangeFrom, rangeTo, nil)
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "rows")
 		})
 
 		Convey("When a booked slot has a holder, the booking is set; a free slot has none", func() {
@@ -173,6 +204,24 @@ func TestGetSlotsByIDsForUpdate(t *testing.T) {
 
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "repository.GetSlotsByIDsForUpdate")
+		})
+
+		Convey("When a row fails to scan", func() {
+			rows = &testutil.MockRows{Rows: []*testutil.MockRow{{ScanFn: func(_ ...any) error { return testutil.ErrDBUnexpected }}}}
+
+			_, err := repo.GetSlotsByIDsForUpdate(context.Background(), ids)
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "scan")
+		})
+
+		Convey("When rows.Err() reports a failure", func() {
+			rows = &testutil.MockRows{RowsErr: testutil.ErrDBUnexpected}
+
+			_, err := repo.GetSlotsByIDsForUpdate(context.Background(), ids)
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "rows")
 		})
 
 		Convey("When slots are found, ids are passed as one array arg and the rows are locked", func() {
@@ -351,6 +400,15 @@ func TestGetConsultants(t *testing.T) {
 
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "scan")
+		})
+
+		Convey("When rows.Err() reports a failure", func() {
+			rows = &testutil.MockRows{RowsErr: testutil.ErrDBUnexpected}
+
+			_, err := repo.GetConsultants(context.Background())
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "rows")
 		})
 
 		Convey("When consultants are found, only live active admins are queried", func() {

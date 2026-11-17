@@ -33,7 +33,7 @@ func parseSlotQuery(r *http.Request) (consultationsdomain.SlotRange, *string, er
 func (h *Handler) getAvailableSlots(w http.ResponseWriter, r *http.Request) {
 	slotRange, consultantID, err := parseSlotQuery(r)
 	if err != nil {
-		h.handleErrorResponse(w, r, err)
+		h.handleBadRequest(w, r, err)
 		return
 	}
 
@@ -49,7 +49,7 @@ func (h *Handler) getAvailableSlots(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) getAllSlots(w http.ResponseWriter, r *http.Request) {
 	slotRange, consultantID, err := parseSlotQuery(r)
 	if err != nil {
-		h.handleErrorResponse(w, r, err)
+		h.handleBadRequest(w, r, err)
 		return
 	}
 
@@ -91,7 +91,11 @@ func (h *Handler) getConsultants(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) writeJSON(w http.ResponseWriter, r *http.Request, body helpers.Envelope) {
-	if err := helpers.WriteJSON(w, http.StatusOK, body, nil); err != nil {
+	h.writeJSONStatus(w, r, http.StatusOK, body)
+}
+
+func (h *Handler) writeJSONStatus(w http.ResponseWriter, r *http.Request, status int, body helpers.Envelope) {
+	if err := helpers.WriteJSON(w, status, body, nil); err != nil {
 		h.jsonLogger.Error(err, map[string]any{"path": r.URL.Path})
 	}
 }

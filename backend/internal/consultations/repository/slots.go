@@ -2,10 +2,13 @@ package consultationsrepository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	"learnflow_backend/internal/shared/repository"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // GetAvailableSlots returns the free slots with from <= date <= to, ordered by date and start time, with their count.
@@ -70,4 +73,46 @@ func (rep *Repository) CreateSlotsIfMissing(ctx context.Context, consultantID st
 func (rep *Repository) GetConsultants(ctx context.Context) ([]*consultationsdomain.Consultant, error) {
 	return repository.GetAndParseListWithArgs(ctx, &rep.BaseRepository,
 		getConsultantsSQL, "GetConsultants", nil, scanConsultant, nil)
+}
+
+// GetSlotByID returns the slot or ErrSlotNotFound.
+func (rep *Repository) GetSlotByID(ctx context.Context, id string) (*consultationsdomain.Slot, error) {
+	slot, err := scanSlot(rep.QueryRunner(ctx).QueryRow(ctx, getSlotByIDSQL, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, consultationsdomain.ErrSlotNotFound
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("repository.GetSlotByID: %w", err)
+	}
+
+	return slot, nil
+}
+
+// ScheduleBookSlot books an available slot; it returns ErrSlotNotAvailable when the slot is not available any more.
+func (rep *Repository) ScheduleBookSlot(ctx context.Context, id, updatedBy string) error {
+	tag, err := rep.QueryRunner(ctx).Exec(ctx, scheduleBookSlotSQL, id, updatedBy)
+	if err != nil {
+		return fmt.Errorf("repository.ScheduleBookSlot: %w", err)
+	}
+
+	if tag.RowsAffected() == 0 {
+		return consultationsdomain.ErrSlotNotAvailable
+	}
+
+	return nil
+}
+
+// FreeSlot makes a booked slot available again; it returns ErrSlotNotAvailable when the slot is not booked.
+func (rep *Repository) FreeSlot(ctx context.Context, id, updatedBy string) error {
+	tag, err := rep.QueryRunner(ctx).Exec(ctx, freeSlotSQL, id, updatedBy)
+	if err != nil {
+		return fmt.Errorf("repository.FreeSlot: %w", err)
+	}
+
+	if tag.RowsAffected() == 0 {
+		return consultationsdomain.ErrSlotNotAvailable
+	}
+
+	return nil
 }

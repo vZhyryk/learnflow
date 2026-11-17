@@ -11,7 +11,7 @@
 --         notifications, announcements, activity_log, event_outbox, failed_jobs,
 --         admin_actions, support_chats, support_messages,
 --         account_recovery_tokens, articles, gift_coupons, user_sessions
--- Synced through: migration 000018
+-- Synced through: migration 000019
 
 -- Index naming convention: idx_{table}_{col1}_{col2}[_{qualifier}]
 --   qualifier = domain condition key: active, available, booked, pending, open, unread, unresolved, unused
@@ -27,7 +27,7 @@ CREATE TABLE users (
     email               varchar(254)    NOT NULL,
     password_hash       varchar(60)     NOT NULL,
     role                text            NOT NULL CONSTRAINT users_role_check   CHECK (role IN ('user', 'subadmin', 'admin')),
-    status              text            NOT NULL CONSTRAINT users_status_check CHECK (status IN ('active', 'blocked', 'pending_verification', 'deleted')),
+    status              text            NOT NULL DEFAULT 'pending_verification' CONSTRAINT users_status_check CHECK (status IN ('active', 'blocked', 'pending_verification', 'deleted')),
     email_verified_at   timestamptz,
     last_login_at       timestamptz,
     deleted_at          timestamptz,
@@ -513,7 +513,7 @@ CREATE TABLE consultation_slots (
     consultant_id      uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     date               date        NOT NULL,
     start_time         time        NOT NULL,
-    duration_minutes   integer     NOT NULL CONSTRAINT consultation_slots_duration_positive CHECK (duration_minutes > 0),
+    duration_minutes   integer     NOT NULL CONSTRAINT consultation_slots_duration_minutes_check CHECK (duration_minutes > 0),
     status             text        NOT NULL DEFAULT 'available' CONSTRAINT consultation_slots_status_check CHECK (status IN ('available', 'booked', 'blocked')),
     updated_by         uuid        REFERENCES users(id) ON DELETE RESTRICT,
     created_at         timestamptz NOT NULL DEFAULT now(),
@@ -532,22 +532,15 @@ CREATE TABLE consultation_briefs (
     id            uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id       uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     slot_id       uuid        NOT NULL REFERENCES consultation_slots(id) ON DELETE RESTRICT,
-    goal_type     text        CONSTRAINT consultation_briefs_goal_type_check CHECK (goal_type IN ('bring_partner_back', 'recover_after_breakup', 'improve_good_relationship', 'recover_problematic_relationship', 'improve_meeting_skills', 'find_good_partner_skills', 'analyze_situation', 'check_partner')),
-    goal          text,
-    context       text,
+    goal_type     text        NOT NULL CONSTRAINT consultation_briefs_goal_type_check CHECK (goal_type IN ('bring_partner_back', 'recover_after_breakup', 'improve_good_relationship', 'recover_problematic_relationship', 'improve_meeting_skills', 'find_good_partner_skills', 'analyze_situation', 'check_partner')),
+    goal          text        NOT NULL,
+    context       text        NOT NULL,
     review_notes  text,
-    metadata_json jsonb,
-    status        text        NOT NULL CONSTRAINT consultation_briefs_status_check CHECK (status IN ('submitted', 'processing', 'booked', 'failed')),
-    submitted_at  timestamptz NOT NULL DEFAULT now(),
     created_at    timestamptz NOT NULL DEFAULT now(),
-    updated_at    timestamptz NOT NULL DEFAULT now(),
-    deleted_at    timestamptz
+    updated_at    timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX idx_consultation_briefs_user_id ON consultation_briefs(user_id);
-CREATE INDEX idx_consultation_briefs_status  ON consultation_briefs(status) WHERE deleted_at IS NULL;
-CREATE UNIQUE INDEX idx_consultation_briefs_slot_id_active_unique
-    ON consultation_briefs(slot_id) WHERE deleted_at IS NULL AND status <> 'failed';
 
 CREATE TABLE consultation_bookings (
     id                          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -555,26 +548,28 @@ CREATE TABLE consultation_bookings (
     user_id                     uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     slot_id                     uuid        NOT NULL REFERENCES consultation_slots(id) ON DELETE RESTRICT,
     payment_id                  uuid        REFERENCES payments(id) ON DELETE RESTRICT,
-    status                      text        NOT NULL CONSTRAINT consultation_bookings_status_check CHECK (status IN ('created', 'confirmed', 'cancelled', 'rescheduled', 'completed')),
-    -- Snapshot of the slot datetime at booking time; preserved across reschedules for history
-    scheduled_at                timestamptz,
+    status                      text        NOT NULL DEFAULT 'created' CONSTRAINT consultation_bookings_status_check CHECK (status IN ('created', 'confirmed', 'cancelled', 'completed', 'no_show')),
+    -- Snapshot of the slot datetime; overwritten when the booking is moved to another slot
+    scheduled_at                timestamptz NOT NULL,
     confirmed_at                timestamptz,
     cancelled_at                timestamptz,
     completed_at                timestamptz,
-    rescheduled_from_booking_id uuid        REFERENCES consultation_bookings(id),
     handled_by_user_id          uuid        REFERENCES users(id) ON DELETE RESTRICT,
     notes                       text,
     created_at                  timestamptz NOT NULL DEFAULT now(),
-    updated_at                  timestamptz NOT NULL DEFAULT now(),
-    deleted_at                  timestamptz
+    updated_at                  timestamptz NOT NULL DEFAULT now()
 );
 
--- One original booking per brief; reschedules create new rows with rescheduled_from_booking_id set
+-- One booking per brief; a reschedule moves the same booking to another slot
 CREATE UNIQUE INDEX idx_consultation_bookings_brief_id_unique
-    ON consultation_bookings(brief_id) WHERE rescheduled_from_booking_id IS NULL;
+    ON consultation_bookings(brief_id);
 
-CREATE INDEX idx_consultation_bookings_brief_id       ON consultation_bookings(brief_id);
+-- A slot holds at most one live booking
+CREATE UNIQUE INDEX idx_consultation_bookings_slot_id_active_unique
+    ON consultation_bookings(slot_id) WHERE status IN ('created', 'confirmed');
+
 CREATE INDEX idx_consultation_bookings_slot_id        ON consultation_bookings(slot_id);
+CREATE INDEX idx_consultation_bookings_handled_by_user_id ON consultation_bookings(handled_by_user_id);
 CREATE INDEX idx_consultation_bookings_user_id_status ON consultation_bookings(user_id, status);
 CREATE INDEX idx_consultation_bookings_scheduled_at
     ON consultation_bookings(scheduled_at) WHERE scheduled_at IS NOT NULL;
@@ -789,8 +784,8 @@ CREATE INDEX idx_failed_jobs_failed_at_unresolved
 CREATE TABLE admin_actions (
     id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     admin_user_id   uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    action_type     text        NOT NULL CONSTRAINT admin_actions_action_type_check CHECK (action_type IN ('confirm_booking', 'cancel_booking', 'grant_item_access', 'issue_refund', 'record_expense', 'block_user', 'unblock_user', 'reschedule_booking', 'close_support_chat', 'assign_subadmin', 'revoke_subadmin', 'delete_user', 'create_gift_coupon', 'revoke_gift_coupon', 'publish_item', 'delete_item', 'archive_item', 'create_item', 'update_item', 'approve_item', 'restore_user')),
-    target_type     text        NOT NULL CONSTRAINT admin_actions_target_type_check CHECK (target_type IN ('user', 'booking', 'course', 'failed_job', 'payment', 'support_chat', 'review', 'announcement', 'article', 'gift_coupon', 'content_item', 'expense', 'consultation_slot')),
+    action_type     text        NOT NULL CONSTRAINT admin_actions_action_type_check CHECK (action_type IN ('confirm_booking', 'cancel_booking', 'complete_booking', 'grant_item_access', 'issue_refund', 'record_expense', 'block_user', 'unblock_user', 'reschedule_booking', 'close_support_chat', 'assign_subadmin', 'revoke_subadmin', 'delete_user', 'create_gift_coupon', 'revoke_gift_coupon', 'publish_item', 'delete_item', 'archive_item', 'create_item', 'update_item', 'approve_item', 'restore_user', 'add_notes', 'set_no_show')),
+    target_type     text        NOT NULL CONSTRAINT admin_actions_target_type_check CHECK (target_type IN ('user', 'booking', 'brief', 'course', 'failed_job', 'payment', 'support_chat', 'review', 'announcement', 'article', 'gift_coupon', 'content_item', 'expense', 'consultation_slot')),
     target_id       uuid        NOT NULL,
     details_json    jsonb,
     created_at      timestamptz NOT NULL DEFAULT now()

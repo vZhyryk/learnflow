@@ -244,3 +244,26 @@ func TestParseSlotScheduleInvalid(t *testing.T) {
 		}
 	})
 }
+
+func TestSlotStartsAt(t *testing.T) {
+	Convey("Given a slot on a date at a start time", t, func() {
+		warsaw, err := time.LoadLocation(consultationsdomain.SlotTimeZone)
+		So(err, ShouldBeNil)
+		slot := &consultationsdomain.Slot{Date: time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), StartTime: "09:30"}
+
+		Convey("When the start time is valid, it is combined with the date in the given zone", func() {
+			startsAt, err := slot.StartsAt(warsaw)
+
+			So(err, ShouldBeNil)
+			So(startsAt, ShouldEqual, time.Date(2026, 11, 2, 9, 30, 0, 0, warsaw))
+			So(startsAt.Location(), ShouldEqual, warsaw)
+		})
+
+		Convey("When the start time is malformed", func() {
+			slot.StartTime = "09:30:00"
+			_, err := slot.StartsAt(warsaw)
+
+			So(err, ShouldNotBeNil)
+		})
+	})
+}

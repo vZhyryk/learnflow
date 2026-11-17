@@ -11,7 +11,7 @@ import (
 	"github.com/justinas/alice"
 )
 
-// RegisterConsultationsRoutes registers the consultations routes: userChain for clients, adminChain for admins.
-func RegisterConsultationsRoutes(mux *http.ServeMux, svc consultationsdomain.Service, userChain, adminChain alice.Chain, jsonLogger *logger.Logger) {
-	consultationshttp.NewHTTPHandler(svc, jsonLogger).RegisterRoutes(mux, userChain, adminChain)
+// RegisterConsultationsRoutes registers the consultations routes: userChain for clients, adminChain for admins and subadmins, onlyAdminChain for admin-only actions.
+func RegisterConsultationsRoutes(mux *http.ServeMux, svc consultationsdomain.Service, userChain, adminChain, onlyAdminChain alice.Chain, jsonLogger *logger.Logger) {
+	consultationshttp.NewHTTPHandler(svc, jsonLogger).RegisterRoutes(mux, userChain, adminChain, onlyAdminChain)
 }

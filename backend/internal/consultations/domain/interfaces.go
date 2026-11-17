@@ -3,6 +3,7 @@ package consultationsdomain
 import (
 	"context"
 	auditdomain "learnflow_backend/internal/audit/domain"
+	"learnflow_backend/internal/shared/pagination"
 	"time"
 )
 
@@ -27,6 +28,9 @@ type SlotRepository interface {
 	CreateSlotsIfMissing(ctx context.Context, consultantID string, dates []time.Time, starts []string, durationMinutes int) error
 	// GetConsultants returns the active admins, who conduct consultations.
 	GetConsultants(ctx context.Context) ([]*Consultant, error)
+	GetSlotByID(ctx context.Context, id string) (*Slot, error)
+	ScheduleBookSlot(ctx context.Context, id string, updatedBy string) error
+	FreeSlot(ctx context.Context, id, updatedBy string) error
 }
 
 // Service is the consultations use-case layer.
@@ -36,4 +40,42 @@ type Service interface {
 	UpdateSlots(ctx context.Context, req UpdateSlotsRequest) (*UpdateSlotsResult, error)
 	GenerateSlots(ctx context.Context) error
 	GetConsultants(ctx context.Context) ([]*Consultant, error)
+	UpdateContextBrief(ctx context.Context, req UpdateBriefContextRequest) error
+	AddNotesToBrief(ctx context.Context, req AddBriefNotesRequest) error
+	CreateBooking(ctx context.Context, req CreateBookingRequest) (id string, err error)
+	RescheduleBooking(ctx context.Context, req RescheduleBookingRequest) error
+	ConfirmBooking(ctx context.Context, id, handledBy string) error
+	CancelBookingByUser(ctx context.Context, id, userID string) error
+	CancelBookingByAdmin(ctx context.Context, id, adminID string) error
+	CompleteBooking(ctx context.Context, id, handledBy string) error
+	GetUserBookings(ctx context.Context, userID string, params pagination.Params) ([]*UserBooking, int, error)
+	GetAdminBookings(ctx context.Context, filters GetAdminBookingFilters, params pagination.Params) ([]*AdminBooking, int, error)
+	AddNotesToBooking(ctx context.Context, req AddBookingNotesRequest) error
+	SetNoShowBooking(ctx context.Context, id, adminID string) error
+}
+
+// BriefRepository persists consultation briefs.
+type BriefRepository interface {
+	CreateBrief(ctx context.Context, brief *Brief) (*Brief, error)
+	UpdateContextBrief(ctx context.Context, brief Brief) error
+	UpdateSlotBrief(ctx context.Context, briefID, userID, slotID string) error
+	AddNotesToBrief(ctx context.Context, notes, id string) error
+	GetBriefByID(ctx context.Context, briefID string) (*Brief, error)
+}
+
+// BookingRepository persists consultation bookings.
+type BookingRepository interface {
+	CreateBooking(ctx context.Context, booking *Booking) (*Booking, error)
+	UpdateBookingSlot(ctx context.Context, id, slotID string, scheduledAt time.Time) error
+	ConfirmBooking(ctx context.Context, id, handledBy string) error
+	CancelBookingByUser(ctx context.Context, id, userID string) error
+	CancelBookingByAdmin(ctx context.Context, id, adminID string) error
+	CompleteBooking(ctx context.Context, id, handledBy string) error
+	GetUserBookings(ctx context.Context, userID string, params pagination.Params) ([]*UserBooking, int, error)
+	GetAdminBookings(ctx context.Context, filters GetAdminBookingFilters, params pagination.Params) ([]*AdminBooking, int, error)
+	AddNotesToBooking(ctx context.Context, notes, id string) error
+	GetBookingByIDByUser(ctx context.Context, id, userID string) (*Booking, error)
+	GetBookingByIDByAdmin(ctx context.Context, id string) (*Booking, error)
+	GetBookingByBriefID(ctx context.Context, briefID string) (*Booking, error)
+	SetNoShowBooking(ctx context.Context, id, adminID string) error
 }

@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Repository implements consultationsdomain.SlotRepository over PostgreSQL.
+// Repository implements the slot, brief and booking repositories of consultationsdomain over PostgreSQL.
 type Repository struct {
 	repository.BaseRepository
 }
@@ -18,5 +18,7 @@ func NewRepository(pool *pgxpool.Pool) *Repository {
 }
 
 var (
-	_ consultationsdomain.SlotRepository = (*Repository)(nil)
+	_ consultationsdomain.SlotRepository    = (*Repository)(nil)
+	_ consultationsdomain.BriefRepository   = (*Repository)(nil)
+	_ consultationsdomain.BookingRepository = (*Repository)(nil)
 )

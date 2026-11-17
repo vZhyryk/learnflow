@@ -41,9 +41,8 @@ const (
 
 // Date and clock layouts used by the slots API.
 const (
-	slotDateLayout     = "2006-01-02"
-	SlotTimeLayout     = "15:04"
-	SlotDateTimeLayout = "2006-01-02:15:04"
+	slotDateLayout = "2006-01-02"
+	SlotTimeLayout = "15:04"
 )
 
 // IsValid reports whether the status is one of the known slot statuses.
@@ -67,8 +66,18 @@ type Slot struct {
 	UpdatedBy       *string    `json:"updated_by"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
-	// Booking is set only in the admin calendar, for slots held by a brief.
+	// Booking is set only in the admin calendar, for slots held by a live booking.
 	Booking *SlotBooking `json:"booking,omitempty"`
+}
+
+// StartsAt returns the moment the slot starts, in loc.
+func (s *Slot) StartsAt(loc *time.Location) (time.Time, error) {
+	clock, err := time.Parse("15:04", s.StartTime)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("slot.StartsAt: %w", err)
+	}
+
+	return time.Date(s.Date.Year(), s.Date.Month(), s.Date.Day(), clock.Hour(), clock.Minute(), 0, 0, loc), nil
 }
 
 // PublicSlot is what a user sees when browsing free slots.
@@ -90,7 +99,7 @@ type Consultant struct {
 	Bio       string `json:"bio"`
 }
 
-// SlotBooking identifies who holds a booked slot, for the admin calendar.
+// SlotBooking identifies the brief and the client of the live booking that holds a slot, for the admin calendar.
 type SlotBooking struct {
 	BriefID string `json:"brief_id"`
 	UserID  string `json:"user_id"`

@@ -24,9 +24,23 @@ func NewHTTPHandler(svc consultationsdomain.Service, jsonLogger *logger.Logger) 
 }
 
 // RegisterRoutes registers all consultations HTTP routes on the given mux.
-func (h *Handler) RegisterRoutes(mux *http.ServeMux, staticChain, adminChain alice.Chain) {
+func (h *Handler) RegisterRoutes(mux *http.ServeMux, staticChain, adminChain, onlyAdminChain alice.Chain) {
 	mux.Handle("GET /v1/consultations/consultants", staticChain.ThenFunc(h.getConsultants))
 	mux.Handle("GET /v1/consultations/slots", staticChain.ThenFunc(h.getAvailableSlots))
 	mux.Handle("GET /v1/admin/consultations/slots", adminChain.ThenFunc(h.getAllSlots))
 	mux.Handle("PATCH /v1/admin/consultations/slots", adminChain.ThenFunc(h.updateSlots))
+
+	mux.Handle("PATCH /v1/consultations/briefs/{id}", staticChain.ThenFunc(h.updateBrief))
+	mux.Handle("POST /v1/admin/consultations/briefs/{id}/notes", adminChain.ThenFunc(h.addNotesToBrief))
+
+	mux.Handle("POST /v1/consultations/bookings", staticChain.ThenFunc(h.createBooking))
+	mux.Handle("PATCH /v1/consultations/bookings/{id}", staticChain.ThenFunc(h.rescheduleBooking))
+	mux.Handle("PUT /v1/consultations/bookings/{id}/confirm", onlyAdminChain.ThenFunc(h.confirmBooking))
+	mux.Handle("PUT /v1/consultations/bookings/{id}/cancel", staticChain.ThenFunc(h.cancelBookingByUser))
+	mux.Handle("PUT /v1/admin/consultations/bookings/{id}/cancel", adminChain.ThenFunc(h.cancelBookingByAdmin))
+	mux.Handle("PUT /v1/consultations/bookings/{id}/complete", onlyAdminChain.ThenFunc(h.completeBooking))
+	mux.Handle("PUT /v1/consultations/bookings/{id}/no_show", onlyAdminChain.ThenFunc(h.setNoShowBooking))
+	mux.Handle("GET /v1/consultations/bookings", staticChain.ThenFunc(h.getUserBookings))
+	mux.Handle("POST /v1/admin/consultations/bookings", adminChain.ThenFunc(h.getAdminBookings))
+	mux.Handle("POST /v1/admin/consultations/bookings/{id}/notes", adminChain.ThenFunc(h.addNotesToBooking))
 }

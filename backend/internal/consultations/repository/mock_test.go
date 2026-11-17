@@ -1,11 +1,12 @@
 package consultationsrepository
 
 import (
+	"strconv"
+	"time"
+
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	"learnflow_backend/internal/shared/repository"
 	"learnflow_backend/internal/shared/testutil"
-	"strconv"
-	"time"
 )
 
 func newTestRepo(runner *testutil.MockQueryRunner) *Repository {

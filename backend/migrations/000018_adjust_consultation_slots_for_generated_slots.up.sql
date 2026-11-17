@@ -1,3 +1,7 @@
+-- Exception to the non-breaking rule (db-conventions.md): consultation_slots and consultation_briefs are new,
+-- unreleased feature tables with no rows, so ADD COLUMN consultant_id uuid NOT NULL needs no DEFAULT or backfill (it would
+-- fail on a non-empty table), and the unique index is created in this multi-statement file instead of a separate
+-- CREATE INDEX CONCURRENTLY migration. The CHECK below is NOT VALID and validated in 000019.
 ALTER TABLE consultation_slots
     ADD COLUMN consultant_id uuid NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     ADD COLUMN updated_by uuid REFERENCES users(id) ON DELETE RESTRICT,

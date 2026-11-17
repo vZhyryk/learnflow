@@ -1,6 +1,6 @@
 Project LearnFlowDatabase {
   database_type: "PostgreSQL"
-  Note: 'Synchronized with backend/migrations through migration 000018. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
+  Note: 'Synchronized with backend/migrations through migration 000019. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
 }
 
 Table users {
@@ -8,7 +8,7 @@ Table users {
   email varchar(254) [not null, note: 'Case-insensitive unique among non-deleted users via partial unique index on LOWER(email)']
   password_hash text [not null, note: 'bcrypt hash']
   role text [not null, note: 'CHECK: user | subadmin | admin']
-  status text [not null, note: 'CHECK: active | blocked | pending_verification | deleted']
+  status text [not null, default: 'pending_verification', note: 'CHECK: active | blocked | pending_verification | deleted']
   email_verified_at timestamptz
   last_login_at timestamptz
   deleted_at timestamptz [note: 'Soft delete marker']
@@ -434,21 +434,15 @@ Table consultation_briefs {
   id uuid [pk]
   user_id uuid [not null, ref: > users.id]
   slot_id uuid [not null, ref: > consultation_slots.id, note: 'Required at brief submission (SLOT-03)']
-  goal_type text [note: 'CHECK: bring_partner_back | recover_after_breakup | improve_good_relationship | recover_problematic_relationship | improve_meeting_skills | find_good_partner_skills | analyze_situation | check_partner']
-  goal text
-  context text
+  goal_type text [not null, note: 'CHECK: bring_partner_back | recover_after_breakup | improve_good_relationship | recover_problematic_relationship | improve_meeting_skills | find_good_partner_skills | analyze_situation | check_partner']
+  goal text [not null]
+  context text [not null]
   review_notes text
-  metadata_json jsonb
-  status text [not null, note: 'CHECK: submitted | processing | booked | failed']
-  submitted_at timestamptz [not null, default: `now()`]
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
-  deleted_at timestamptz
 
   indexes {
     user_id [name: 'idx_consultation_briefs_user_id']
-    status [name: 'idx_consultation_briefs_status']
-    slot_id [name: 'idx_consultation_briefs_slot_id_active_unique', unique, note: 'Partial unique WHERE deleted_at IS NULL AND status <> failed']
   }
 }
 
@@ -456,25 +450,24 @@ Table consultation_bookings {
   id uuid [pk]
   brief_id uuid [not null, ref: > consultation_briefs.id]
   user_id uuid [not null, ref: > users.id]
-  slot_id uuid [not null, ref: > consultation_slots.id, note: 'Each booking (including reschedules) owns its slot; enables slot liberation on reschedule']
+  slot_id uuid [not null, ref: > consultation_slots.id, note: 'Current slot; a reschedule updates it on the same booking']
   payment_id uuid [ref: > payments.id]
-  status text [not null, note: 'CHECK: created | confirmed | cancelled | rescheduled | completed']
-  scheduled_at timestamptz
+  status text [not null, default: 'created', note: 'CHECK: created | confirmed | cancelled | completed | no_show; default added in 000019']
+  scheduled_at timestamptz [not null]
   confirmed_at timestamptz
   cancelled_at timestamptz
   completed_at timestamptz
-  rescheduled_from_booking_id uuid [ref: > consultation_bookings.id]
   handled_by_user_id uuid [ref: > users.id]
   notes text
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
-  deleted_at timestamptz
 
   indexes {
-    brief_id [name: 'idx_consultation_bookings_brief_id_unique', unique, note: 'Partial unique WHERE rescheduled_from_booking_id IS NULL']
-    brief_id [name: 'idx_consultation_bookings_brief_id']
+    brief_id [name: 'idx_consultation_bookings_brief_id_unique', unique, note: 'Unique']
+    slot_id [name: 'idx_consultation_bookings_slot_id_active_unique', unique, note: "Partial unique WHERE status IN ('created', 'confirmed') "]
     slot_id [name: 'idx_consultation_bookings_slot_id']
     (user_id, status) [name: 'idx_consultation_bookings_user_id_status']
+    handled_by_user_id [name: 'idx_consultation_bookings_handled_by_user_id']
     scheduled_at [name: 'idx_consultation_bookings_scheduled_at', note: 'Partial index WHERE scheduled_at IS NOT NULL']
   }
 }
@@ -659,8 +652,8 @@ Table admin_actions {
 
   id uuid [pk]
   admin_user_id uuid [not null, ref: > users.id]
-  action_type text [not null, note: 'CHECK: confirm_booking | cancel_booking | grant_item_access | issue_refund | record_expense | block_user | unblock_user | reschedule_booking | close_support_chat | assign_subadmin | revoke_subadmin | delete_user | create_gift_coupon | revoke_gift_coupon | publish_item | delete_item | archive_item | create_item | update_item | approve_item | restore_user']
-  target_type text [not null, note: 'CHECK: user | booking | course | failed_job | payment | support_chat | review | announcement | article | gift_coupon | content_item | expense | consultation_slot']
+  action_type text [not null, note: 'CHECK: confirm_booking | cancel_booking | complete_booking | grant_item_access | issue_refund | record_expense | block_user | unblock_user | reschedule_booking | close_support_chat | assign_subadmin | revoke_subadmin | delete_user | create_gift_coupon | revoke_gift_coupon | publish_item | delete_item | archive_item | create_item | update_item | approve_item | restore_user | add_notes | set_no_show']
+  target_type text [not null, note: 'CHECK: user | booking | brief | course | failed_job | payment | support_chat | review | announcement | article | gift_coupon | content_item | expense | consultation_slot']
   target_id uuid [not null]
   details_json jsonb
   created_at timestamptz [not null, default: `now()`]

@@ -1,6 +1,6 @@
 -- LearnFlow database initialization — annotated version
 -- PostgreSQL 17+; run once on empty volume via /docker-entrypoint-initdb.d/
--- Synced through: migration 000018
+-- Synced through: migration 000019
 --
 -- GLOBAL DESIGN DECISIONS
 -- ───────────────────────
@@ -63,7 +63,7 @@ CREATE TABLE users (
     -- ['deleted' status coexists with deleted_at]: status='deleted' triggers immediate
     -- access revocation (checked on every request). deleted_at enables timeline queries
     -- and partial index compatibility (WHERE deleted_at IS NULL). Both are set together.
-    status              text        NOT NULL CONSTRAINT users_status_check CHECK (status IN ('active', 'blocked', 'pending_verification', 'deleted')),
+    status              text        NOT NULL DEFAULT 'pending_verification' CONSTRAINT users_status_check CHECK (status IN ('active', 'blocked', 'pending_verification', 'deleted')),
 
     -- [nullable email_verified_at]: NULL = not verified; non-NULL = verified at
     -- that exact timestamp. More informative than a boolean is_verified flag:
@@ -164,7 +164,9 @@ CREATE TABLE user_profiles (
     timezone        text,
     bio             text,
     created_at      timestamptz NOT NULL DEFAULT now(),
-    updated_at      timestamptz NOT NULL DEFAULT now()
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT user_profiles_dob_not_future CHECK (date_of_birth IS NULL OR date_of_birth <= CURRENT_DATE),
+    CONSTRAINT user_profiles_dob_min        CHECK (date_of_birth IS NULL OR date_of_birth >= '1900-01-01')
 );
 
 -- ---------------------------------------------------------------------------
@@ -348,6 +350,11 @@ CREATE TABLE courses (
     -- supports both platform-wide and per-course/content/article announcements with a
     -- draft→approve workflow and multi-channel delivery. See REQUIREMENTS.md NOTI-11.
     CONSTRAINT courses_slug_unique UNIQUE (slug),
+    CONSTRAINT courses_title_nonempty CHECK (btrim(title) <> ''),
+    CONSTRAINT courses_slug_nonempty CHECK (btrim(slug) <> ''),
+    CONSTRAINT courses_published_at_after_created CHECK (published_at IS NULL OR published_at >= created_at),
+    CONSTRAINT courses_deleted_at_after_created CHECK (deleted_at IS NULL OR deleted_at >= created_at),
+    CONSTRAINT courses_published_requires_published_at CHECK (status != 'published' OR published_at IS NOT NULL),
     CONSTRAINT courses_description_nonempty CHECK (description IS NULL OR btrim(description) <> ''),
     CONSTRAINT courses_published_by_user_id_and_published_at CHECK ((published_at IS NULL) = (published_by_user_id IS NULL)),
     CONSTRAINT courses_deleted_by_user_id_and_deleted_at CHECK ((deleted_at IS NULL) = (deleted_by_user_id IS NULL)),
@@ -433,6 +440,11 @@ CREATE TABLE content_items (
     -- [announcement/announcement_expires_at removed — migration 000012]: same rationale
     -- as courses above — superseded by the unified `announcements` table.
     CONSTRAINT content_items_slug_unique UNIQUE (slug),
+    CONSTRAINT content_items_title_nonempty CHECK (btrim(title) <> ''),
+    CONSTRAINT content_items_slug_nonempty CHECK (btrim(slug) <> ''),
+    CONSTRAINT content_items_published_at_after_created CHECK (published_at IS NULL OR published_at >= created_at),
+    CONSTRAINT content_items_deleted_at_after_created CHECK (deleted_at IS NULL OR deleted_at >= created_at),
+    CONSTRAINT content_items_published_requires_published_at CHECK (status != 'published' OR published_at IS NOT NULL),
     CONSTRAINT content_items_description_nonempty CHECK (description IS NULL OR btrim(description) <> ''),
     CONSTRAINT content_items_published_by_user_id_and_published_at CHECK ((published_at IS NULL) = (published_by_user_id IS NULL)),
     CONSTRAINT content_items_deleted_by_user_id_and_deleted_at CHECK ((deleted_at IS NULL) = (deleted_by_user_id IS NULL)),
@@ -617,7 +629,8 @@ CREATE TABLE payments (
     -- identifier, not part of the standard UTM parameter set.
     gclid               text,
     created_at          timestamptz NOT NULL DEFAULT now(),
-    updated_at          timestamptz NOT NULL DEFAULT now()
+    updated_at          timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT payments_currency_length CHECK (char_length(currency) = 3)
 );
 
 CREATE INDEX idx_payments_user_id_created_at ON payments(user_id, created_at DESC);
@@ -672,7 +685,8 @@ CREATE TABLE refunds (
     reason              text,
     created_by_user_id  uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     refunded_at         timestamptz NOT NULL,
-    created_at          timestamptz NOT NULL DEFAULT now()
+    created_at          timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT refunds_refunded_at_after_created CHECK (refunded_at >= created_at)
 );
 
 -- [FK index]: monthly_revenue view JOINs refunds → payments per payment_id.
@@ -932,7 +946,8 @@ CREATE TABLE consultation_slots (
     -- [CHECK duration_minutes > 0]: Zero-duration or negative-duration slots are
     -- nonsensical. Prevents a data entry mistake from creating unbookable slots.
     -- The actual length (120 min) comes from configuration, not from the schema.
-    duration_minutes   integer     NOT NULL CONSTRAINT consultation_slots_duration_positive CHECK (duration_minutes > 0),
+    -- [constraint name]: renamed from consultation_slots_duration_positive in migration 000019 to follow <table>_<column>_check.
+    duration_minutes   integer     NOT NULL CONSTRAINT consultation_slots_duration_minutes_check CHECK (duration_minutes > 0),
 
     -- [DEFAULT 'available']: New slots are immediately available. Status transitions:
     -- available → booked (when a booking is confirmed for this slot)
@@ -983,13 +998,13 @@ CREATE TABLE consultation_briefs (
 
     -- [goal_type — typed consultation category]: Structured field for analytics
     -- and admin routing. Enables: "how many 'recover_after_breakup' consultations
-    -- this month?" without parsing free-text. Nullable — users may not always pick
-    -- a category, and new categories require only a migration, not code changes.
+    -- this month?" without parsing free-text. NOT NULL since migration 000019 — the brief
+    -- form requires it; new categories require only a migration, not code changes.
     -- The free-text 'goal' field below captures the personal details.
-    goal_type     text        CONSTRAINT consultation_briefs_goal_type_check CHECK (goal_type IN ('bring_partner_back', 'recover_after_breakup', 'improve_good_relationship', 'recover_problematic_relationship', 'improve_meeting_skills', 'find_good_partner_skills', 'analyze_situation', 'check_partner')),
+    goal_type     text        NOT NULL CONSTRAINT consultation_briefs_goal_type_check CHECK (goal_type IN ('bring_partner_back', 'recover_after_breakup', 'improve_good_relationship', 'recover_problematic_relationship', 'improve_meeting_skills', 'find_good_partner_skills', 'analyze_situation', 'check_partner')),
 
-    goal          text,
-    context       text,
+    goal          text        NOT NULL,
+    context       text        NOT NULL,
 
     -- [review_notes — admin preparation notes]: Private field visible only to
     -- admin/subadmin. Used to jot down preparation notes before the consultation:
@@ -998,89 +1013,66 @@ CREATE TABLE consultation_briefs (
     -- per brief and no history tracking is required for now.
     review_notes  text,
 
-    -- [jsonb metadata]: Flexible extra data — calendar preferences, timezone hints,
-    -- referral source. Structure evolves without schema migrations. JSONB is
-    -- indexable (GIN) if querying by specific keys becomes necessary later.
-    metadata_json jsonb,
-    status        text        NOT NULL CONSTRAINT consultation_briefs_status_check CHECK (status IN ('submitted', 'processing', 'booked', 'failed')),
-
-    -- [NOT NULL DEFAULT now()]: No draft state in this model — a brief is always
-    -- submitted on creation. submitted_at equals created_at here but is kept for
-    -- explicit domain clarity (could diverge if draft support is added later).
-    submitted_at  timestamptz NOT NULL DEFAULT now(),
+    -- [no status column]: dropped in migration 000019 — the brief has no lifecycle of its own;
+    -- the consultation state lives on consultation_bookings.status.
+    -- [no metadata_json / submitted_at]: dropped in migration 000019 — nothing read metadata_json,
+    -- and with no draft state submitted_at only duplicated created_at.
     created_at    timestamptz NOT NULL DEFAULT now(),
-    updated_at    timestamptz NOT NULL DEFAULT now(),
-
-    -- [deleted_at on briefs]: Soft delete allows admin to "remove" a brief from
-    -- the working queue without losing the FK chain to its bookings and history.
-    deleted_at    timestamptz
+    updated_at    timestamptz NOT NULL DEFAULT now()
 );
 
 -- [user_id index]: User's consultation history:
 --   SELECT * FROM consultation_briefs WHERE user_id = $1 ORDER BY created_at DESC
 CREATE INDEX idx_consultation_briefs_user_id ON consultation_briefs(user_id);
 
--- [status index]: Worker processing queue:
---   SELECT * FROM consultation_briefs WHERE status = 'submitted' LIMIT 10 FOR UPDATE SKIP LOCKED
--- Partial WHERE deleted_at IS NULL: worker/admin queries only active briefs.
-CREATE INDEX idx_consultation_briefs_status ON consultation_briefs(status) WHERE deleted_at IS NULL;
-
--- [slot_id active unique index]: added in migration 000018 — a slot can hold at most one live
--- brief at a time. This is the DB-level guard against double booking (SLOT-03): two concurrent
--- submissions for the same slot cannot both succeed. Partial: soft-deleted and `failed` briefs
--- do not hold the slot, so it can be booked again after a failure.
--- It also lets the admin calendar join a slot to its brief without duplicate rows.
-CREATE UNIQUE INDEX idx_consultation_briefs_slot_id_active_unique
-    ON consultation_briefs(slot_id) WHERE deleted_at IS NULL AND status <> 'failed';
+-- [no unique index on slot_id]: dropped in migration 000019 together with the status-based one. A brief is
+-- always stored with its booking, so double booking is prevented by idx_consultation_bookings_slot_id_active_unique;
+-- a brief-level index would also block booking a slot again after a cancellation.
 
 CREATE TABLE consultation_bookings (
     id                          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     brief_id                    uuid        NOT NULL REFERENCES consultation_briefs(id) ON DELETE RESTRICT,
     user_id                     uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
 
-    -- [slot_id NOT NULL on booking]: Each booking (original or reschedule) references
-    -- the specific slot it occupies. This is critical for the reschedule flow:
-    --   1. User reschedules → new booking row created with new slot_id
-    --   2. Old booking status → 'rescheduled'; old slot freed (status → 'available')
-    --   3. New booking holds new slot_id (status → 'booked')
-    -- Without slot_id on booking, it would be impossible to track which slot each
-    -- booking in the reschedule chain occupies, making slot liberation ambiguous.
+    -- [slot_id NOT NULL on booking]: The slot the booking currently occupies. A reschedule
+    -- (migration 000019) updates slot_id and scheduled_at of the same booking in one
+    -- transaction: the new slot becomes 'booked', the old one 'available'. No admin
+    -- confirmation and no new row, so the history lives in admin_actions and events.
     slot_id                     uuid        NOT NULL REFERENCES consultation_slots(id) ON DELETE RESTRICT,
 
     -- [nullable payment_id]: Admin-booked or free consultations have no payment.
     payment_id                  uuid        REFERENCES payments(id) ON DELETE RESTRICT,
-    status                      text        NOT NULL CONSTRAINT consultation_bookings_status_check CHECK (status IN ('created', 'confirmed', 'cancelled', 'rescheduled', 'completed')),
-    scheduled_at                timestamptz,
+    -- [DEFAULT 'created']: added in migration 000019 — a new booking always starts as 'created',
+    -- so the insert does not have to set it.
+    status                      text        NOT NULL DEFAULT 'created' CONSTRAINT consultation_bookings_status_check CHECK (status IN ('created', 'confirmed', 'cancelled', 'completed', 'no_show')),
+    scheduled_at                timestamptz NOT NULL,
     confirmed_at                timestamptz,
     cancelled_at                timestamptz,
     completed_at                timestamptz,
 
-    -- [Self-referential rescheduled_from_booking_id]:
-    -- Reschedules create a NEW booking row. The original booking status → 'rescheduled'.
-    -- The new booking has rescheduled_from_booking_id = original booking's id.
-    -- Benefits: full reschedule history preserved; easy to count reschedules per brief;
-    -- audit trail of all scheduled times. Mutating a single row would lose this history.
-    rescheduled_from_booking_id uuid        REFERENCES consultation_bookings(id),
+    -- [no rescheduled_from_booking_id, no 'rescheduled' status]: dropped in migration 000019.
     handled_by_user_id          uuid        REFERENCES users(id) ON DELETE RESTRICT,
     notes                       text,
     created_at                  timestamptz NOT NULL DEFAULT now(),
-    updated_at                  timestamptz NOT NULL DEFAULT now(),
-
-    -- [deleted_at on bookings]: Bookings are financial records. Physical deletion
-    -- would break payment_line_items, refunds, and activity_log FK references.
-    deleted_at                  timestamptz
+    updated_at                  timestamptz NOT NULL DEFAULT now()
 );
 
--- [Partial unique WHERE rescheduled_from_booking_id IS NULL]:
--- The constraint reads: "only one original booking per brief".
--- Original bookings have rescheduled_from_booking_id = NULL → covered by the unique.
--- Rescheduled bookings have a non-NULL predecessor → excluded from the unique.
--- This allows: 1 original + N reschedule rows per brief without constraint violations.
+-- [brief_id unique index]: one booking per brief, since a reschedule moves the same booking
+-- (migration 000019). It also serves brief_id lookups, so the plain brief_id index is gone.
 CREATE UNIQUE INDEX idx_consultation_bookings_brief_id_unique
-    ON consultation_bookings(brief_id) WHERE rescheduled_from_booking_id IS NULL;
+    ON consultation_bookings(brief_id);
 
-CREATE INDEX idx_consultation_bookings_brief_id ON consultation_bookings(brief_id);
+-- [slot_id active unique index]: added in migration 000019 — a slot holds at most one live
+-- booking (SLOT-03 guard after a reschedule). The slot row lock and status stay the first guard.
+-- Cancelled/completed bookings do not hold the slot. The admin calendar joins slots to bookings here.
+CREATE UNIQUE INDEX idx_consultation_bookings_slot_id_active_unique
+    ON consultation_bookings(slot_id) WHERE status IN ('created', 'confirmed');
+
 CREATE INDEX idx_consultation_bookings_slot_id ON consultation_bookings(slot_id);
+
+-- [handled_by_user_id index]: added in migration 000019 — the admin list filters and the confirm/complete/no-show guards
+-- match this column, and the FK check scans the table when a user is deleted.
+CREATE INDEX idx_consultation_bookings_handled_by_user_id ON consultation_bookings(handled_by_user_id);
 CREATE INDEX idx_consultation_bookings_user_id_status ON consultation_bookings(user_id, status);
 
 -- [scheduled_at index]: Admin dashboard "upcoming sessions" query:
@@ -1138,7 +1130,7 @@ CREATE TABLE consultation_outcomes (
 -- and makes joins from expenses readable without an extra lookup.
 CREATE TABLE campaigns (
     id          text        PRIMARY KEY,
-    name        text        NOT NULL,
+    name        text        NOT NULL CONSTRAINT campaigns_name_nonempty CHECK (btrim(name) <> ''),
 
     -- [platform CHECK]: Which ad platform this campaign runs on. Typed for analytics
     -- (ROAS per platform, budget allocation). DEFAULT 'google' — the primary ad channel.
@@ -1550,7 +1542,7 @@ CREATE TABLE admin_actions (
     -- 'grant_course_access' renamed to 'grant_item_access' in 000014 (covers content items too).
     -- admin_user_id references users.role which includes 'subadmin' — so subadmin
     -- actions are also captured here using the same table.
-    action_type     text        NOT NULL CONSTRAINT admin_actions_action_type_check CHECK (action_type IN ('confirm_booking', 'cancel_booking', 'grant_item_access', 'issue_refund', 'record_expense', 'block_user', 'unblock_user', 'reschedule_booking', 'close_support_chat', 'assign_subadmin', 'revoke_subadmin', 'delete_user', 'create_gift_coupon', 'revoke_gift_coupon', 'publish_item', 'delete_item', 'archive_item', 'create_item', 'update_item', 'approve_item', 'restore_user')),
+    action_type     text        NOT NULL CONSTRAINT admin_actions_action_type_check CHECK (action_type IN ('confirm_booking', 'cancel_booking', 'complete_booking', 'grant_item_access', 'issue_refund', 'record_expense', 'block_user', 'unblock_user', 'reschedule_booking', 'close_support_chat', 'assign_subadmin', 'revoke_subadmin', 'delete_user', 'create_gift_coupon', 'revoke_gift_coupon', 'publish_item', 'delete_item', 'archive_item', 'create_item', 'update_item', 'approve_item', 'restore_user', 'add_notes', 'set_no_show')),
 
     -- [Extended target_type list]: 'review' and 'announcement' cover course_reviews/
     -- content_reviews and announcements. 'article' and 'gift_coupon' added for
@@ -1559,7 +1551,8 @@ CREATE TABLE admin_actions (
     -- The polymorphic pattern (no FK, discriminated by target_type) is the same
     -- as payment_line_items.resource_id.
     -- [consultation_slot]: added in migration 000018 (bulk block/unblock of slots is audited).
-    target_type     text        NOT NULL CONSTRAINT admin_actions_target_type_check CHECK (target_type IN ('user', 'booking', 'course', 'failed_job', 'payment', 'support_chat', 'review', 'announcement', 'article', 'gift_coupon', 'content_item', 'expense', 'consultation_slot')),
+    -- [brief] / 'add_notes_brief': added in migration 000019 (admin review notes on a brief are audited).
+    target_type     text        NOT NULL CONSTRAINT admin_actions_target_type_check CHECK (target_type IN ('user', 'booking', 'brief', 'course', 'failed_job', 'payment', 'support_chat', 'review', 'announcement', 'article', 'gift_coupon', 'content_item', 'expense', 'consultation_slot')),
 
     -- [no FK on target_id — polymorphic reference]:
     -- target_id may reference users, bookings, courses, failed_jobs, payments, etc.

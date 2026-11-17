@@ -44,17 +44,17 @@ func TestGetAvailableSlotsRoute(t *testing.T) {
 			So(*gotConsultant, ShouldEqual, consultantUUID)
 		})
 
-		Convey("A consultant_id that is not a UUID → 422", func() {
-			So(serve(map[string]string{"from": validRange, "to": validRange, "consultant_id": "x"}), ShouldEqual, http.StatusUnprocessableEntity)
+		Convey("A consultant_id that is not a UUID → 400", func() {
+			So(serve(map[string]string{"from": validRange, "to": validRange, "consultant_id": "x"}), ShouldEqual, http.StatusBadRequest)
 		})
 
-		Convey("Missing or reversed dates → 422", func() {
-			So(serve(nil), ShouldEqual, http.StatusUnprocessableEntity)
-			So(serve(map[string]string{"from": "2026-11-05", "to": "2026-11-02"}), ShouldEqual, http.StatusUnprocessableEntity)
+		Convey("Missing or reversed dates → 400", func() {
+			So(serve(nil), ShouldEqual, http.StatusBadRequest)
+			So(serve(map[string]string{"from": "2026-11-05", "to": "2026-11-02"}), ShouldEqual, http.StatusBadRequest)
 		})
 
-		Convey("A range over the limit → 422", func() {
-			So(serve(map[string]string{"from": "2026-01-01", "to": "2026-12-31"}), ShouldEqual, http.StatusUnprocessableEntity)
+		Convey("A range over the limit → 400", func() {
+			So(serve(map[string]string{"from": "2026-01-01", "to": "2026-12-31"}), ShouldEqual, http.StatusBadRequest)
 		})
 
 		Convey("An unexpected service error → 500", func() {
@@ -81,8 +81,8 @@ func TestGetAllSlotsRoute(t *testing.T) {
 			So(testutil.DecodeBody(t, w.Body.Bytes())["slots"], ShouldHaveLength, 1)
 		})
 
-		Convey("Missing dates → 422", func() {
-			So(testutil.ServeHTTP(f.Mux, f.NewReq("", nil)).Code, ShouldEqual, http.StatusUnprocessableEntity)
+		Convey("Missing dates → 400", func() {
+			So(testutil.ServeHTTP(f.Mux, f.NewReq("", nil)).Code, ShouldEqual, http.StatusBadRequest)
 		})
 	})
 }

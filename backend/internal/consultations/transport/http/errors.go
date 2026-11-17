@@ -21,6 +21,35 @@ func (h *Handler) handleErrorResponse(w http.ResponseWriter, r *http.Request, er
 			return helpers.ErrorResponse(w, http.StatusConflict, consultationsdomain.ErrSlotNotAvailable.Error())
 		})
 
+	case errors.Is(err, consultationsdomain.ErrBriefNotFound):
+		h.handleErrorRespond(r, "brief_not_found", func() error {
+			return helpers.NotFoundResponse(w)
+		})
+
+	case errors.Is(err, consultationsdomain.ErrBookingNotFound):
+		h.handleErrorRespond(r, "booking_not_found", func() error {
+			return helpers.NotFoundResponse(w)
+		})
+
+	case errors.Is(err, consultationsdomain.ErrRescheduleTooLate),
+		errors.Is(err, consultationsdomain.ErrCancelTooLate),
+		errors.Is(err, consultationsdomain.ErrBookingNotReschedulable):
+		h.handleErrorRespond(r, "booking_not_reschedulable", func() error {
+			return helpers.ErrorResponse(w, http.StatusConflict, helpers.RootError(err).Error())
+		})
+
+	case errors.Is(err, consultationsdomain.ErrCanceledBooking),
+		errors.Is(err, consultationsdomain.ErrBookingInvalidState),
+		errors.Is(err, consultationsdomain.ErrBriefIsUsed):
+		h.handleErrorRespond(r, "booking_conflict", func() error {
+			return helpers.ErrorResponse(w, http.StatusConflict, helpers.RootError(err).Error())
+		})
+
+	case errors.Is(err, consultationsdomain.ErrConsultationNotFinished):
+		h.handleErrorRespond(r, "consultation_not_finished", func() error {
+			return helpers.ErrorResponse(w, http.StatusConflict, helpers.RootError(err).Error())
+		})
+
 	case errors.Is(err, consultationsdomain.ErrInvalidSlotStatus),
 		errors.Is(err, consultationsdomain.ErrInvalidSlotID),
 		errors.Is(err, consultationsdomain.ErrDuplicateSlotID),
@@ -28,7 +57,14 @@ func (h *Handler) handleErrorResponse(w http.ResponseWriter, r *http.Request, er
 		errors.Is(err, consultationsdomain.ErrTooManySlots),
 		errors.Is(err, consultationsdomain.ErrInvalidConsultant),
 		errors.Is(err, consultationsdomain.ErrInvalidDateRange),
-		errors.Is(err, consultationsdomain.ErrDateRangeTooLong):
+		errors.Is(err, consultationsdomain.ErrDateRangeTooLong),
+		errors.Is(err, consultationsdomain.ErrInvalidBriefID),
+		errors.Is(err, consultationsdomain.ErrInvalidGoalType),
+		errors.Is(err, consultationsdomain.ErrInvalidGoal),
+		errors.Is(err, consultationsdomain.ErrInvalidContext),
+		errors.Is(err, consultationsdomain.ErrInvalidReviewNotes),
+		errors.Is(err, consultationsdomain.ErrInvalidBookingID),
+		errors.Is(err, consultationsdomain.ErrSameSlot):
 
 		h.handleErrorRespond(r, "validation_error", func() error {
 			return helpers.ErrorResponse(w, http.StatusUnprocessableEntity, helpers.RootError(err).Error())
@@ -44,6 +80,13 @@ func (h *Handler) handleErrorResponse(w http.ResponseWriter, r *http.Request, er
 			return helpers.ServerErrorResponse(w)
 		})
 	}
+}
+
+// handleBadRequest answers 400 for malformed client input read at the edge (path id, query); body errors use DecodeAndValidate.
+func (h *Handler) handleBadRequest(w http.ResponseWriter, r *http.Request, err error) {
+	h.handleErrorRespond(r, "bad_request", func() error {
+		return helpers.BadRequestResponse(w, err)
+	})
 }
 
 // handleErrorRespond runs fn and logs (never returns) a failure to write the response —

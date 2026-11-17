@@ -20,15 +20,18 @@ func newIntegrationRepo(tx pgx.Tx) *Repository {
 	return &Repository{repository.BaseRepository{DB: tx}}
 }
 
-// insertSlot stores a slot far in the future so it cannot collide with other tests' dates.
-func insertSlot(ctx context.Context, tx pgx.Tx, consultantID, date, startTime, status string) string {
-	var id string
+// insertBooking stores a brief for the slot and a booking of the given status on it; it returns the brief ID.
+func insertBooking(ctx context.Context, tx pgx.Tx, userID, slotID, status string) (string, error) {
+	var briefID string
 	err := tx.QueryRow(ctx,
-		`INSERT INTO consultation_slots (consultant_id, date, start_time, duration_minutes, status) VALUES ($1, $2, $3, 120, $4) RETURNING id`,
-		consultantID, date, startTime, status).Scan(&id)
+		`INSERT INTO consultation_briefs (user_id, slot_id, goal_type, goal, context) VALUES ($1, $2, 'analyze_situation', 'goal', 'context') RETURNING id`, userID, slotID).Scan(&briefID)
 	So(err, ShouldBeNil)
 
-	return id
+	_, err = tx.Exec(ctx,
+		`INSERT INTO consultation_bookings (brief_id, user_id, slot_id, status, scheduled_at) VALUES ($1, $2, $3, $4, now())`,
+		briefID, userID, slotID, status)
+
+	return briefID, err
 }
 
 func day(s string) time.Time {
@@ -46,11 +49,11 @@ func TestSlotsRepository_Integration(t *testing.T) {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
 				consultantID := testutil.InsertRandomTestUser(t, tx)
-				late := insertSlot(ctx, tx, consultantID, "2031-05-02", "11:00", "available")
-				early := insertSlot(ctx, tx, consultantID, "2031-05-01", "09:00", "available")
-				insertSlot(ctx, tx, consultantID, "2031-05-01", "11:00", "blocked")
-				insertSlot(ctx, tx, consultantID, "2031-05-01", "13:00", "booked")
-				insertSlot(ctx, tx, consultantID, "2031-06-01", "09:00", "available")
+				late := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-02", "11:00", "available")
+				early := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "09:00", "available")
+				testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "11:00", "blocked")
+				testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "13:00", "booked")
+				testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-06-01", "09:00", "available")
 
 				got, total, err := repo.GetAvailableSlots(ctx, day("2031-05-01"), day("2031-05-31"), nil)
 
@@ -64,20 +67,17 @@ func TestSlotsRepository_Integration(t *testing.T) {
 			})
 		})
 
-		Convey("GetAllSlots lists every status and attaches the live brief to a booked slot only", func() {
+		Convey("GetAllSlots lists every status and attaches the live booking to a booked slot only", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
 				consultantID := testutil.InsertRandomTestUser(t, tx)
 				userID := testutil.InsertRandomTestUser(t, tx)
-				free := insertSlot(ctx, tx, consultantID, "2031-05-01", "09:00", "available")
-				booked := insertSlot(ctx, tx, consultantID, "2031-05-01", "11:00", "booked")
-				insertSlot(ctx, tx, consultantID, "2031-05-01", "13:00", "blocked")
-				var briefID string
-				So(tx.QueryRow(ctx,
-					`INSERT INTO consultation_briefs (user_id, slot_id, status) VALUES ($1, $2, 'booked') RETURNING id`,
-					userID, booked).Scan(&briefID), ShouldBeNil)
-				_, err := tx.Exec(ctx,
-					`INSERT INTO consultation_briefs (user_id, slot_id, status) VALUES ($1, $2, 'failed')`, userID, free)
+				free := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "09:00", "available")
+				booked := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "11:00", "booked")
+				testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "13:00", "blocked")
+				briefID, err := insertBooking(ctx, tx, userID, booked, "confirmed")
+				So(err, ShouldBeNil)
+				_, err = insertBooking(ctx, tx, userID, free, "cancelled")
 				So(err, ShouldBeNil)
 
 				got, total, err := repo.GetAllSlots(ctx, day("2031-05-01"), day("2031-05-01"), nil)
@@ -98,9 +98,9 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				repo := newIntegrationRepo(tx)
 				consultantID := testutil.InsertRandomTestUser(t, tx)
 				adminID := testutil.InsertRandomTestUser(t, tx)
-				first := insertSlot(ctx, tx, consultantID, "2031-05-01", "09:00", "available")
-				second := insertSlot(ctx, tx, consultantID, "2031-05-01", "11:00", "available")
-				booked := insertSlot(ctx, tx, consultantID, "2031-05-01", "13:00", "booked")
+				first := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "09:00", "available")
+				second := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "11:00", "available")
+				booked := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "13:00", "booked")
 
 				err := repo.UpdateSlotsStatus(ctx, []string{first, second}, consultationsdomain.SlotStatusBlocked, adminID)
 				So(err, ShouldBeNil)
@@ -120,25 +120,22 @@ func TestSlotsRepository_Integration(t *testing.T) {
 			})
 		})
 
-		Convey("A slot cannot hold two live briefs, but can be booked again after a failed one", func() {
+		Convey("A slot cannot hold two live bookings, but can be booked again after a cancellation", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				userID := testutil.InsertRandomTestUser(t, tx)
 				consultantID := testutil.InsertRandomTestUser(t, tx)
-				slot := insertSlot(ctx, tx, consultantID, "2031-05-01", "09:00", "booked")
-				insertBrief := func(status string) error {
-					_, err := tx.Exec(ctx,
-						`INSERT INTO consultation_briefs (user_id, slot_id, status) VALUES ($1, $2, $3)`, userID, slot, status)
-					return err
-				}
+				slot := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "09:00", "booked")
 
-				So(insertBrief("failed"), ShouldBeNil)
-				So(insertBrief("submitted"), ShouldBeNil)
-
-				_, err := tx.Exec(ctx, "SAVEPOINT second_live")
+				_, err := insertBooking(ctx, tx, userID, slot, "cancelled")
 				So(err, ShouldBeNil)
-				err = insertBrief("booked")
+				_, err = insertBooking(ctx, tx, userID, slot, "confirmed")
+				So(err, ShouldBeNil)
+
+				_, err = tx.Exec(ctx, "SAVEPOINT second_live")
+				So(err, ShouldBeNil)
+				_, err = insertBooking(ctx, tx, userID, slot, "created")
 				So(err, ShouldNotBeNil)
-				So(db.IsUniqueViolation(err, "idx_consultation_briefs_slot_id_active_unique"), ShouldBeTrue)
+				So(db.IsUniqueViolation(err, "idx_consultation_bookings_slot_id_active_unique"), ShouldBeTrue)
 			})
 		})
 
@@ -147,8 +144,8 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				repo := newIntegrationRepo(tx)
 				first := testutil.InsertRandomTestUser(t, tx)
 				second := testutil.InsertRandomTestUser(t, tx)
-				firstSlot := insertSlot(ctx, tx, first, "2031-05-01", "09:00", "available")
-				insertSlot(ctx, tx, second, "2031-05-01", "09:00", "available")
+				firstSlot := testutil.InsertTestConsultationSlot(t, tx, first, "2031-05-01", "09:00", "available")
+				testutil.InsertTestConsultationSlot(t, tx, second, "2031-05-01", "09:00", "available")
 
 				all, total, err := repo.GetAvailableSlots(ctx, day("2031-05-01"), day("2031-05-01"), nil)
 				So(err, ShouldBeNil)
@@ -168,17 +165,12 @@ func TestSlotsRepository_Integration(t *testing.T) {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
 				consultantID := testutil.InsertRandomTestUser(t, tx)
-				blocked := insertSlot(ctx, tx, consultantID, "2031-05-01", "09:00", "blocked")
+				blocked := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "09:00", "blocked")
 				dates := []time.Time{day("2031-05-01"), day("2031-05-01"), day("2031-05-02")}
 				starts := []string{"09:00", "11:00", "09:00"}
 
-				created, err := repo.CreateSlotsIfMissing(ctx, consultantID, dates, starts, 120)
-				So(err, ShouldBeNil)
-				So(created, ShouldEqual, 2)
-
-				again, err := repo.CreateSlotsIfMissing(ctx, consultantID, dates, starts, 120)
-				So(err, ShouldBeNil)
-				So(again, ShouldEqual, 0)
+				So(repo.CreateSlotsIfMissing(ctx, consultantID, dates, starts, 120), ShouldBeNil)
+				So(repo.CreateSlotsIfMissing(ctx, consultantID, dates, starts, 120), ShouldBeNil)
 
 				got, total, err := repo.GetAllSlots(ctx, day("2031-05-01"), day("2031-05-02"), &consultantID)
 				So(err, ShouldBeNil)
@@ -191,7 +183,7 @@ func TestSlotsRepository_Integration(t *testing.T) {
 			})
 		})
 
-		Convey("GetConsultantsByIDs returns only active admins and subadmins with their names", func() {
+		Convey("GetConsultants returns only active admins with their names", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
 				admin := testutil.InsertRandomTestUser(t, tx)
@@ -199,16 +191,22 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				blocked := testutil.InsertRandomTestUser(t, tx)
 				_, err := tx.Exec(ctx, `UPDATE users SET role = 'admin' WHERE id = $1`, admin)
 				So(err, ShouldBeNil)
-				_, err = tx.Exec(ctx, `UPDATE users SET role = 'subadmin', status = 'blocked' WHERE id = $1`, blocked)
+				_, err = tx.Exec(ctx, `UPDATE users SET role = 'admin', status = 'blocked' WHERE id = $1`, blocked)
 				So(err, ShouldBeNil)
 				_, err = tx.Exec(ctx,
 					`INSERT INTO user_profiles (user_id, first_name, last_name) VALUES ($1, 'Anna', 'Nowak')
 					 ON CONFLICT (user_id) DO UPDATE SET first_name = 'Anna', last_name = 'Nowak'`, admin)
 				So(err, ShouldBeNil)
 
-				got, err := repo.GetConsultantsByIDs(ctx, []string{admin, plainUser, blocked})
-
+				all, err := repo.GetConsultants(ctx)
 				So(err, ShouldBeNil)
+
+				var got []*consultationsdomain.Consultant
+				for _, c := range all {
+					if c.ID == admin || c.ID == plainUser || c.ID == blocked {
+						got = append(got, c)
+					}
+				}
 				So(got, ShouldHaveLength, 1)
 				So(got[0], ShouldResemble, &consultationsdomain.Consultant{ID: admin, FirstName: "Anna", LastName: "Nowak"})
 			})
@@ -218,7 +216,7 @@ func TestSlotsRepository_Integration(t *testing.T) {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
 				consultantID := testutil.InsertRandomTestUser(t, tx)
-				known := insertSlot(ctx, tx, consultantID, "2031-05-01", "09:00", "available")
+				known := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "09:00", "available")
 
 				got, err := repo.GetSlotsByIDsForUpdate(ctx, []string{known, "99999999-9999-4999-8999-999999999999"})
 

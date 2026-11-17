@@ -80,3 +80,31 @@ func execFixture(t *testing.T, q db.QueryRunner, name, sql string, args ...any) 
 		t.Fatalf("testutil.%s: %v", name, err)
 	}
 }
+
+// InsertTestConsultationSlot stores a consultation slot of 120 minutes and returns its id; the caller owns the
+// uniqueness of (consultantID, date, startTime). Use dates far in the future so other tests cannot collide.
+func InsertTestConsultationSlot(t *testing.T, q db.QueryRunner, consultantID, date, startTime, status string) string {
+	t.Helper()
+
+	var id string
+	err := q.QueryRow(context.Background(),
+		`INSERT INTO consultation_slots (consultant_id, date, start_time, duration_minutes, status) VALUES ($1, $2, $3, 120, $4) RETURNING id`,
+		consultantID, date, startTime, status).Scan(&id)
+	if err != nil {
+		t.Fatalf("testutil.InsertTestConsultationSlot: %v", err)
+	}
+
+	return id
+}
+
+// CountRows runs a COUNT query and returns the number.
+func CountRows(t *testing.T, q db.QueryRunner, query string, args ...any) int {
+	t.Helper()
+
+	var n int
+	if err := q.QueryRow(context.Background(), query, args...).Scan(&n); err != nil {
+		t.Fatalf("testutil.CountRows: %v", err)
+	}
+
+	return n
+}
