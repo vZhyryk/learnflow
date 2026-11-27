@@ -204,7 +204,10 @@ func TestBriefs_Integration(t *testing.T) {
 				brief, err := repo.CreateBrief(ctx, newBrief(owner, slotID))
 				So(err, ShouldBeNil)
 
-				So(repo.AddNotesToBrief(ctx, "ask about the history", brief.ID), ShouldBeNil)
+				stranger := testutil.InsertRandomTestUser(t, tx)
+				So(errors.Is(repo.AddNotesToBrief(ctx, "x", brief.ID, stranger), consultationsdomain.ErrBriefNotFound), ShouldBeTrue)
+
+				So(repo.AddNotesToBrief(ctx, "ask about the history", brief.ID, consultantID), ShouldBeNil)
 
 				var notes *string
 				err = tx.QueryRow(ctx, `SELECT review_notes FROM consultation_briefs WHERE id = $1`, brief.ID).Scan(&notes)
@@ -212,8 +215,54 @@ func TestBriefs_Integration(t *testing.T) {
 				So(notes, ShouldNotBeNil)
 				So(*notes, ShouldEqual, "ask about the history")
 
-				err = repo.AddNotesToBrief(ctx, "x", unknownUUID)
+				err = repo.AddNotesToBrief(ctx, "x", unknownUUID, consultantID)
 				So(errors.Is(err, consultationsdomain.ErrBriefNotFound), ShouldBeTrue)
+			})
+		})
+	})
+}
+
+func TestBriefAndBookingLookup_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a consultations repository backed by real Postgres", t, func() {
+		Convey("GetBriefByID and GetBookingByBriefID find the rows of a stored booking", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				consultantID := testutil.InsertRandomTestUser(t, tx)
+				userID := testutil.InsertRandomTestUser(t, tx)
+				slotID := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "09:00", "booked")
+				brief, err := repo.CreateBrief(ctx, newBrief(userID, slotID))
+				So(err, ShouldBeNil)
+				booking, err := repo.CreateBooking(ctx, &consultationsdomain.Booking{
+					BriefID: brief.ID, UserID: userID, SlotID: slotID, ScheduledAt: time.Date(2031, 5, 1, 9, 0, 0, 0, time.UTC),
+				})
+				So(err, ShouldBeNil)
+
+				gotBrief, err := repo.GetBriefByID(ctx, brief.ID)
+				So(err, ShouldBeNil)
+				So(gotBrief.ID, ShouldEqual, brief.ID)
+				So(gotBrief.UserID, ShouldEqual, userID)
+				So(gotBrief.SlotID, ShouldEqual, slotID)
+				So(gotBrief.Goal, ShouldEqual, brief.Goal)
+
+				gotBooking, err := repo.GetBookingByBriefID(ctx, brief.ID)
+				So(err, ShouldBeNil)
+				So(gotBooking.ID, ShouldEqual, booking.ID)
+				So(gotBooking.BriefID, ShouldEqual, brief.ID)
+				So(gotBooking.Status, ShouldEqual, consultationsdomain.CreatedBookingStatus)
+			})
+		})
+
+		Convey("Unknown ids are reported as not found", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+
+				_, err := repo.GetBriefByID(ctx, unknownUUID)
+				So(errors.Is(err, consultationsdomain.ErrBriefNotFound), ShouldBeTrue)
+
+				_, err = repo.GetBookingByBriefID(ctx, unknownUUID)
+				So(errors.Is(err, consultationsdomain.ErrBookingNotFound), ShouldBeTrue)
 			})
 		})
 	})

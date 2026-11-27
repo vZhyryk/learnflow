@@ -98,22 +98,18 @@ func (rep *Repository) CancelBookingByAdmin(ctx context.Context, id, adminID str
 
 // CompleteBooking completes a confirmed booking, only for the admin who confirmed it.
 func (rep *Repository) CompleteBooking(ctx context.Context, id, adminID string) error {
-	tag, err := rep.QueryRunner(ctx).Exec(ctx, completeBookingSQL, id, adminID)
-	if err != nil {
-		return fmt.Errorf("repository.CompleteBooking: %w", err)
-	}
-
-	if tag.RowsAffected() == 0 {
-		return consultationsdomain.ErrBookingInvalidState
-	}
-
-	return nil
+	return rep.finishBooking(ctx, "CompleteBooking", consultationsdomain.CompletedBookingStatus, id, adminID)
 }
 
+// SetNoShowBooking marks a confirmed booking as a no-show, only for the admin who confirmed it.
 func (rep *Repository) SetNoShowBooking(ctx context.Context, id, adminID string) error {
-	tag, err := rep.QueryRunner(ctx).Exec(ctx, setNoShowBookingSQL, id, adminID)
+	return rep.finishBooking(ctx, "SetNoShowBooking", consultationsdomain.NoShowBookingStatus, id, adminID)
+}
+
+func (rep *Repository) finishBooking(ctx context.Context, method string, status consultationsdomain.BookingStatus, id, adminID string) error {
+	tag, err := rep.QueryRunner(ctx).Exec(ctx, finishBookingSQL, id, adminID, status)
 	if err != nil {
-		return fmt.Errorf("repository.SetNoShowBooking: %w", err)
+		return fmt.Errorf("repository.%s: %w", method, err)
 	}
 
 	if tag.RowsAffected() == 0 {
@@ -162,9 +158,9 @@ func (rep *Repository) GetBookingByIDByUser(ctx context.Context, id, userID stri
 	return booking, nil
 }
 
-// GetBookingByIDByAdmin returns and locks any booking by id.
-func (rep *Repository) GetBookingByIDByAdmin(ctx context.Context, id string) (*consultationsdomain.Booking, error) {
-	booking, err := scanBooking(rep.QueryRunner(ctx).QueryRow(ctx, getBookingByIDByAdminSQL, id))
+// GetBookingByIDByAdmin returns and locks a booking on the slot of the given consultant.
+func (rep *Repository) GetBookingByIDByAdmin(ctx context.Context, id, adminID string) (*consultationsdomain.Booking, error) {
+	booking, err := scanBooking(rep.QueryRunner(ctx).QueryRow(ctx, getBookingByIDByAdminSQL, id, adminID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, consultationsdomain.ErrBookingNotFound
 	}
@@ -175,6 +171,7 @@ func (rep *Repository) GetBookingByIDByAdmin(ctx context.Context, id string) (*c
 	return booking, nil
 }
 
+// GetBookingByBriefID returns the booking of the brief and locks its row; call it inside a transaction.
 func (rep *Repository) GetBookingByBriefID(ctx context.Context, briefID string) (*consultationsdomain.Booking, error) {
 	booking, err := scanBooking(rep.QueryRunner(ctx).QueryRow(ctx, getBookingByBriefIDSQL, briefID))
 	if errors.Is(err, pgx.ErrNoRows) {

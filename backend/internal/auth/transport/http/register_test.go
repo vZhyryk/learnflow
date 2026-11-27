@@ -29,7 +29,7 @@ func newRegisterFixture() *registerFixture {
 	return f
 }
 
-const validRegisterBody = `{"email":"user@example.com","password":"password123"}`
+const validRegisterBody = `{"email":"user@example.com","password":"password123","first_name":"Alice"}`
 
 func TestRegisterRequestValidation(t *testing.T) {
 	Convey("POST /api/v1/auth/register — request validation", t, func() {
@@ -57,6 +57,11 @@ func TestRegisterRequestValidation(t *testing.T) {
 
 		Convey("Password too short → 400", func() {
 			w := f.doRequest(`{"email":"user@example.com","password":"short"}`)
+			So(w.Code, ShouldEqual, http.StatusBadRequest)
+		})
+
+		Convey("Missing first name → 400", func() {
+			w := f.doRequest(`{"email":"user@example.com","password":"password123"}`)
 			So(w.Code, ShouldEqual, http.StatusBadRequest)
 		})
 

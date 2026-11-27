@@ -47,7 +47,7 @@ func (f *bookedFixture) bookingState() (status string, handledBy *string) {
 	return status, handledBy
 }
 
-func (f *bookedFixture) moveToPast(t *testing.T) {
+func (f *bookedFixture) moveToPast() {
 	_, err := f.pool.Exec(context.Background(), `UPDATE consultation_bookings SET scheduled_at = now() - interval '1 day' WHERE id = $1`, f.bookingID)
 	So(err, ShouldBeNil)
 }
@@ -103,6 +103,21 @@ func TestRescheduleBooking_Integration(t *testing.T) {
 			So(errors.Is(f.svc.RescheduleBooking(ctx, req), consultationsdomain.ErrSameSlot), ShouldBeTrue)
 		})
 
+		Convey("A confirmed booking moved to another consultant's slot returns to created and belongs to the new consultant", func() {
+			So(f.svc.ConfirmBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)
+			otherConsultant := f.newUser(t)
+			req.SlotID = testutil.InsertTestConsultationSlot(t, f.pool, otherConsultant, "2041-05-03", "12:00", "available")
+
+			So(f.svc.RescheduleBooking(ctx, req), ShouldBeNil)
+
+			status, handledBy := f.bookingState()
+			So(status, ShouldEqual, "created")
+			So(handledBy, ShouldBeNil)
+			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM consultation_bookings WHERE id = $1 AND confirmed_at IS NULL`, f.bookingID), ShouldEqual, 1)
+			So(errors.Is(f.svc.ConfirmBooking(ctx, f.bookingID, f.adminID), consultationsdomain.ErrBookingNotFound), ShouldBeTrue)
+			So(f.svc.ConfirmBooking(ctx, f.bookingID, otherConsultant), ShouldBeNil)
+		})
+
 		Convey("A booking that starts within 48 hours cannot be moved", func() {
 			soon := time.Now().Add(consultationsdomain.RescheduleMinNotice / 2)
 			_, err := f.pool.Exec(ctx, `UPDATE consultation_bookings SET scheduled_at = $2 WHERE id = $1`, f.bookingID, soon)
@@ -137,22 +152,22 @@ func TestCancelBooking_Integration(t *testing.T) {
 			So(f.slotStatus(f.slotID), ShouldEqual, "booked")
 		})
 
-		Convey("Any admin cancels a booking nobody has confirmed, freeing the slot and auditing it", func() {
-			So(f.svc.CancelBookingByAdmin(ctx, f.bookingID, other), ShouldBeNil)
+		Convey("The consultant of the slot cancels a booking nobody has confirmed, freeing the slot and auditing it", func() {
+			So(f.svc.CancelBookingByAdmin(ctx, f.bookingID, f.adminID), ShouldBeNil)
 
 			status, handledBy := f.bookingState()
 			So(status, ShouldEqual, "cancelled")
 			So(handledBy, ShouldNotBeNil)
-			So(*handledBy, ShouldEqual, other)
+			So(*handledBy, ShouldEqual, f.adminID)
 			So(f.slotStatus(f.slotID), ShouldEqual, "available")
 			So(f.auditCount(t, auditdomain.ActionCancelBooking), ShouldEqual, 1)
 		})
 
-		Convey("A confirmed booking is cancelled only by the admin who confirmed it", func() {
+		Convey("A confirmed booking is cancelled by the consultant, and an admin of another slot sees it as not found", func() {
 			So(f.svc.ConfirmBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)
 
 			err := f.svc.CancelBookingByAdmin(ctx, f.bookingID, other)
-			So(errors.Is(err, consultationsdomain.ErrBookingInvalidState), ShouldBeTrue)
+			So(errors.Is(err, consultationsdomain.ErrBookingNotFound), ShouldBeTrue)
 			status, _ := f.bookingState()
 			So(status, ShouldEqual, "confirmed")
 			So(f.slotStatus(f.slotID), ShouldEqual, "booked")
@@ -165,7 +180,7 @@ func TestCancelBooking_Integration(t *testing.T) {
 		Convey("A cancelled booking cannot be cancelled again", func() {
 			So(f.svc.CancelBookingByUser(ctx, f.bookingID, f.owner), ShouldBeNil)
 
-			So(errors.Is(f.svc.CancelBookingByAdmin(ctx, f.bookingID, other), consultationsdomain.ErrBookingInvalidState), ShouldBeTrue)
+			So(errors.Is(f.svc.CancelBookingByAdmin(ctx, f.bookingID, f.adminID), consultationsdomain.ErrBookingInvalidState), ShouldBeTrue)
 			So(errors.Is(f.svc.CancelBookingByUser(ctx, f.bookingID, f.owner), consultationsdomain.ErrBookingInvalidState), ShouldBeTrue)
 		})
 	})
@@ -181,18 +196,19 @@ func TestConfirmAndComplete_Flow_Integration(t *testing.T) {
 
 			status, handledBy := f.bookingState()
 			So(status, ShouldEqual, "confirmed")
+			So(handledBy, ShouldNotBeNil)
 			So(*handledBy, ShouldEqual, f.adminID)
 			So(f.auditCount(t, auditdomain.ActionConfirmBooking), ShouldEqual, 1)
 			So(errors.Is(f.svc.ConfirmBooking(ctx, f.bookingID, f.adminID), consultationsdomain.ErrBookingInvalidState), ShouldBeTrue)
 			So(f.auditCount(t, auditdomain.ActionConfirmBooking), ShouldEqual, 1)
 		})
 
-		Convey("Only a confirmed booking is completed, and only by the admin who confirmed it", func() {
-			f.moveToPast(t)
+		Convey("Only a confirmed booking is completed, and only by the consultant of its slot", func() {
+			f.moveToPast()
 			So(errors.Is(f.svc.CompleteBooking(ctx, f.bookingID, f.adminID), consultationsdomain.ErrBookingInvalidState), ShouldBeTrue)
 
 			So(f.svc.ConfirmBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)
-			So(errors.Is(f.svc.CompleteBooking(ctx, f.bookingID, f.newUser(t)), consultationsdomain.ErrBookingInvalidState), ShouldBeTrue)
+			So(errors.Is(f.svc.CompleteBooking(ctx, f.bookingID, f.newUser(t)), consultationsdomain.ErrBookingNotFound), ShouldBeTrue)
 
 			So(f.svc.CompleteBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)
 			status, _ := f.bookingState()
@@ -205,7 +221,7 @@ func TestConfirmAndComplete_Flow_Integration(t *testing.T) {
 			So(f.svc.ConfirmBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)
 			So(errors.Is(f.svc.SetNoShowBooking(ctx, f.bookingID, f.adminID), consultationsdomain.ErrConsultationNotFinished), ShouldBeTrue)
 
-			f.moveToPast(t)
+			f.moveToPast()
 			So(f.svc.SetNoShowBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)
 
 			status, _ := f.bookingState()
@@ -217,11 +233,41 @@ func TestConfirmAndComplete_Flow_Integration(t *testing.T) {
 
 		Convey("A completed booking cannot be cancelled by the user", func() {
 			So(f.svc.ConfirmBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)
-			f.moveToPast(t)
+			f.moveToPast()
 			So(f.svc.CompleteBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)
 
 			So(errors.Is(f.svc.CancelBookingByUser(ctx, f.bookingID, f.owner), consultationsdomain.ErrBookingInvalidState), ShouldBeTrue)
 			So(f.slotStatus(f.slotID), ShouldEqual, "booked")
+		})
+	})
+}
+
+func TestAdminActionsLimitedToSlotConsultant_Integration(t *testing.T) {
+	Convey("Given a committed booking and an admin who is not the consultant of its slot", t, func() {
+		f := newBookedFixture(t)
+		ctx := context.Background()
+		stranger := f.newUser(t)
+
+		Convey("Confirming, cancelling and adding notes are refused as not found and change nothing", func() {
+			So(errors.Is(f.svc.ConfirmBooking(ctx, f.bookingID, stranger), consultationsdomain.ErrBookingNotFound), ShouldBeTrue)
+			So(errors.Is(f.svc.CancelBookingByAdmin(ctx, f.bookingID, stranger), consultationsdomain.ErrBookingNotFound), ShouldBeTrue)
+			notes := consultationsdomain.AddBookingNotesRequest{BookingID: f.bookingID, AdminUserID: stranger, Notes: "x"}
+			So(errors.Is(f.svc.AddNotesToBooking(ctx, notes), consultationsdomain.ErrBookingNotFound), ShouldBeTrue)
+
+			status, handledBy := f.bookingState()
+			So(status, ShouldEqual, "created")
+			So(handledBy, ShouldBeNil)
+			So(f.slotStatus(f.slotID), ShouldEqual, "booked")
+			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM admin_actions WHERE target_id = $1`, f.bookingID), ShouldEqual, 0)
+		})
+
+		Convey("Brief notes are refused as not found", func() {
+			briefID := f.briefOf(f.bookingID)
+
+			err := f.svc.AddNotesToBrief(ctx, consultationsdomain.AddBriefNotesRequest{BriefID: briefID, AdminUserID: stranger, ReviewNotes: "x"})
+
+			So(errors.Is(err, consultationsdomain.ErrBriefNotFound), ShouldBeTrue)
+			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM consultation_briefs WHERE id = $1 AND review_notes IS NOT NULL`, briefID), ShouldEqual, 0)
 		})
 	})
 }
@@ -245,11 +291,10 @@ func TestBookingNotesAndLists_Integration(t *testing.T) {
 		})
 
 		Convey("Notes on an unknown booking are refused and not audited", func() {
-			unknown := "00000000-0000-4000-8000-000000000000"
-			err := f.svc.AddNotesToBooking(ctx, consultationsdomain.AddBookingNotesRequest{BookingID: unknown, AdminUserID: f.adminID, Notes: "x"})
+			err := f.svc.AddNotesToBooking(ctx, consultationsdomain.AddBookingNotesRequest{BookingID: unknownUUID, AdminUserID: f.adminID, Notes: "x"})
 
 			So(errors.Is(err, consultationsdomain.ErrBookingNotFound), ShouldBeTrue)
-			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM admin_actions WHERE target_id = $1`, unknown), ShouldEqual, 0)
+			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM admin_actions WHERE target_id = $1`, unknownUUID), ShouldEqual, 0)
 		})
 
 		Convey("The user sees the booking in their list, the admin sees it in the admin list", func() {

@@ -144,3 +144,22 @@ func TestAddBriefNotesRequestValidate(t *testing.T) {
 		})
 	})
 }
+
+func TestBriefGoalLabel(t *testing.T) {
+	Convey("BriefGoal.Label", t, func() {
+		Convey("every known goal has readable text", func() {
+			for _, goal := range []consultationsdomain.BriefGoal{
+				consultationsdomain.BringPartnerBackBriefGoal, consultationsdomain.RecoverAfterBreakupBriefGoal, consultationsdomain.ImproveGoodRelationshipBriefGoal,
+				consultationsdomain.RecoverProblematicRelationshipBriefGoal, consultationsdomain.ImproveMeetingSkillsBriefGoal, consultationsdomain.FindGoodPartnerSkillsBriefGoal,
+				consultationsdomain.AnalyzeSituationBriefGoal, consultationsdomain.CheckPartnerBriefGoal,
+			} {
+				So(goal.Label(), ShouldNotEqual, string(goal))
+				So(goal.Label(), ShouldNotBeEmpty)
+			}
+		})
+
+		Convey("an unknown goal is returned as is", func() {
+			So(consultationsdomain.BriefGoal("something_new").Label(), ShouldEqual, "something_new")
+		})
+	})
+}

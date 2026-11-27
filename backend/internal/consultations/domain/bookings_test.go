@@ -15,9 +15,15 @@ const bookingID1 = "44444444-4444-4444-8444-444444444444"
 func TestBookingStatusIsValid(t *testing.T) {
 	Convey("Given booking statuses", t, func() {
 		Convey("When the status is known", func() {
-			So(consultationsdomain.CreatedBookingStatus.IsValid(), ShouldBeTrue)
-			So(consultationsdomain.CompletedBookingStatus.IsValid(), ShouldBeTrue)
-			So(consultationsdomain.NoShowBookingStatus.IsValid(), ShouldBeTrue)
+			for _, status := range []consultationsdomain.BookingStatus{
+				consultationsdomain.CreatedBookingStatus,
+				consultationsdomain.ConfirmedBookingStatus,
+				consultationsdomain.CancelledBookingStatus,
+				consultationsdomain.CompletedBookingStatus,
+				consultationsdomain.NoShowBookingStatus,
+			} {
+				So(status.IsValid(), ShouldBeTrue)
+			}
 		})
 
 		Convey("When the status is unknown or dropped", func() {
@@ -30,7 +36,7 @@ func TestBookingStatusIsValid(t *testing.T) {
 func TestBookingCanReschedule(t *testing.T) {
 	Convey("Given a booking and the current time", t, func() {
 		now := time.Date(2031, 5, 1, 9, 0, 0, 0, time.UTC)
-		startsIn := func(d time.Duration) time.Time { return now.Add(d) }
+		startsIn := now.Add
 
 		Convey("When a live booking starts exactly at the notice limit", func() {
 			for _, status := range []consultationsdomain.BookingStatus{consultationsdomain.CreatedBookingStatus, consultationsdomain.ConfirmedBookingStatus} {
@@ -53,7 +59,11 @@ func TestBookingCanReschedule(t *testing.T) {
 		})
 
 		Convey("When the booking is closed", func() {
-			for _, status := range []consultationsdomain.BookingStatus{consultationsdomain.CancelledBookingStatus, consultationsdomain.CompletedBookingStatus} {
+			for _, status := range []consultationsdomain.BookingStatus{
+				consultationsdomain.CancelledBookingStatus,
+				consultationsdomain.CompletedBookingStatus,
+				consultationsdomain.NoShowBookingStatus,
+			} {
 				b := &consultationsdomain.Booking{Status: status, ScheduledAt: startsIn(7 * 24 * time.Hour)}
 
 				So(b.CanReschedule(now), ShouldBeFalse)
@@ -244,6 +254,87 @@ func TestBookingActionRequestValidate(t *testing.T) {
 
 		Convey("When the admin ID is invalid", func() {
 			So((&consultationsdomain.BookingActionRequest{BookingID: bookingID1, AdminUserID: ""}).Validate(), ShouldEqual, consultationsdomain.ErrInvalidUserID)
+		})
+	})
+}
+
+func TestGetAdminBookingFiltersValidate(t *testing.T) {
+	Convey("Given admin booking filters", t, func() {
+		Convey("When no consultant is set", func() {
+			So((&consultationsdomain.GetAdminBookingFilters{}).Validate(), ShouldBeNil)
+		})
+
+		Convey("When the consultant is a valid UUID", func() {
+			consultant := userID1
+
+			So((&consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultant}).Validate(), ShouldBeNil)
+		})
+
+		Convey("When the consultant is not a UUID", func() {
+			consultant := "x"
+
+			So((&consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultant}).Validate(), ShouldEqual, consultationsdomain.ErrInvalidConsultant)
+		})
+	})
+}
+
+func TestAddBookingNotesRequestNormalize(t *testing.T) {
+	Convey("Given notes with surrounding whitespace", t, func() {
+		req := consultationsdomain.AddBookingNotesRequest{Notes: "  call at noon \n"}
+
+		Convey("When it is normalized, the notes are trimmed", func() {
+			req.Normalize()
+
+			So(req.Notes, ShouldEqual, "call at noon")
+		})
+	})
+}
+
+func TestAddBookingNotesRequestValidate(t *testing.T) {
+	Convey("Given an add booking notes request", t, func() {
+		valid := func() *consultationsdomain.AddBookingNotesRequest {
+			return &consultationsdomain.AddBookingNotesRequest{BookingID: bookingID1, AdminUserID: userID1, Notes: "call at noon"}
+		}
+
+		Convey("When it is valid", func() {
+			So(valid().Validate(), ShouldBeNil)
+		})
+
+		Convey("When the booking ID is invalid", func() {
+			req := valid()
+			req.BookingID = "x"
+
+			So(req.Validate(), ShouldEqual, consultationsdomain.ErrInvalidBookingID)
+		})
+
+		Convey("When the admin ID is invalid", func() {
+			req := valid()
+			req.AdminUserID = ""
+
+			So(req.Validate(), ShouldEqual, consultationsdomain.ErrInvalidUserID)
+		})
+
+		Convey("When the notes are empty or only whitespace", func() {
+			for _, notes := range []string{"", " \t\n "} {
+				req := valid()
+				req.Notes = notes
+
+				So(req.Validate(), ShouldEqual, consultationsdomain.ErrInvalidReviewNotes)
+			}
+		})
+
+		Convey("When the notes are exactly at the limit", func() {
+			req := valid()
+			req.Notes = strings.Repeat("n", consultationsdomain.MaxBriefNotesLength)
+
+			So(req.Validate(), ShouldBeNil)
+		})
+
+		Convey("When the notes exceed the limit, whitespace around them not counted", func() {
+			req := valid()
+			req.Notes = "  " + strings.Repeat("n", consultationsdomain.MaxBriefNotesLength+1) + "  "
+
+			So(req.Validate(), ShouldEqual, consultationsdomain.ErrInvalidReviewNotes)
 		})
 	})
 }

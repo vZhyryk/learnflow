@@ -94,6 +94,28 @@ func TestConfirmAndComplete_Integration(t *testing.T) {
 				So(isInvalidState(repo.CompleteBooking(ctx, booking.ID, confirmer)), ShouldBeTrue)
 			})
 		})
+
+		Convey("SetNoShowBooking marks only a confirmed booking, and only for the admin who confirmed it", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				consultantID := testutil.InsertRandomTestUser(t, tx)
+				confirmer := testutil.InsertRandomTestUser(t, tx)
+				other := testutil.InsertRandomTestUser(t, tx)
+				booking := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantID, "2031-05-01")
+
+				So(isInvalidState(repo.SetNoShowBooking(ctx, booking.ID, confirmer)), ShouldBeTrue)
+
+				So(repo.ConfirmBooking(ctx, booking.ID, confirmer), ShouldBeNil)
+				So(isInvalidState(repo.SetNoShowBooking(ctx, booking.ID, other)), ShouldBeTrue)
+
+				So(repo.SetNoShowBooking(ctx, booking.ID, confirmer), ShouldBeNil)
+				status, _ := bookingStatus(ctx, tx, booking.ID)
+				So(status, ShouldEqual, "no_show")
+				So(testutil.CountRows(t, tx, `SELECT COUNT(*) FROM consultation_bookings WHERE id = $1 AND completed_at IS NOT NULL`, booking.ID), ShouldEqual, 1)
+
+				So(isInvalidState(repo.SetNoShowBooking(ctx, booking.ID, confirmer)), ShouldBeTrue)
+			})
+		})
 	})
 }
 
@@ -145,30 +167,30 @@ func TestCancelByAdmin_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 
 	Convey("Given stored bookings in real Postgres", t, func() {
-		Convey("Any admin cancels a booking nobody has confirmed, and becomes its handler", func() {
+		Convey("The slot consultant cancels a booking nobody has confirmed and becomes its handler; another admin cannot", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
 				consultantID := testutil.InsertRandomTestUser(t, tx)
-				adminID := testutil.InsertRandomTestUser(t, tx)
+				otherAdmin := testutil.InsertRandomTestUser(t, tx)
 				booking := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantID, "2031-05-01")
 
-				So(repo.CancelBookingByAdmin(ctx, booking.ID, adminID), ShouldBeNil)
+				So(isInvalidState(repo.CancelBookingByAdmin(ctx, booking.ID, otherAdmin)), ShouldBeTrue)
+				So(repo.CancelBookingByAdmin(ctx, booking.ID, consultantID), ShouldBeNil)
 
 				status, handledBy := bookingStatus(ctx, tx, booking.ID)
 				So(status, ShouldEqual, "cancelled")
 				So(handledBy, ShouldNotBeNil)
-				So(*handledBy, ShouldEqual, adminID)
-				So(isInvalidState(repo.CancelBookingByAdmin(ctx, booking.ID, adminID)), ShouldBeTrue)
+				So(*handledBy, ShouldEqual, consultantID)
+				So(isInvalidState(repo.CancelBookingByAdmin(ctx, booking.ID, consultantID)), ShouldBeTrue)
 			})
 		})
 
-		Convey("A confirmed booking can be cancelled only by the admin who confirmed it", func() {
+		Convey("A confirmed booking can be cancelled only by the slot consultant who confirmed it", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
-				consultantID := testutil.InsertRandomTestUser(t, tx)
 				confirmer := testutil.InsertRandomTestUser(t, tx)
 				other := testutil.InsertRandomTestUser(t, tx)
-				booking := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantID, "2031-05-01")
+				booking := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), confirmer, "2031-05-01")
 				So(repo.ConfirmBooking(ctx, booking.ID, confirmer), ShouldBeNil)
 
 				So(isInvalidState(repo.CancelBookingByAdmin(ctx, booking.ID, other)), ShouldBeTrue)
@@ -217,17 +239,20 @@ func TestBookingReads_Integration(t *testing.T) {
 			})
 		})
 
-		Convey("GetBookingByIDByAdmin finds any booking, and ErrBookingNotFound for an unknown id", func() {
+		Convey("GetBookingByIDByAdmin finds a booking only for the consultant of its slot", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
 				consultantID := testutil.InsertRandomTestUser(t, tx)
 				booking := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantID, "2031-05-01")
 
-				got, err := repo.GetBookingByIDByAdmin(ctx, booking.ID)
+				got, err := repo.GetBookingByIDByAdmin(ctx, booking.ID, consultantID)
 				So(err, ShouldBeNil)
 				So(got.ID, ShouldEqual, booking.ID)
 
-				_, err = repo.GetBookingByIDByAdmin(ctx, unknownUUID)
+				_, err = repo.GetBookingByIDByAdmin(ctx, booking.ID, testutil.InsertRandomTestUser(t, tx))
+				So(isNotFound(err), ShouldBeTrue)
+
+				_, err = repo.GetBookingByIDByAdmin(ctx, unknownUUID, consultantID)
 				So(isNotFound(err), ShouldBeTrue)
 			})
 		})
@@ -315,13 +340,16 @@ func TestUpdateBookingSlot_Integration(t *testing.T) {
 				booked := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "09:00", "booked")
 				free := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "11:00", "available")
 
-				So(repo.FreeSlot(ctx, booked, adminID), ShouldBeNil)
+				freed, err := repo.FreeSlot(ctx, booked, adminID)
+				So(err, ShouldBeNil)
+				So(freed.ID, ShouldEqual, booked)
 
 				var status string
 				So(tx.QueryRow(ctx, `SELECT status FROM consultation_slots WHERE id = $1`, booked).Scan(&status), ShouldBeNil)
 				So(status, ShouldEqual, "available")
 
-				So(errors.Is(repo.FreeSlot(ctx, free, adminID), consultationsdomain.ErrSlotNotAvailable), ShouldBeTrue)
+				_, err = repo.FreeSlot(ctx, free, adminID)
+				So(errors.Is(err, consultationsdomain.ErrSlotNotAvailable), ShouldBeTrue)
 			})
 		})
 	})
@@ -393,12 +421,12 @@ func TestGetAdminBookings_Integration(t *testing.T) {
 				first := newStoredBooking(ctx, t, repo, tx, clientID, consultantID, "2031-05-01")
 				second := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantID, "2031-05-02")
 				So(repo.AddNotesToBooking(ctx, "booking note", first.ID), ShouldBeNil)
-				So(repo.AddNotesToBrief(ctx, "brief note", first.BriefID), ShouldBeNil)
+				So(repo.AddNotesToBrief(ctx, "brief note", first.BriefID, consultantID), ShouldBeNil)
 
-				got, total, err := repo.GetAdminBookings(ctx, consultationsdomain.GetAdminBookingFilters{}, pagination.NewParams(1, 1000))
+				got, total, err := repo.GetAdminBookings(ctx, consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultantID}, pagination.NewParams(1, 50))
 
 				So(err, ShouldBeNil)
-				So(total, ShouldBeGreaterThanOrEqualTo, 2)
+				So(total, ShouldEqual, 2)
 				byID := map[string]*consultationsdomain.AdminBooking{}
 				for _, b := range got {
 					byID[b.ID] = b
@@ -411,6 +439,39 @@ func TestGetAdminBookings_Integration(t *testing.T) {
 				So(row.UserEmail, ShouldNotBeEmpty)
 				So(row.BookingNotes, ShouldEqual, "booking note")
 				So(row.BriefNotes, ShouldEqual, "brief note")
+			})
+		})
+	})
+}
+
+func TestGetAdminBookingsAllConsultants_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given bookings of two consultants in real Postgres", t, func() {
+		Convey("Without a consultant both are listed, and a consultant id narrows the list to that consultant", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				consultantA := testutil.InsertRandomTestUser(t, tx)
+				consultantB := testutil.InsertRandomTestUser(t, tx)
+				// Far-future dates put these rows first in the date-descending list, ahead of other packages' data.
+				ofA := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantA, "2099-12-30")
+				ofB := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantB, "2099-12-31")
+
+				all, total, err := repo.GetAdminBookings(ctx, consultationsdomain.GetAdminBookingFilters{}, pagination.NewParams(1, 50))
+				So(err, ShouldBeNil)
+				So(total, ShouldBeGreaterThanOrEqualTo, 2)
+				ids := map[string]bool{}
+				for _, b := range all {
+					ids[b.ID] = true
+				}
+				So(ids[ofA.ID], ShouldBeTrue)
+				So(ids[ofB.ID], ShouldBeTrue)
+
+				onlyB, totalB, err := repo.GetAdminBookings(ctx, consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultantB}, pagination.NewParams(1, 50))
+				So(err, ShouldBeNil)
+				So(totalB, ShouldEqual, 1)
+				So(onlyB, ShouldHaveLength, 1)
+				So(onlyB[0].ID, ShouldEqual, ofB.ID)
 			})
 		})
 	})
@@ -430,11 +491,11 @@ func TestGetAdminBookingsFilters_Integration(t *testing.T) {
 				confirmed := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantA, "2031-05-02")
 				cancelled := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantB, "2031-05-03")
 				So(repo.ConfirmBooking(ctx, confirmed.ID, adminID), ShouldBeNil)
-				So(repo.CancelBookingByAdmin(ctx, cancelled.ID, adminID), ShouldBeNil)
+				So(repo.CancelBookingByAdmin(ctx, cancelled.ID, consultantB), ShouldBeNil)
 				yes, no := true, false
 
 				ids := func(filters consultationsdomain.GetAdminBookingFilters) []string {
-					got, _, err := repo.GetAdminBookings(ctx, filters, pagination.NewParams(1, 1000))
+					got, _, err := repo.GetAdminBookings(ctx, filters, pagination.NewParams(1, 50))
 					So(err, ShouldBeNil)
 					out := make([]string, 0, len(got))
 					for _, b := range got {
@@ -451,10 +512,66 @@ func TestGetAdminBookingsFilters_Integration(t *testing.T) {
 				So(ids(consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultantB, IsCanceledFilterAdded: &yes}), ShouldResemble, []string{cancelled.ID})
 				So(ids(consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultantB, IsCompletedFilterAdded: &yes}), ShouldBeEmpty)
 
-				open := ids(consultationsdomain.GetAdminBookingFilters{IsConfirmedFilterAdded: &no, IsCanceledFilterAdded: &no})
-				So(open, ShouldContain, created.ID)
-				So(open, ShouldNotContain, confirmed.ID)
-				So(open, ShouldNotContain, cancelled.ID)
+				So(ids(consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultantA, IsConfirmedFilterAdded: &no, IsCanceledFilterAdded: &no}), ShouldResemble, []string{created.ID})
+				So(ids(consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultantB, IsConfirmedFilterAdded: &no, IsCanceledFilterAdded: &no}), ShouldBeEmpty)
+			})
+		})
+	})
+}
+
+func TestGetAdminBookingsCompletedFilter_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a completed and a no_show booking in real Postgres", t, func() {
+		Convey("The completed filter separates them, though both have completed_at", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				consultantID := testutil.InsertRandomTestUser(t, tx)
+				noShow := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantID, "2031-05-01")
+				completed := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantID, "2031-05-02")
+				for _, id := range []string{noShow.ID, completed.ID} {
+					So(repo.ConfirmBooking(ctx, id, consultantID), ShouldBeNil)
+				}
+				So(repo.SetNoShowBooking(ctx, noShow.ID, consultantID), ShouldBeNil)
+				So(repo.CompleteBooking(ctx, completed.ID, consultantID), ShouldBeNil)
+				yes, no := true, false
+
+				ids := func(filters consultationsdomain.GetAdminBookingFilters) []string {
+					got, _, err := repo.GetAdminBookings(ctx, filters, pagination.NewParams(1, 50))
+					So(err, ShouldBeNil)
+					out := make([]string, 0, len(got))
+					for _, b := range got {
+						out = append(out, b.ID)
+					}
+
+					return out
+				}
+
+				So(ids(consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultantID, IsCompletedFilterAdded: &yes}), ShouldResemble, []string{completed.ID})
+				So(ids(consultationsdomain.GetAdminBookingFilters{ConsultantID: &consultantID, IsCompletedFilterAdded: &no}), ShouldResemble, []string{noShow.ID})
+			})
+		})
+	})
+}
+
+func TestUpdateBookingSlotConfirmed_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a confirmed booking in real Postgres", t, func() {
+		Convey("UpdateBookingSlot sends a confirmed booking back to created, without confirmation data", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				consultantID := testutil.InsertRandomTestUser(t, tx)
+				booking := newStoredBooking(ctx, t, repo, tx, testutil.InsertRandomTestUser(t, tx), consultantID, "2031-05-01")
+				So(repo.ConfirmBooking(ctx, booking.ID, consultantID), ShouldBeNil)
+				newSlot := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-02", "11:00", "booked")
+
+				So(repo.UpdateBookingSlot(ctx, booking.ID, newSlot, time.Date(2031, 5, 2, 11, 0, 0, 0, time.UTC)), ShouldBeNil)
+
+				status, handledBy := bookingStatus(ctx, tx, booking.ID)
+				So(status, ShouldEqual, "created")
+				So(handledBy, ShouldBeNil)
+				So(testutil.CountRows(t, tx, `SELECT COUNT(*) FROM consultation_bookings WHERE id = $1 AND confirmed_at IS NULL`, booking.ID), ShouldEqual, 1)
 			})
 		})
 	})

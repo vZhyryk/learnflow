@@ -11,7 +11,7 @@
 --         notifications, announcements, activity_log, event_outbox, failed_jobs,
 --         admin_actions, support_chats, support_messages,
 --         account_recovery_tokens, articles, gift_coupons, user_sessions
--- Synced through: migration 000019
+-- Synced through: migration 000020
 
 -- Index naming convention: idx_{table}_{col1}_{col2}[_{qualifier}]
 --   qualifier = domain condition key: active, available, booked, pending, open, unread, unresolved, unused
@@ -60,7 +60,7 @@ CREATE INDEX idx_users_email_deleted ON users(LOWER(email)) WHERE deleted_at IS 
 
 CREATE TABLE user_profiles (
     user_id         uuid            PRIMARY KEY REFERENCES users(id) ON DELETE RESTRICT,
-    first_name      text,
+    first_name      text            NOT NULL,
     last_name       text,
     phone_number    varchar(20),
     -- ISO 3166-1 alpha-2; exact 2-char code enforced by CHECK
@@ -644,6 +644,8 @@ CREATE TABLE notification_preferences (
     email_on_support_message     boolean     NOT NULL DEFAULT true,
     email_on_announcement        boolean     NOT NULL DEFAULT true,
     email_on_failed_job          boolean     NOT NULL DEFAULT true,
+    email_on_booking_rescheduled boolean     NOT NULL DEFAULT true,
+    email_on_booking_cancelled   boolean     NOT NULL DEFAULT true,
     created_at                   timestamptz NOT NULL DEFAULT now(),
     updated_at                   timestamptz NOT NULL DEFAULT now()
 );
@@ -655,7 +657,7 @@ CREATE TABLE notification_preferences (
 CREATE TABLE notifications (
     id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'booking_confirmed', 'payment_confirmed', 'refund_processed', 'reminder', 'admin_message', 'new_content', 'consultation_booked_admin', 'support_message_admin', 're_engagement', 'failed_job_alert', 'announcement_sent')),
+    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'booking_confirmed', 'payment_confirmed', 'refund_processed', 'reminder', 'admin_message', 'new_content', 'consultation_booked_admin', 'support_message_admin', 're_engagement', 'failed_job_alert', 'announcement_sent', 'booking_rescheduled', 'booking_cancelled')),
     channel         text        NOT NULL CONSTRAINT notifications_channel_check         CHECK (channel IN ('email', 'in_app')),
     title           text,
     body            text,

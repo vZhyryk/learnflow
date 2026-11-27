@@ -1,6 +1,7 @@
 package consultationshttp_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -29,10 +30,7 @@ func TestRoutesUseTheRightChain(t *testing.T) {
 			RegisterRoutes(mux, taggedChain("user"), taggedChain("admin"), taggedChain("only_admin"))
 
 		chainOf := func(method, path string) string {
-			w := httptest.NewRecorder()
-			mux.ServeHTTP(w, httptest.NewRequest(method, path, http.NoBody))
-
-			return w.Header().Get("X-Chain")
+			return testutil.ServeHTTP(mux, httptest.NewRequestWithContext(context.Background(), method, path, http.NoBody)).Header().Get("X-Chain")
 		}
 		id := "/" + bookingUUID
 
@@ -50,12 +48,13 @@ func TestRoutesUseTheRightChain(t *testing.T) {
 			So(chainOf(http.MethodGet, "/v1/admin/consultations/slots"), ShouldEqual, "admin")
 			So(chainOf(http.MethodPatch, "/v1/admin/consultations/slots"), ShouldEqual, "admin")
 			So(chainOf(http.MethodPost, "/v1/admin/consultations/briefs"+id+"/notes"), ShouldEqual, "admin")
-			So(chainOf(http.MethodPut, "/v1/admin/consultations/bookings"+id+"/cancel"), ShouldEqual, "admin")
 			So(chainOf(http.MethodPost, "/v1/admin/consultations/bookings"), ShouldEqual, "admin")
 			So(chainOf(http.MethodPost, "/v1/admin/consultations/bookings"+id+"/notes"), ShouldEqual, "admin")
 		})
 
-		Convey("Confirming, completing and marking a no-show are admin-only", func() {
+		Convey("Confirming, cancelling, completing and marking a no-show are admin-only", func() {
+			So(chainOf(http.MethodPost, "/v1/admin/consultations/bookings/all"), ShouldEqual, "only_admin")
+			So(chainOf(http.MethodPut, "/v1/admin/consultations/bookings"+id+"/cancel"), ShouldEqual, "only_admin")
 			So(chainOf(http.MethodPut, "/v1/consultations/bookings"+id+"/confirm"), ShouldEqual, "only_admin")
 			So(chainOf(http.MethodPut, "/v1/consultations/bookings"+id+"/complete"), ShouldEqual, "only_admin")
 			So(chainOf(http.MethodPut, "/v1/consultations/bookings"+id+"/no_show"), ShouldEqual, "only_admin")

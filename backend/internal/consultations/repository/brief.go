@@ -33,9 +33,9 @@ func (rep *Repository) UpdateContextBrief(ctx context.Context, brief consultatio
 	return nil
 }
 
-// AddNotesToBrief sets the admin review notes of a brief.
-func (rep *Repository) AddNotesToBrief(ctx context.Context, notes, id string) error {
-	tag, err := rep.QueryRunner(ctx).Exec(ctx, addNotesToBriefSQL, id, notes)
+// AddNotesToBrief sets the review notes of a brief on the slot of the given consultant.
+func (rep *Repository) AddNotesToBrief(ctx context.Context, notes, id, adminID string) error {
+	tag, err := rep.QueryRunner(ctx).Exec(ctx, addNotesToBriefSQL, id, notes, adminID)
 	if err != nil {
 		return fmt.Errorf("repository.AddNotesToBrief: %w", err)
 	}
@@ -61,6 +61,7 @@ func (rep *Repository) UpdateSlotBrief(ctx context.Context, briefID, userID, slo
 	return nil
 }
 
+// GetBriefByID returns the brief and locks its row; call it inside a transaction.
 func (rep *Repository) GetBriefByID(ctx context.Context, briefID string) (*consultationsdomain.Brief, error) {
 	createdBrief, err := scanBrief(rep.QueryRunner(ctx).QueryRow(ctx, getBriefByIDSQL, briefID))
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -10,6 +10,10 @@ import (
 
 	adminrepository "learnflow_backend/internal/admin/repository"
 	articlerepository "learnflow_backend/internal/article/repository"
+	auditrepository "learnflow_backend/internal/audit/repository"
+	"learnflow_backend/internal/consultations"
+	consultationsrepository "learnflow_backend/internal/consultations/repository"
+	consultationservice "learnflow_backend/internal/consultations/service"
 	contentrepository "learnflow_backend/internal/content/repository"
 	courserepository "learnflow_backend/internal/courses/repository"
 	"learnflow_backend/internal/infrastructure/bootstrap"
@@ -48,6 +52,22 @@ func main() {
 	courseRepo := courserepository.NewRepository(dbInstance)
 
 	cleanUpPollInterval := 24 * time.Hour
+	slotGenerationInterval := 24 * time.Hour
+
+	slotSchedule, err := consultations.LoadSlotSchedule()
+	if err != nil {
+		jsonLogger.Fatal(err, nil)
+	}
+
+	consultationRepo := consultationsrepository.NewRepository(dbInstance)
+	consultationSvc := consultationservice.New(
+		consultationservice.Repos{
+			SlotRepo:    consultationRepo,
+			BriefRepo:   consultationRepo,
+			BookingRepo: consultationRepo,
+			ActionRepo:  auditrepository.New(dbInstance),
+		},
+		transactor, slotSchedule, app.Outbox)
 
 	workers := append([]worker.Worker{
 		worker.NewOutboxPoller(dbInstance, app.Publisher, app.Logger, transactor),
@@ -57,6 +77,7 @@ func main() {
 		worker.NewAnnouncementCleanUpWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewSessionCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewAnnouncementFanOutWorker(dbInstance, redisClient.Raw(), app.Logger, adminRepo, contentRepo, courseRepo, articleRepo),
+		worker.NewGenerateSlotsWorker(app.Logger, slotGenerationInterval, consultationSvc),
 	}, worker.NewEmailWorkers(dbInstance, redisClient.Raw(), app.Logger, app.Mailer, baseURL)...)
 	workers = append(workers, worker.NewTokenCleanupWorkers(dbInstance, app.Logger, cleanUpPollInterval)...)
 

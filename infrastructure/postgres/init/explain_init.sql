@@ -1,6 +1,6 @@
 -- LearnFlow database initialization — annotated version
 -- PostgreSQL 17+; run once on empty volume via /docker-entrypoint-initdb.d/
--- Synced through: migration 000019
+-- Synced through: migration 000020
 --
 -- GLOBAL DESIGN DECISIONS
 -- ───────────────────────
@@ -130,8 +130,10 @@ CREATE TABLE user_profiles (
     -- convenient to store but painful to consume. The notification service needs
     -- "Dear Vitaliy" (first name only). The admin panel sorts by last name.
     -- Splitting at the source avoids unreliable string parsing later.
-    -- Both are nullable — a user may fill in only what they want.
-    first_name      text,
+    -- last_name stays nullable — a user may leave it out.
+    -- [first_name NOT NULL]: added in migration 000020 — every email greets the user by first name;
+    -- rows without one were backfilled with 'User'.
+    first_name      text        NOT NULL,
     last_name       text,
 
     -- [phone_number as text]: Phone numbers include country codes, leading zeros,
@@ -1239,6 +1241,10 @@ CREATE TABLE notification_preferences (
     -- and lands in the DLQ (failed_jobs). Critical operational signal — admin should
     -- review failed_jobs dashboard. Default true because missed failures = silent data loss.
     email_on_failed_job          boolean     NOT NULL DEFAULT true,
+    -- [email_on_booking_rescheduled / email_on_booking_cancelled]: added in migration 000020 — separate
+    -- opt-outs for the booking reschedule and cancel emails, checked by their email workers (DEFAULT true).
+    email_on_booking_rescheduled boolean     NOT NULL DEFAULT true,
+    email_on_booking_cancelled   boolean     NOT NULL DEFAULT true,
 
     created_at                   timestamptz NOT NULL DEFAULT now(),
     updated_at                   timestamptz NOT NULL DEFAULT now()
@@ -1261,7 +1267,8 @@ CREATE TABLE notifications (
     -- in_progress content/course with last_interacted_at older than 14 days.
     -- 'failed_job_alert' — DLQ alert to admin when an event exhausts retries.
     -- 'announcement_sent' — platform-wide announcement broadcast to all active users.
-    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'booking_confirmed', 'payment_confirmed', 'refund_processed', 'reminder', 'admin_message', 'new_content', 'consultation_booked_admin', 'support_message_admin', 're_engagement', 'failed_job_alert', 'announcement_sent')),
+    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'booking_confirmed', 'payment_confirmed', 'refund_processed', 'reminder', 'admin_message', 'new_content', 'consultation_booked_admin', 'support_message_admin', 're_engagement', 'failed_job_alert', 'announcement_sent', 'booking_rescheduled', 'booking_cancelled')),
+    -- [booking_rescheduled, booking_cancelled kinds]: added in migration 000020 — records of the booking reschedule/cancel emails.
     channel         text        NOT NULL CONSTRAINT notifications_channel_check         CHECK (channel IN ('email', 'in_app')),
     title           text,
     body            text,

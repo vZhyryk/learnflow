@@ -27,10 +27,11 @@ type SlotRepository interface {
 	// CreateSlotsIfMissing inserts one slot per (dates[i], starts[i]) pair for the consultant and skips existing ones.
 	CreateSlotsIfMissing(ctx context.Context, consultantID string, dates []time.Time, starts []string, durationMinutes int) error
 	// GetConsultants returns the active admins, who conduct consultations.
-	GetConsultants(ctx context.Context) ([]*Consultant, error)
+	GetConsultants(ctx context.Context) ([]*User, error)
 	GetSlotByID(ctx context.Context, id string) (*Slot, error)
 	ScheduleBookSlot(ctx context.Context, id string, updatedBy string) error
-	FreeSlot(ctx context.Context, id, updatedBy string) error
+	FreeSlot(ctx context.Context, id, updatedBy string) (*Slot, error)
+	GetUserByID(ctx context.Context, id string) (*User, error)
 }
 
 // Service is the consultations use-case layer.
@@ -39,7 +40,7 @@ type Service interface {
 	GetAllSlots(ctx context.Context, slotRange SlotRange, consultantID *string) ([]*Slot, int, error)
 	UpdateSlots(ctx context.Context, req UpdateSlotsRequest) (*UpdateSlotsResult, error)
 	GenerateSlots(ctx context.Context) error
-	GetConsultants(ctx context.Context) ([]*Consultant, error)
+	GetConsultants(ctx context.Context) ([]*User, error)
 	UpdateContextBrief(ctx context.Context, req UpdateBriefContextRequest) error
 	AddNotesToBrief(ctx context.Context, req AddBriefNotesRequest) error
 	CreateBooking(ctx context.Context, req CreateBookingRequest) (id string, err error)
@@ -59,7 +60,7 @@ type BriefRepository interface {
 	CreateBrief(ctx context.Context, brief *Brief) (*Brief, error)
 	UpdateContextBrief(ctx context.Context, brief Brief) error
 	UpdateSlotBrief(ctx context.Context, briefID, userID, slotID string) error
-	AddNotesToBrief(ctx context.Context, notes, id string) error
+	AddNotesToBrief(ctx context.Context, notes, id, adminID string) error
 	GetBriefByID(ctx context.Context, briefID string) (*Brief, error)
 }
 
@@ -75,7 +76,7 @@ type BookingRepository interface {
 	GetAdminBookings(ctx context.Context, filters GetAdminBookingFilters, params pagination.Params) ([]*AdminBooking, int, error)
 	AddNotesToBooking(ctx context.Context, notes, id string) error
 	GetBookingByIDByUser(ctx context.Context, id, userID string) (*Booking, error)
-	GetBookingByIDByAdmin(ctx context.Context, id string) (*Booking, error)
+	GetBookingByIDByAdmin(ctx context.Context, id, adminID string) (*Booking, error)
 	GetBookingByBriefID(ctx context.Context, briefID string) (*Booking, error)
 	SetNoShowBooking(ctx context.Context, id, adminID string) error
 }

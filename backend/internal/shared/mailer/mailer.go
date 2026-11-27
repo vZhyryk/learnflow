@@ -5,8 +5,9 @@ import (
 	"crypto/tls"
 	"embed"
 	"fmt"
-	"html/template"
+	htmltemplate "html/template"
 	"learnflow_backend/internal/shared/validator"
+	texttemplate "text/template"
 	"time"
 
 	"gopkg.in/mail.v2"
@@ -71,26 +72,32 @@ func (m Mailer) Send(templateFile string, data any, ccUser CCUser, attachmentLis
 //go:embed templates
 var templateFS embed.FS
 
+// renderEmail runs subject and plainBody through text/template (no HTML escaping in plain text) and htmlBody through html/template.
 func renderEmail(templateFile string, data any) (subject, plainBody, htmlBody string, err error) {
-	tmpl, err := template.New("email").ParseFS(templateFS, "templates/"+templateFile)
+	textTmpl, err := texttemplate.New("email").ParseFS(templateFS, "templates/"+templateFile)
 	if err != nil {
-		return "", "", "", fmt.Errorf("mailer.renderEmail: parse template: %w", err)
+		return "", "", "", fmt.Errorf("mailer.renderEmail: parse text template: %w", err)
+	}
+
+	htmlTmpl, err := htmltemplate.New("email").ParseFS(templateFS, "templates/"+templateFile)
+	if err != nil {
+		return "", "", "", fmt.Errorf("mailer.renderEmail: parse html template: %w", err)
 	}
 
 	var buf bytes.Buffer
-	if err = tmpl.ExecuteTemplate(&buf, "subject", data); err != nil {
+	if err = textTmpl.ExecuteTemplate(&buf, "subject", data); err != nil {
 		return "", "", "", fmt.Errorf("mailer.renderEmail execute subject: %w", err)
 	}
 	subject = buf.String()
 
 	buf.Reset()
-	if err = tmpl.ExecuteTemplate(&buf, "plainBody", data); err != nil {
+	if err = textTmpl.ExecuteTemplate(&buf, "plainBody", data); err != nil {
 		return "", "", "", fmt.Errorf("mailer.renderEmail execute plainBody: %w", err)
 	}
 	plainBody = buf.String()
 
 	buf.Reset()
-	if err = tmpl.ExecuteTemplate(&buf, "htmlBody", data); err != nil {
+	if err = htmlTmpl.ExecuteTemplate(&buf, "htmlBody", data); err != nil {
 		return "", "", "", fmt.Errorf("mailer.renderEmail execute htmlBody: %w", err)
 	}
 	htmlBody = buf.String()

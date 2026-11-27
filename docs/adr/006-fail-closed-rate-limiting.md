@@ -15,3 +15,7 @@ Rate limiting (token bucket, Redis Lua script) protects `/auth/*` from brute-for
 - A Redis outage temporarily makes `/auth/*` unavailable to users — worse for availability than fail-open
 - But it eliminates an entire class of incident: "Redis goes down → login is wide open to unlimited brute-force" — a deliberate choice favoring security over availability specifically for the auth surface
 - Consistent with the same principle in the JWT blocklist check (ADR-004) — Redis-dependent security checks in this project are systematically fail-closed, not just the rate limiter
+
+## Implementation note (2026-11-19)
+
+The limiter is skipped entirely when `Limiter.Enabled` is false (the flag defaults to true), so fail-closed applies only while rate limiting is on.

@@ -54,10 +54,10 @@ func IsValidSlug(value string) bool {
 	return SlugRX.MatchString(value)
 }
 
-// IsValidFirstName reports whether value is 1-100 runes.
+// IsValidFirstName reports whether value is 2-100 runes.
 func IsValidFirstName(value string) bool {
 	n := utf8.RuneCountInString(value)
-	return n > 0 && n <= 100
+	return n >= 2 && n <= 100
 }
 
 // IsValidLastName reports whether value is at most 100 runes.

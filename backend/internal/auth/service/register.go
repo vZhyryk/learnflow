@@ -71,7 +71,7 @@ func (s *Service) Register(ctx context.Context, req authdomain.RegisterRequest) 
 				return nil, fmt.Errorf("register: create verification token: %w", err)
 			}
 
-			return newTokenPayload(id, user.Email, rawToken, expiresAt, userProfile), nil
+			return newTokenPayload(id, user.Email, userProfile.FirstName, rawToken, expiresAt), nil
 		})
 	})
 
@@ -91,7 +91,7 @@ func (s *Service) handleGetUserByEmailRegisterError(ctx context.Context, user *a
 	emitErr := s.outbox.Emit(ctx, events.AggregationTypeUser, user.ID, events.EventRegistrationAttemptOnExistingEmail, events.RegistrationAttemptPayload{
 		Email:    user.Email,
 		UserID:   user.ID,
-		UserName: userEmailUserProfile.GetFirstName(),
+		UserName: userEmailUserProfile.FirstName,
 	})
 	if emitErr != nil {
 		return fmt.Errorf("register: inform user: %w", emitErr)
@@ -113,7 +113,7 @@ func newUserProfileFromRegisterRequest(userID string, req authdomain.RegisterReq
 
 	return &authdomain.UserProfile{
 		UserID:      userID,
-		FirstName:   ptr.StringOrNil(req.FirstName),
+		FirstName:   req.FirstName,
 		LastName:    ptr.StringOrNil(req.LastName),
 		PhoneNumber: ptr.StringOrNil(req.PhoneNumber),
 		Country:     ptr.StringOrNil(req.Country),

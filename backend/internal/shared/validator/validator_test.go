@@ -116,8 +116,14 @@ func TestIsValidFirstName(t *testing.T) {
 			So(validator.IsValidFirstName(""), ShouldBeFalse)
 		})
 
-		Convey("1 rune is valid (boundary)", func() {
-			So(validator.IsValidFirstName("A"), ShouldBeTrue)
+		Convey("1 rune is invalid (boundary)", func() {
+			So(validator.IsValidFirstName("A"), ShouldBeFalse)
+			So(validator.IsValidFirstName("Я"), ShouldBeFalse)
+		})
+
+		Convey("2 runes is valid (boundary)", func() {
+			So(validator.IsValidFirstName("Al"), ShouldBeTrue)
+			So(validator.IsValidFirstName("Яр"), ShouldBeTrue)
 		})
 
 		Convey("100 runes is valid (boundary)", func() {

@@ -1,6 +1,6 @@
 Project LearnFlowDatabase {
   database_type: "PostgreSQL"
-  Note: 'Synchronized with backend/migrations through migration 000019. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
+  Note: 'Synchronized with backend/migrations through migration 000020. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
 }
 
 Table users {
@@ -28,7 +28,7 @@ Table users {
 
 Table user_profiles {
   user_id uuid [pk, ref: > users.id]
-  first_name text
+  first_name text [not null]
   last_name text
   phone_number text
   country text
@@ -530,6 +530,8 @@ Table notification_preferences {
   email_on_support_message boolean [not null, default: true]
   email_on_announcement boolean [not null, default: true]
   email_on_failed_job boolean [not null, default: true]
+  email_on_booking_rescheduled boolean [not null, default: true, note: 'migration 000020']
+  email_on_booking_cancelled boolean [not null, default: true, note: 'migration 000020']
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
 }
@@ -537,7 +539,7 @@ Table notification_preferences {
 Table notifications {
   id uuid [pk]
   user_id uuid [not null, ref: > users.id]
-  kind text [not null, note: 'CHECK: booking_created | booking_confirmed | payment_confirmed | refund_processed | reminder | admin_message | new_content | consultation_booked_admin | support_message_admin | re_engagement | failed_job_alert | announcement_sent']
+  kind text [not null, note: 'CHECK: booking_created | booking_confirmed | payment_confirmed | refund_processed | reminder | admin_message | new_content | consultation_booked_admin | support_message_admin | re_engagement | failed_job_alert | announcement_sent | booking_rescheduled | booking_cancelled (last two: migration 000020)']
   channel text [not null, note: 'CHECK: email | in_app']
   title text
   body text
@@ -586,7 +588,7 @@ Table announcement_email_deliveries {
   updated_at timestamptz [not null, default: `now()`]
   attempt_count integer [not null, default: 0, note: 'CHECK: >= 0; added in 000017']
 
-  Note: 'added in 000013 — durable checkpoint between the announcement fan-out worker and the delivery worker, see NOTIFICATION_FLOW.md'
+  Note: 'added in 000013 — durable checkpoint between the announcement fan-out worker and the delivery worker, see docs/db_operation_flows.md section 23.3'
 
   indexes {
     status [name: 'idx_announcement_email_deliveries_pending', note: 'Partial index WHERE status = pending']

@@ -16,7 +16,15 @@ func TestNewEmailWorkersRegistration(t *testing.T) {
 	Convey("Given every email worker returned by NewEmailWorkers", t, func() {
 		workers := NewEmailWorkers(nil, nil, testutil.NewTestLogger(), nil, testBaseURL)
 
-		So(workers, ShouldHaveLength, 11)
+		So(workers, ShouldHaveLength, 18)
+
+		recording := 0
+		for _, w := range workers {
+			if k, ok := w.(interface{ notificationKind() string }); ok && k.notificationKind() != "" {
+				recording++
+			}
+		}
+		So(recording, ShouldEqual, 7)
 
 		eventTypes := map[string]bool{}
 		names := map[string]bool{}

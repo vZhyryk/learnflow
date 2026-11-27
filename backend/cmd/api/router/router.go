@@ -138,7 +138,7 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 		})
 	admin.RegisterAdminRoutes(router, adminSvc, adminStaticWithAuth, chains.StaticWithAuth, a.Logger)
 
-	if err = route.registerConsultationRoutes(router, adminAction, transactor, chains.StaticWithAuth, adminStaticWithAuth, onlyAdminStaticWithAuth); err != nil {
+	if err = route.registerConsultationRoutes(router, adminAction, transactor, outbox, chains.StaticWithAuth, adminStaticWithAuth, onlyAdminStaticWithAuth); err != nil {
 		return nil, fmt.Errorf("router: NewRouter: %w", err)
 	}
 
@@ -165,14 +165,21 @@ func (route *RouteHandler) registerCatalogRoutes(router *http.ServeMux, chains a
 }
 
 // registerConsultationRoutes wires the consultations module: userChain for clients, adminChain for admins and subadmins, onlyAdminChain for admin-only actions.
-func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adminAction consultationsdomain.AdminActionRepository, transactor consultationsdomain.Transactor, userChain, adminChain, onlyAdminChain alice.Chain) error {
+func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adminAction consultationsdomain.AdminActionRepository, transactor consultationsdomain.Transactor, outbox *events.OutboxWriter, userChain, adminChain, onlyAdminChain alice.Chain) error {
 	slotSchedule, err := consultations.LoadSlotSchedule()
 	if err != nil {
 		return fmt.Errorf("registerConsultationRoutes: %w", err)
 	}
 
 	repo := consultationsrepository.NewRepository(route.App.DB)
-	svc := consultationservice.New(repo, repo, repo, adminAction, transactor, slotSchedule)
+	svc := consultationservice.New(
+		consultationservice.Repos{
+			SlotRepo:    repo,
+			BriefRepo:   repo,
+			BookingRepo: repo,
+			ActionRepo:  adminAction,
+		},
+		transactor, slotSchedule, outbox)
 	consultations.RegisterConsultationsRoutes(router, svc, userChain, adminChain, onlyAdminChain, route.App.Logger)
 
 	return nil

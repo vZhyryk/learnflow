@@ -26,7 +26,7 @@ type mockService struct {
 	getAvailableSlots func(ctx context.Context, slotRange consultationsdomain.SlotRange, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error)
 	getAllSlots       func(ctx context.Context, slotRange consultationsdomain.SlotRange, consultantID *string) ([]*consultationsdomain.Slot, int, error)
 	updateSlots       func(ctx context.Context, req consultationsdomain.UpdateSlotsRequest) (*consultationsdomain.UpdateSlotsResult, error)
-	getConsultants    func(ctx context.Context) ([]*consultationsdomain.Consultant, error)
+	getConsultants    func(ctx context.Context) ([]*consultationsdomain.User, error)
 	createBooking     func(ctx context.Context, req consultationsdomain.CreateBookingRequest) (string, error)
 	updateContext     func(ctx context.Context, req consultationsdomain.UpdateBriefContextRequest) error
 	addNotes          func(ctx context.Context, req consultationsdomain.AddBriefNotesRequest) error
@@ -70,7 +70,7 @@ func (m *mockService) GenerateSlots(context.Context) error {
 	panic("mockService.GenerateSlots not set")
 }
 
-func (m *mockService) GetConsultants(ctx context.Context) ([]*consultationsdomain.Consultant, error) {
+func (m *mockService) GetConsultants(ctx context.Context) ([]*consultationsdomain.User, error) {
 	if m.getConsultants == nil {
 		panic("mockService.GetConsultants not set")
 	}

@@ -223,7 +223,7 @@ func TestInitiateEmailChangeTokenIssued(t *testing.T) {
 				getUserByEmail: validGetUserByEmail,
 				getUserProfileByUserID: func(_ context.Context, _ string) (*authdomain.UserProfile, error) {
 					aliceName := "Alice"
-					return &authdomain.UserProfile{UserID: TestUserID, FirstName: &aliceName}, nil
+					return &authdomain.UserProfile{UserID: TestUserID, FirstName: aliceName}, nil
 				},
 			}
 			tRepo := &mockTokenRepo{

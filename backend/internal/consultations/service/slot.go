@@ -132,7 +132,7 @@ func (srv *Service) GenerateSlots(ctx context.Context) error {
 }
 
 // GetConsultants returns the consultants a client can choose from.
-func (srv *Service) GetConsultants(ctx context.Context) ([]*consultationsdomain.Consultant, error) {
+func (srv *Service) GetConsultants(ctx context.Context) ([]*consultationsdomain.User, error) {
 	consultants, err := srv.slotRepo.GetConsultants(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("service.GetConsultants: %w", err)

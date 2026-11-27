@@ -82,21 +82,53 @@ func TestUpdateContextBrief(t *testing.T) {
 			So(got.ID, ShouldBeEmpty)
 		})
 
-		Convey("When the booking is no longer in created status, nothing is updated", func() {
-			booking.Status = consultationsdomain.ConfirmedBookingStatus
+		Convey("When the booking is cancelled, nothing is updated", func() {
+			booking.Status = consultationsdomain.CancelledBookingStatus
 			err := build().UpdateContextBrief(context.Background(), req)
 
 			So(err, ShouldEqual, consultationsdomain.ErrCanceledBooking)
 			So(got.ID, ShouldBeEmpty)
 		})
+	})
+}
 
-		Convey("When the repository update fails", func() {
-			updateErr = consultationsdomain.ErrBriefNotFound
-			err := build().UpdateContextBrief(context.Background(), req)
+func TestUpdateContextBriefNotEditable(t *testing.T) {
+	Convey("Given a brief whose booking is past the created status", t, func() {
+		req := consultationsdomain.UpdateBriefContextRequest{
+			BriefID:  briefID,
+			UserID:   userID,
+			GoalType: consultationsdomain.CheckPartnerBriefGoal,
+			Goal:     padded("check my partner honestly"),
+			Context:  padded(strings.Repeat("x", 500)),
+		}
+		booking := &consultationsdomain.Booking{BriefID: briefID}
+		updated := false
+		svc := newTestBookingService(nil, &mockBriefRepo{
+			getBriefByID: func(context.Context, string) (*consultationsdomain.Brief, error) {
+				return &consultationsdomain.Brief{ID: briefID, UserID: userID}, nil
+			},
+			updateContextBrief: func(context.Context, consultationsdomain.Brief) error {
+				updated = true
+				return nil
+			},
+		}, &mockBookingRepo{
+			getBookingByBriefID: func(context.Context, string) (*consultationsdomain.Booking, error) { return booking, nil },
+		}, nil)
 
-			So(err, ShouldWrap, consultationsdomain.ErrBriefNotFound)
-			So(err.Error(), ShouldContainSubstring, "service.UpdateContextBrief")
-		})
+		for _, status := range []consultationsdomain.BookingStatus{
+			consultationsdomain.ConfirmedBookingStatus,
+			consultationsdomain.CompletedBookingStatus,
+			consultationsdomain.NoShowBookingStatus,
+		} {
+			Convey("When the booking is "+string(status)+", it can no longer be edited", func() {
+				booking.Status = status
+
+				err := svc.UpdateContextBrief(context.Background(), req)
+
+				So(err, ShouldEqual, consultationsdomain.ErrBookingNotEditable)
+				So(updated, ShouldBeFalse)
+			})
+		}
 	})
 }
 
@@ -105,11 +137,11 @@ func TestAddNotesToBrief(t *testing.T) {
 		req := consultationsdomain.AddBriefNotesRequest{BriefID: briefID, AdminUserID: admin, ReviewNotes: padded("ask about the history")}
 
 		Convey("When the notes are saved", func() {
-			var gotNotes, gotID string
+			var gotNotes, gotID, gotAdmin string
 			var gotAction *auditdomain.AdminAction
 			svc := newTestServiceWithBriefs(nil, &mockBriefRepo{
-				addNotesToBrief: func(_ context.Context, notes, id string) error {
-					gotNotes, gotID = notes, id
+				addNotesToBrief: func(_ context.Context, notes, id, adminID string) error {
+					gotNotes, gotID, gotAdmin = notes, id, adminID
 					return nil
 				},
 			}, &mockActionRepo{createAdminAction: func(_ context.Context, action *auditdomain.AdminAction) error {
@@ -120,6 +152,7 @@ func TestAddNotesToBrief(t *testing.T) {
 			So(svc.AddNotesToBrief(context.Background(), req), ShouldBeNil)
 			So(gotNotes, ShouldEqual, "ask about the history")
 			So(gotID, ShouldEqual, briefID)
+			So(gotAdmin, ShouldEqual, admin)
 			So(gotAction.AdminUserID, ShouldEqual, admin)
 			So(gotAction.ActionType, ShouldEqual, auditdomain.ActionAddNotes)
 			So(gotAction.TargetType, ShouldEqual, auditdomain.TargetBrief)
@@ -128,7 +161,7 @@ func TestAddNotesToBrief(t *testing.T) {
 
 		Convey("When the brief is not found, nothing is audited", func() {
 			svc := newTestServiceWithBriefs(nil, &mockBriefRepo{
-				addNotesToBrief: func(context.Context, string, string) error { return consultationsdomain.ErrBriefNotFound },
+				addNotesToBrief: func(context.Context, string, string, string) error { return consultationsdomain.ErrBriefNotFound },
 			}, &mockActionRepo{})
 
 			err := svc.AddNotesToBrief(context.Background(), req)
@@ -139,7 +172,7 @@ func TestAddNotesToBrief(t *testing.T) {
 
 		Convey("When the audit write fails", func() {
 			svc := newTestServiceWithBriefs(nil, &mockBriefRepo{
-				addNotesToBrief: func(context.Context, string, string) error { return nil },
+				addNotesToBrief: func(context.Context, string, string, string) error { return nil },
 			}, &mockActionRepo{createAdminAction: func(context.Context, *auditdomain.AdminAction) error {
 				return testutil.ErrDBUnexpected
 			}})

@@ -69,20 +69,34 @@ func scanPublicSlot(row repository.RowScanner) (*consultationsdomain.PublicSlot,
 	return slot, nil
 }
 
-func scanConsultant(row repository.RowScanner) (*consultationsdomain.Consultant, error) {
-	consultant := &consultationsdomain.Consultant{}
+// scanConsultant reads the public consultant columns of getConsultantsSQL, without the email.
+func scanConsultant(row repository.RowScanner) (*consultationsdomain.User, error) {
+	user := &consultationsdomain.User{}
+	err := row.Scan(&user.ID, &user.FirstName, &user.LastName, &user.AvatarURL, &user.Bio)
+	if err != nil {
+		return nil, err
+	}
+
+	return user, nil
+}
+
+// scanUser reads the columns of getUserByIDSQL, including the email used for notifications.
+func scanUser(row repository.RowScanner) (*consultationsdomain.User, error) {
+	user := &consultationsdomain.User{}
 	err := row.Scan(
-		&consultant.ID,
-		&consultant.FirstName,
-		&consultant.LastName,
-		&consultant.AvatarURL,
-		&consultant.Bio,
+		&user.ID,
+		&user.FirstName,
+		&user.LastName,
+		&user.AvatarURL,
+		&user.Bio,
+		&user.Email,
+		&user.Active,
 	)
 	if err != nil {
 		return nil, err
 	}
 
-	return consultant, nil
+	return user, nil
 }
 
 func scanBrief(row repository.RowScanner) (*consultationsdomain.Brief, error) {

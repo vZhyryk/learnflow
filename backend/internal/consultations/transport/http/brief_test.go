@@ -63,8 +63,11 @@ func TestUpdateBriefRoute(t *testing.T) {
 			So(testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(body, nil))).Code, ShouldEqual, http.StatusNotFound)
 		})
 
-		Convey("A booking that is no longer in created status → 409", func() {
+		Convey("A booking that is cancelled or no longer editable → 409", func() {
 			svcErr = consultationsdomain.ErrCanceledBooking
+			So(testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(body, nil))).Code, ShouldEqual, http.StatusConflict)
+
+			svcErr = consultationsdomain.ErrBookingNotEditable
 			So(testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(body, nil))).Code, ShouldEqual, http.StatusConflict)
 		})
 

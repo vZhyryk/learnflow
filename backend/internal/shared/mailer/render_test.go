@@ -29,7 +29,7 @@ func TestRenderEmail(t *testing.T) {
 			_, _, _, err := renderEmail("does_not_exist.html", nil)
 
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "renderEmail: parse template")
+			So(err.Error(), ShouldContainSubstring, "renderEmail: parse text template")
 		})
 
 		Convey("data incompatible with template fields returns an execute error", func() {
@@ -70,7 +70,7 @@ func TestMailerSendDialFailure(t *testing.T) {
 			err := m.Send("does_not_exist.html", nil, CCUser{Mail: "user@example.com", Username: "Alice"}, nil)
 
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "renderEmail: parse template")
+			So(err.Error(), ShouldContainSubstring, "renderEmail: parse text template")
 		})
 	})
 }
@@ -110,5 +110,159 @@ func TestRenderEmailGrantAccessTemplate(t *testing.T) {
 		So(plainBody, ShouldContainSubstring, "Go Basics")
 		So(htmlBody, ShouldContainSubstring, "course")
 		So(htmlBody, ShouldContainSubstring, "Go Basics")
+	})
+}
+
+func TestRenderEmailBookingRescheduledTemplates(t *testing.T) {
+	Convey("booking rescheduled email templates", t, func() {
+		data := map[string]any{
+			"name":            "Alice",
+			"client_name":     "Bob",
+			"old_start":       "2031-05-01 09:00 (Europe/Warsaw)",
+			"new_start":       "2031-05-03 12:00 (Europe/Warsaw)",
+			"duration":        "02:00",
+			"consultant_name": "Carol",
+		}
+
+		Convey("every template shows the duration as hours:minutes, without a unit suffix", func() {
+			for _, file := range []string{"email_booking_rescheduled_user.html", "email_booking_rescheduled_admin.html", "email_booking_consultant_changed.html"} {
+				_, plainBody, htmlBody, err := renderEmail(file, data)
+
+				So(err, ShouldBeNil)
+				So(plainBody, ShouldContainSubstring, "Duration: 02:00\n")
+				So(htmlBody, ShouldContainSubstring, ">02:00</td>")
+			}
+		})
+
+		Convey("the user email lists both times and the consultant", func() {
+			subject, plainBody, htmlBody, err := renderEmail("email_booking_rescheduled_user.html", data)
+
+			So(err, ShouldBeNil)
+			So(subject, ShouldContainSubstring, "rescheduled")
+			for _, body := range []string{plainBody, htmlBody} {
+				So(body, ShouldContainSubstring, "Alice")
+				So(body, ShouldContainSubstring, "2031-05-01 09:00")
+				So(body, ShouldContainSubstring, "2031-05-03 12:00")
+				So(body, ShouldContainSubstring, "Carol")
+				So(body, ShouldNotContainSubstring, "previously")
+				So(body, ShouldContainSubstring, "confirmed again")
+			}
+		})
+
+		Convey("the consultant email names the client and asks for confirmation", func() {
+			_, plainBody, htmlBody, err := renderEmail("email_booking_rescheduled_admin.html", data)
+
+			So(err, ShouldBeNil)
+			So(plainBody, ShouldContainSubstring, "Bob")
+			So(htmlBody, ShouldContainSubstring, "2031-05-03 12:00")
+			So(plainBody, ShouldContainSubstring, "waiting for your confirmation")
+			So(htmlBody, ShouldContainSubstring, "waiting for your confirmation")
+		})
+
+		Convey("the previous consultant is told the slot is free again", func() {
+			subject, plainBody, htmlBody, err := renderEmail("email_booking_consultant_changed.html", data)
+
+			So(err, ShouldBeNil)
+			So(subject, ShouldContainSubstring, "another consultant")
+			So(plainBody, ShouldContainSubstring, "Bob")
+			So(plainBody, ShouldContainSubstring, "2031-05-01 09:00")
+			So(htmlBody, ShouldContainSubstring, "available again")
+		})
+
+		Convey("user-supplied names are HTML-escaped", func() {
+			data["client_name"] = "<script>alert(1)</script>"
+
+			_, _, htmlBody, err := renderEmail("email_booking_rescheduled_admin.html", data)
+
+			So(err, ShouldBeNil)
+			So(htmlBody, ShouldNotContainSubstring, "<script>")
+		})
+
+		Convey("the plain-text body keeps names as typed, only the html body escapes them", func() {
+			data["client_name"] = "O'Neil & Co"
+
+			_, plainBody, htmlBody, err := renderEmail("email_booking_rescheduled_admin.html", data)
+
+			So(err, ShouldBeNil)
+			So(plainBody, ShouldContainSubstring, "O'Neil & Co")
+			So(htmlBody, ShouldContainSubstring, "O&#39;Neil &amp; Co")
+		})
+	})
+}
+
+func TestRenderEmailBookingCreatedTemplate(t *testing.T) {
+	Convey("booking created email to the consultant", t, func() {
+		data := map[string]any{
+			"name":        "Anna",
+			"client_name": "Bob Kowalski",
+			"start":       "2031-05-01 09:00 (Europe/Warsaw)",
+			"duration":    "01:00",
+			"goal_type":   "Recover after a breakup",
+			"goal":        "Line one\nLine two",
+		}
+
+		Convey("it names the client, the time, the topic and the goal, and asks for confirmation", func() {
+			subject, plainBody, htmlBody, err := renderEmail("email_booking_created_admin.html", data)
+
+			So(err, ShouldBeNil)
+			So(subject, ShouldContainSubstring, "New consultation booked")
+			for _, body := range []string{plainBody, htmlBody} {
+				So(body, ShouldContainSubstring, "Anna")
+				So(body, ShouldContainSubstring, "Bob Kowalski")
+				So(body, ShouldContainSubstring, "2031-05-01 09:00 (Europe/Warsaw)")
+				So(body, ShouldContainSubstring, "01:00")
+				So(body, ShouldContainSubstring, "Recover after a breakup")
+				So(body, ShouldContainSubstring, "Line one")
+				So(body, ShouldContainSubstring, "waiting for your confirmation")
+			}
+		})
+
+		Convey("the client's goal text is escaped in the html body", func() {
+			data["goal"] = "<img src=x onerror=alert(1)>"
+
+			_, plainBody, htmlBody, err := renderEmail("email_booking_created_admin.html", data)
+
+			So(err, ShouldBeNil)
+			So(htmlBody, ShouldNotContainSubstring, "<img")
+			So(plainBody, ShouldContainSubstring, "<img src=x onerror=alert(1)>")
+		})
+	})
+}
+
+func TestRenderEmailBookingCreatedUserAndCancelledTemplates(t *testing.T) {
+	Convey("booking created (client) and cancelled email templates", t, func() {
+		data := map[string]any{
+			"name":            "Bob",
+			"client_name":     "Bob Kowalski",
+			"consultant_name": "Anna Nowak",
+			"start":           "2031-05-01 09:00 (Europe/Warsaw)",
+			"duration":        "01:00",
+			"goal_type":       "Recover after a breakup",
+		}
+		cases := []struct {
+			file, subject string
+			mentions      []string
+		}{
+			{"email_booking_created_user.html", "Your consultation is booked", []string{"Anna Nowak", "Recover after a breakup", "48 hours"}},
+			{"email_booking_cancelled_admin.html", "A consultation was cancelled", []string{"Bob Kowalski", "available for booking again"}},
+			{"email_booking_cancelled_user.html", "Your consultation was cancelled", []string{"Anna Nowak", "book another time"}},
+		}
+
+		for _, c := range cases {
+			Convey(c.file+" renders the subject, the time, the duration and its own details", func() {
+				subject, plainBody, htmlBody, err := renderEmail(c.file, data)
+
+				So(err, ShouldBeNil)
+				So(subject, ShouldContainSubstring, c.subject)
+				for _, body := range []string{plainBody, htmlBody} {
+					So(body, ShouldContainSubstring, "Bob")
+					So(body, ShouldContainSubstring, "2031-05-01 09:00 (Europe/Warsaw)")
+					So(body, ShouldContainSubstring, "01:00")
+					for _, m := range c.mentions {
+						So(body, ShouldContainSubstring, m)
+					}
+				}
+			})
+		}
 	})
 }

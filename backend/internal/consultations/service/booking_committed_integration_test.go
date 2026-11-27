@@ -14,6 +14,7 @@ import (
 	auditrepository "learnflow_backend/internal/audit/repository"
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	consultationsrepository "learnflow_backend/internal/consultations/repository"
+	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/shared/testutil"
 
@@ -27,7 +28,7 @@ type committedFixture struct {
 	pool         *pgxpool.Pool
 	svc          *Service
 	consultantID string
-	adminID      string
+	adminID      string // the consultant of the fixture slots: admin actions are limited to their own slots
 	userIDs      []string
 }
 
@@ -36,17 +37,13 @@ func newCommittedFixture(t *testing.T) *committedFixture {
 
 	pool := testutil.NewTestPool(t)
 	repo := consultationsrepository.NewRepository(pool)
-	loc, err := time.LoadLocation(consultationsdomain.SlotTimeZone)
-	if err != nil {
-		t.Fatalf("newCommittedFixture: %v", err)
-	}
-
 	f := &committedFixture{
-		pool:         pool,
-		svc:          New(repo, repo, repo, auditrepository.New(pool), db.NewTransactor(pool), consultationsdomain.DefaultSlotSchedule(loc)),
+		pool: pool,
+		svc: New(Repos{SlotRepo: repo, BriefRepo: repo, BookingRepo: repo, ActionRepo: auditrepository.New(pool)},
+			db.NewTransactor(pool), testSchedule(), events.NewOutboxWriter(pool)),
 		consultantID: testutil.InsertTestUser(t, pool, testutil.RandomTestEmail(t, "cons-consultant")),
-		adminID:      testutil.InsertTestUser(t, pool, testutil.RandomTestEmail(t, "cons-admin")),
 	}
+	f.adminID = f.consultantID
 	t.Cleanup(func() { f.cleanup(t) })
 
 	return f
@@ -85,13 +82,15 @@ func (f *committedFixture) cleanup(t *testing.T) {
 	}
 
 	for _, q := range []string{
+		`DELETE FROM event_outbox WHERE aggregate_type = 'booking'
+			AND aggregate_id::text IN (SELECT id::text FROM consultation_bookings WHERE user_id = ANY($1))`,
 		`DELETE FROM consultation_bookings WHERE user_id = ANY($1)`,
 		`DELETE FROM consultation_briefs WHERE user_id = ANY($1)`,
 	} {
 		f.pool.Exec(ctx, q, f.userIDs) //nolint:errcheck,gosec // best-effort cleanup of throwaway test data
 	}
-	f.pool.Exec(ctx, `DELETE FROM consultation_slots WHERE consultant_id = $1`, f.consultantID)            //nolint:errcheck,gosec // best-effort cleanup
-	f.pool.Exec(ctx, `DELETE FROM users WHERE id = ANY($1)`, append(f.userIDs, f.consultantID, f.adminID)) //nolint:errcheck,gosec // best-effort cleanup
+	f.pool.Exec(ctx, `DELETE FROM consultation_slots WHERE consultant_id = $1`, f.consultantID) //nolint:errcheck,gosec // best-effort cleanup
+	f.pool.Exec(ctx, `DELETE FROM users WHERE id = ANY($1)`, append(f.userIDs, f.consultantID)) //nolint:errcheck,gosec // best-effort cleanup
 }
 
 func TestCreateBookingTransaction_Integration(t *testing.T) {
@@ -236,13 +235,12 @@ func TestBriefService_Integration(t *testing.T) {
 		})
 
 		Convey("Notes on an unknown brief are refused and not audited", func() {
-			unknown := "00000000-0000-4000-8000-000000000000"
 			err := f.svc.AddNotesToBrief(ctx, consultationsdomain.AddBriefNotesRequest{
-				BriefID: unknown, AdminUserID: f.adminID, ReviewNotes: "x",
+				BriefID: unknownUUID, AdminUserID: f.adminID, ReviewNotes: "x",
 			})
 
 			So(errors.Is(err, consultationsdomain.ErrBriefNotFound), ShouldBeTrue)
-			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM admin_actions WHERE target_id = $1`, unknown), ShouldEqual, 0)
+			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM admin_actions WHERE target_id = $1`, unknownUUID), ShouldEqual, 0)
 		})
 	})
 }

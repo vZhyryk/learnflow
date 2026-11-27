@@ -134,8 +134,16 @@ func TestRescheduleBookingRoute(t *testing.T) {
 			So(serve(bookingUUID, valid), ShouldEqual, http.StatusNotFound)
 		})
 
+		Convey("An inactive client or consultant → 404", func() {
+			svcErr = consultationsdomain.ErrUserNotFound
+			So(serve(bookingUUID, valid), ShouldEqual, http.StatusNotFound)
+		})
+
 		Convey("A booking that is too close or a slot that is taken → 409", func() {
 			svcErr = consultationsdomain.ErrRescheduleTooLate
+			So(serve(bookingUUID, valid), ShouldEqual, http.StatusConflict)
+
+			svcErr = consultationsdomain.ErrBookingNotReschedulable
 			So(serve(bookingUUID, valid), ShouldEqual, http.StatusConflict)
 
 			svcErr = consultationsdomain.ErrSlotNotAvailable
@@ -207,8 +215,58 @@ func TestGetAdminBookingsRoute(t *testing.T) {
 			So(testutil.DecodeBody(t, w.Body.Bytes())["count"], ShouldEqual, 1)
 		})
 
+		Convey("A consultant_id in the body is ignored: the list stays on the admin's own slots", func() {
+			w := testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(`{"consultant_id":"`+slotUUID+`"}`, nil)))
+
+			So(w.Code, ShouldEqual, http.StatusOK)
+			So(*got.ConsultantID, ShouldEqual, adminID)
+		})
+
 		Convey("An unknown filter field → 400", func() {
 			So(testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(`{"nope":true}`, nil))).Code, ShouldEqual, http.StatusBadRequest)
+		})
+
+		Convey("An unexpected service error → 500", func() {
+			svcErr = testutil.ErrDBUnexpected
+			So(testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(`{}`, nil))).Code, ShouldEqual, http.StatusInternalServerError)
+		})
+	})
+}
+
+func TestGetAllAdminBookingsRoute(t *testing.T) {
+	Convey("POST "+adminBookingsPath+"/all", t, func() {
+		var got consultationsdomain.GetAdminBookingFilters
+		var called bool
+		var svcErr error
+		svc := &mockService{getAdminBookings: func(_ context.Context, filters consultationsdomain.GetAdminBookingFilters, _ pagination.Params) ([]*consultationsdomain.AdminBooking, int, error) {
+			got, called = filters, true
+			return []*consultationsdomain.AdminBooking{{ID: "b1"}, {ID: "b2"}}, 2, svcErr
+		}}
+		f := newHTTPFixture(svc, http.MethodPost, adminBookingsPath+"/all")
+
+		Convey("Without consultant_id it lists every consultant, not the session admin's slots", func() {
+			w := testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(`{"completed_at":true}`, nil)))
+
+			So(w.Code, ShouldEqual, http.StatusOK)
+			So(got.ConsultantID, ShouldBeNil)
+			So(got.IsCompletedFilterAdded, ShouldNotBeNil)
+			So(*got.IsCompletedFilterAdded, ShouldBeTrue)
+			So(testutil.DecodeBody(t, w.Body.Bytes())["count"], ShouldEqual, 2)
+		})
+
+		Convey("A consultant_id narrows it to that consultant", func() {
+			w := testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(`{"consultant_id":"`+slotUUID+`"}`, nil)))
+
+			So(w.Code, ShouldEqual, http.StatusOK)
+			So(got.ConsultantID, ShouldNotBeNil)
+			So(*got.ConsultantID, ShouldEqual, slotUUID)
+		})
+
+		Convey("A consultant_id that is not a UUID → 400 and the service is not called", func() {
+			w := testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(`{"consultant_id":"x"}`, nil)))
+
+			So(w.Code, ShouldEqual, http.StatusBadRequest)
+			So(called, ShouldBeFalse)
 		})
 
 		Convey("An unexpected service error → 500", func() {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/shared/testutil"
 
 	"github.com/jackc/pgx/v5"
@@ -138,6 +139,70 @@ func TestFailedJobRawTokenScrubbed_Integration(t *testing.T) {
 				w.markPublished(ctx, []string{id})
 
 				So(hasRawToken(t, ctx, tx, id), ShouldBeFalse)
+			})
+		})
+	})
+}
+
+// insertDLQRow inserts a failed_jobs row with a far-past failed_at so it sorts ahead of other packages' rows in the poll batch.
+func insertDLQRow(ctx context.Context, t *testing.T, tx pgx.Tx, eventType string, attemptCount int, resolved bool) (id string) {
+	t.Helper()
+
+	err := tx.QueryRow(ctx,
+		`INSERT INTO failed_jobs (event_type, queue_name, payload_json, attempt_count, failed_at, resolved_at)
+		 VALUES ($1, 'email', '{"id":"u-1"}', $2, '2000-01-01', CASE WHEN $3 THEN now() END)
+		 RETURNING id`,
+		eventType, attemptCount, resolved,
+	).Scan(&id)
+	if err != nil {
+		t.Fatalf("insertDLQRow: %v", err)
+	}
+
+	return id
+}
+
+func TestDLQRetryWorkerPoll_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given failed_jobs rows in several states and a working publisher", t, func() {
+		Convey("Only unresolved rows below the ceiling are requeued and resolved; an unknown event type is closed at once", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				retryable := insertDLQRow(ctx, t, tx, "user.registered", 1, false)
+				alreadyResolved := insertDLQRow(ctx, t, tx, "user.registered", 1, true)
+				atCeiling := insertDLQRow(ctx, t, tx, "user.registered", dlqMaxAttempts, false)
+				unknown := insertDLQRow(ctx, t, tx, "no.such.event", 0, false)
+
+				published := map[string]int{}
+				publisher := &mockPublisher{publish: func(_ context.Context, eventType events.EventType, _ any) error {
+					published[string(eventType)]++
+					return nil
+				}}
+				NewDLQRetryWorker(tx, publisher, testutil.NewTestLogger(), testutil.NoopTransactor{}).poll(ctx)
+
+				note := func(id string) (resolutionNote *string, resolved bool, attempts int) {
+					So(tx.QueryRow(ctx, `SELECT resolution_note, resolved_at IS NOT NULL, attempt_count FROM failed_jobs WHERE id = $1`, id).
+						Scan(&resolutionNote, &resolved, &attempts), ShouldBeNil)
+					return resolutionNote, resolved, attempts
+				}
+
+				So(published["user.registered"], ShouldBeGreaterThanOrEqualTo, 1)
+				So(published["no.such.event"], ShouldEqual, 0)
+
+				retried, retriedResolved, _ := note(retryable)
+				So(retriedResolved, ShouldBeTrue)
+				So(*retried, ShouldEqual, "retried_successfully")
+
+				_, _, resolvedAttempts := note(alreadyResolved)
+				So(resolvedAttempts, ShouldEqual, 1)
+
+				ceilingNote, ceilingResolved, ceilingAttempts := note(atCeiling)
+				So(ceilingNote, ShouldBeNil)
+				So(ceilingResolved, ShouldBeFalse)
+				So(ceilingAttempts, ShouldEqual, dlqMaxAttempts)
+
+				unknownNote, unknownResolved, _ := note(unknown)
+				So(unknownResolved, ShouldBeTrue)
+				So(*unknownNote, ShouldEqual, "max_retries_exceeded")
 			})
 		})
 	})

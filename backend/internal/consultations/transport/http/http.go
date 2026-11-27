@@ -37,10 +37,11 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, staticChain, adminChain, on
 	mux.Handle("PATCH /v1/consultations/bookings/{id}", staticChain.ThenFunc(h.rescheduleBooking))
 	mux.Handle("PUT /v1/consultations/bookings/{id}/confirm", onlyAdminChain.ThenFunc(h.confirmBooking))
 	mux.Handle("PUT /v1/consultations/bookings/{id}/cancel", staticChain.ThenFunc(h.cancelBookingByUser))
-	mux.Handle("PUT /v1/admin/consultations/bookings/{id}/cancel", adminChain.ThenFunc(h.cancelBookingByAdmin))
+	mux.Handle("PUT /v1/admin/consultations/bookings/{id}/cancel", onlyAdminChain.ThenFunc(h.cancelBookingByAdmin))
 	mux.Handle("PUT /v1/consultations/bookings/{id}/complete", onlyAdminChain.ThenFunc(h.completeBooking))
 	mux.Handle("PUT /v1/consultations/bookings/{id}/no_show", onlyAdminChain.ThenFunc(h.setNoShowBooking))
 	mux.Handle("GET /v1/consultations/bookings", staticChain.ThenFunc(h.getUserBookings))
-	mux.Handle("POST /v1/admin/consultations/bookings", adminChain.ThenFunc(h.getAdminBookings))
+	mux.Handle("POST /v1/admin/consultations/bookings", adminChain.ThenFunc(h.listAdminBookings(true)))
+	mux.Handle("POST /v1/admin/consultations/bookings/all", onlyAdminChain.ThenFunc(h.listAdminBookings(false)))
 	mux.Handle("POST /v1/admin/consultations/bookings/{id}/notes", adminChain.ThenFunc(h.addNotesToBooking))
 }

@@ -7,10 +7,12 @@ const (
 	bookingColumns     = `id, brief_id, user_id, slot_id, payment_id, status, scheduled_at, confirmed_at, cancelled_at, completed_at, handled_by_user_id, notes, created_at, updated_at`
 
 	// $3 is an optional consultant filter: NULL lists every consultant.
+	// Slots of a blocked or deleted consultant are not offered (the EXISTS filter in both queries).
 	getAvailableSlotsSQL = `
 		SELECT ` + publicSlotsColumns + `
 		FROM consultation_slots
 		WHERE status = 'available' AND date BETWEEN $1 AND $2 AND ($3::uuid IS NULL OR consultant_id = $3)
+			AND EXISTS (SELECT 1 FROM users u WHERE u.id = consultant_id AND u.status = 'active' AND u.deleted_at IS NULL)
 		ORDER BY date, start_time, consultant_id
 	`
 
@@ -18,6 +20,7 @@ const (
 		SELECT COUNT(*)
 		FROM consultation_slots
 		WHERE status = 'available' AND date BETWEEN $1 AND $2 AND ($3::uuid IS NULL OR consultant_id = $3)
+			AND EXISTS (SELECT 1 FROM users u WHERE u.id = consultant_id AND u.status = 'active' AND u.deleted_at IS NULL)
 	`
 
 	// The join condition matches idx_consultation_bookings_slot_id_active_unique, so a slot has at most
@@ -77,6 +80,14 @@ const (
 		ORDER BY u.id
 	`
 
+	getUserByIDSQL = `
+		SELECT u.id, COALESCE(up.first_name, ''), COALESCE(up.last_name, ''), COALESCE(up.avatar_url, ''), COALESCE(up.bio, ''), u.email,
+			u.status = 'active' AND u.deleted_at IS NULL
+		FROM users u
+		LEFT JOIN user_profiles up ON up.user_id = u.id
+		WHERE u.id = $1
+	`
+
 	insertBriefSQL = `
 		INSERT INTO consultation_briefs (user_id, slot_id, goal_type, goal, context)
 		VALUES ($1, $2, $3, $4, $5)
@@ -109,7 +120,7 @@ const (
 		UPDATE consultation_briefs
 		SET review_notes = $2,
 		updated_at = now()
-		WHERE id = $1
+		WHERE id = $1 AND slot_id IN (SELECT id FROM consultation_slots WHERE consultant_id = $3)
 	`
 
 	insertBookingSQL = `
@@ -119,8 +130,11 @@ const (
 
 	updateBookingSlotSQL = `
 		UPDATE consultation_bookings
-		SET slot_id = $2,
+		SET status = 'created',
+		slot_id = $2,
 		scheduled_at = $3,
+		confirmed_at = NULL,
+		handled_by_user_id = NULL,
 		updated_at = now()
 		WHERE id = $1 AND status <> 'cancelled' AND status <> 'completed' AND status <> 'no_show'
 	`
@@ -150,19 +164,12 @@ const (
           updated_at = now()
       WHERE id = $1
         AND status IN ('created', 'confirmed')
-        AND (status = 'created' OR handled_by_user_id = $2)`
+        AND (status = 'created' OR handled_by_user_id = $2)
+        AND slot_id IN (SELECT id FROM consultation_slots WHERE consultant_id = $2)`
 
-	completeBookingSQL = `
+	finishBookingSQL = `
 		UPDATE consultation_bookings
-		SET status = 'completed',
-		completed_at = now(),
-		updated_at = now()
-		WHERE id = $1 AND handled_by_user_id = $2 AND status = 'confirmed'
-	`
-
-	setNoShowBookingSQL = `
-		UPDATE consultation_bookings
-		SET status = 'no_show',
+		SET status = $3,
 		completed_at = now(),
 		updated_at = now()
 		WHERE id = $1 AND handled_by_user_id = $2 AND status = 'confirmed'
@@ -206,7 +213,7 @@ const (
 		WHERE ($1::uuid IS NULL OR cs.consultant_id = $1)
           	AND ($2::boolean IS NULL OR (cb.confirmed_at IS NOT NULL) = $2)
           	AND ($3::boolean IS NULL OR (cb.cancelled_at IS NOT NULL) = $3)
-          	AND ($4::boolean IS NULL OR (cb.completed_at IS NOT NULL) = $4)
+          	AND ($4::boolean IS NULL OR (cb.status = 'completed') = $4)
 	`
 
 	getAdminBookingsSQL = `
@@ -254,7 +261,7 @@ const (
 	getBookingByIDByAdminSQL = `
 		SELECT ` + bookingColumns + `
 		FROM consultation_bookings
-		WHERE id = $1
+		WHERE id = $1 AND slot_id IN (SELECT id FROM consultation_slots WHERE consultant_id = $2)
 		FOR UPDATE
 		`
 
@@ -271,7 +278,7 @@ const (
 		updated_at = now(),
 		updated_by = $2
 		WHERE id = $1 AND status = 'booked'
-	`
+		RETURNING ` + slotsColumns
 
 	scheduleBookSlotSQL = `
 		UPDATE consultation_slots

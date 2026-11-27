@@ -47,6 +47,20 @@ func TestGetSlotByID(t *testing.T) {
 		[]any{slot.ID}, consultationsdomain.ErrSlotNotFound)
 }
 
+func TestGetUserByID(t *testing.T) {
+	user := fakeConsultant(5)
+	user.Email = "anna5@example.com"
+	user.Active = true
+
+	testutil.TestQueryRowMethod(t, "GetUserByID", user, fakeUserScan,
+		func(runner *testutil.MockQueryRunner) func(context.Context) (*consultationsdomain.User, error) {
+			return func(ctx context.Context) (*consultationsdomain.User, error) {
+				return newTestRepo(runner).GetUserByID(ctx, user.ID)
+			}
+		},
+		[]any{user.ID}, consultationsdomain.ErrUserNotFound)
+}
+
 func TestUpdateContextBrief(t *testing.T) {
 	testutil.TestExecMethodArgOrder(t, "UpdateContextBrief", func(runner *testutil.MockQueryRunner) func(context.Context, string, string) error {
 		return func(ctx context.Context, id, userID string) error {
@@ -69,7 +83,7 @@ func TestUpdateSlotBrief(t *testing.T) {
 func TestAddNotesToBrief(t *testing.T) {
 	testutil.TestExecMethodArgOrder(t, "AddNotesToBrief", func(runner *testutil.MockQueryRunner) func(context.Context, string, string) error {
 		return func(ctx context.Context, id, notes string) error {
-			return newTestRepo(runner).AddNotesToBrief(ctx, notes, id)
+			return newTestRepo(runner).AddNotesToBrief(ctx, notes, id, "admin-1")
 		}
 	}, consultationsdomain.ErrBriefNotFound)
 }
@@ -81,9 +95,15 @@ func TestScheduleBookSlot(t *testing.T) {
 }
 
 func TestFreeSlot(t *testing.T) {
-	testutil.TestExecMethodArgOrder(t, "FreeSlot", func(runner *testutil.MockQueryRunner) func(context.Context, string, string) error {
-		return newTestRepo(runner).FreeSlot
-	}, consultationsdomain.ErrSlotNotAvailable)
+	slot := fakeSlot(4)
+
+	testutil.TestQueryRowMethod(t, "FreeSlot", slot, fakeSlotScan,
+		func(runner *testutil.MockQueryRunner) func(context.Context) (*consultationsdomain.Slot, error) {
+			return func(ctx context.Context) (*consultationsdomain.Slot, error) {
+				return newTestRepo(runner).FreeSlot(ctx, slot.ID, "admin-1")
+			}
+		},
+		[]any{slot.ID, "admin-1"}, consultationsdomain.ErrSlotNotAvailable)
 }
 
 func TestConfirmBooking(t *testing.T) {
@@ -170,6 +190,12 @@ func TestCompleteBooking(t *testing.T) {
 	}, consultationsdomain.ErrBookingInvalidState)
 }
 
+func TestSetNoShowBooking(t *testing.T) {
+	testutil.TestExecMethodArgOrder(t, "SetNoShowBooking", func(runner *testutil.MockQueryRunner) func(context.Context, string, string) error {
+		return newTestRepo(runner).SetNoShowBooking
+	}, consultationsdomain.ErrBookingInvalidState)
+}
+
 func TestAddNotesToBooking(t *testing.T) {
 	testutil.TestExecMethodArgOrder(t, "AddNotesToBooking", func(runner *testutil.MockQueryRunner) func(context.Context, string, string) error {
 		return func(ctx context.Context, id, notes string) error {
@@ -196,10 +222,10 @@ func TestGetBookingByIDByAdmin(t *testing.T) {
 	testutil.TestQueryRowMethod(t, "GetBookingByIDByAdmin", booking, fakeBookingScan,
 		func(runner *testutil.MockQueryRunner) func(context.Context) (*consultationsdomain.Booking, error) {
 			return func(ctx context.Context) (*consultationsdomain.Booking, error) {
-				return newTestRepo(runner).GetBookingByIDByAdmin(ctx, booking.ID)
+				return newTestRepo(runner).GetBookingByIDByAdmin(ctx, booking.ID, "admin-1")
 			}
 		},
-		[]any{booking.ID}, consultationsdomain.ErrBookingNotFound)
+		[]any{booking.ID, "admin-1"}, consultationsdomain.ErrBookingNotFound)
 }
 
 func fakeAdminBooking(n int) *consultationsdomain.AdminBooking {

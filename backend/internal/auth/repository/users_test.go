@@ -64,7 +64,7 @@ func TestCreateUserProfile(t *testing.T) {
 		Convey("When creation succeeds", func() {
 			firstName, lastName := "John", "Doe"
 			err := repo.CreateUserProfile(context.Background(), &authdomain.UserProfile{
-				UserID: TestUserID, FirstName: &firstName, LastName: &lastName,
+				UserID: TestUserID, FirstName: firstName, LastName: &lastName,
 			})
 			So(err, ShouldBeNil)
 		})
@@ -245,7 +245,7 @@ func TestGetUserProfileByUserID(t *testing.T) {
 			got, err := repo.GetUserProfileByUserID(context.Background(), TestUserID)
 			So(err, ShouldBeNil)
 			So(got.UserID, ShouldEqual, TestUserID)
-			So(*got.FirstName, ShouldEqual, "John")
+			So(got.FirstName, ShouldEqual, "John")
 			So(*got.LastName, ShouldEqual, "Doe")
 		})
 

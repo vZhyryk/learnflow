@@ -4,6 +4,8 @@ package consultationsrepository
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -30,8 +32,11 @@ func insertBooking(ctx context.Context, tx pgx.Tx, userID, slotID, status string
 	_, err = tx.Exec(ctx,
 		`INSERT INTO consultation_bookings (brief_id, user_id, slot_id, status, scheduled_at) VALUES ($1, $2, $3, $4, now())`,
 		briefID, userID, slotID, status)
+	if err != nil {
+		return briefID, fmt.Errorf("insertBooking: %w", err)
+	}
 
-	return briefID, err
+	return briefID, nil
 }
 
 func day(s string) time.Time {
@@ -41,7 +46,7 @@ func day(s string) time.Time {
 	return d
 }
 
-func TestSlotsRepository_Integration(t *testing.T) {
+func TestGetAvailableSlots_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 
 	Convey("Given a consultations repository backed by real Postgres", t, func() {
@@ -67,6 +72,36 @@ func TestSlotsRepository_Integration(t *testing.T) {
 			})
 		})
 
+		Convey("GetAvailableSlots hides free slots of a blocked or soft-deleted consultant", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				active := testutil.InsertRandomTestUser(t, tx)
+				blocked := testutil.InsertRandomTestUser(t, tx)
+				deleted := testutil.InsertRandomTestUser(t, tx)
+				_, err := tx.Exec(ctx, `UPDATE users SET status = 'blocked' WHERE id = $1`, blocked)
+				So(err, ShouldBeNil)
+				_, err = tx.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, deleted)
+				So(err, ShouldBeNil)
+				for _, id := range []string{active, blocked, deleted} {
+					testutil.InsertTestConsultationSlot(t, tx, id, "2031-07-01", "09:00", "available")
+				}
+
+				for id, want := range map[string]int{active: 1, blocked: 0, deleted: 0} {
+					consultant := id
+					got, total, err := repo.GetAvailableSlots(ctx, day("2031-07-01"), day("2031-07-01"), &consultant)
+					So(err, ShouldBeNil)
+					So(total, ShouldEqual, want)
+					So(got, ShouldHaveLength, want)
+				}
+			})
+		})
+	})
+}
+
+func TestGetAllSlots_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a consultations repository backed by real Postgres", t, func() {
 		Convey("GetAllSlots lists every status and attaches the live booking to a booked slot only", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
@@ -92,7 +127,13 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				So(got[2].Booking, ShouldBeNil)
 			})
 		})
+	})
+}
 
+func TestUpdateSlotsStatus_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a consultations repository backed by real Postgres", t, func() {
 		Convey("UpdateSlotsStatus blocks slots, records the admin, and refuses to touch a booked slot", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
@@ -119,7 +160,13 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				So(err.Error(), ShouldContainSubstring, "updated 0 of 1")
 			})
 		})
+	})
+}
 
+func TestSlotBookingUniqueness_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a consultations repository backed by real Postgres", t, func() {
 		Convey("A slot cannot hold two live bookings, but can be booked again after a cancellation", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				userID := testutil.InsertRandomTestUser(t, tx)
@@ -131,14 +178,18 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				_, err = insertBooking(ctx, tx, userID, slot, "confirmed")
 				So(err, ShouldBeNil)
 
-				_, err = tx.Exec(ctx, "SAVEPOINT second_live")
-				So(err, ShouldBeNil)
 				_, err = insertBooking(ctx, tx, userID, slot, "created")
 				So(err, ShouldNotBeNil)
 				So(db.IsUniqueViolation(err, "idx_consultation_bookings_slot_id_active_unique"), ShouldBeTrue)
 			})
 		})
+	})
+}
 
+func TestSlotsConsultantFilter_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a consultations repository backed by real Postgres", t, func() {
 		Convey("Two consultants can hold the same time, and the consultant filter narrows the list", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
@@ -160,7 +211,13 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				So(mine[0].ConsultantID, ShouldEqual, first)
 			})
 		})
+	})
+}
 
+func TestCreateSlotsIfMissing_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a consultations repository backed by real Postgres", t, func() {
 		Convey("CreateSlotsIfMissing is idempotent and keeps blocked slots untouched", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
@@ -182,7 +239,13 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				So(got[1].UpdatedBy, ShouldBeNil)
 			})
 		})
+	})
+}
 
+func TestGetConsultants_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a consultations repository backed by real Postgres", t, func() {
 		Convey("GetConsultants returns only active admins with their names", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
@@ -201,17 +264,23 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				all, err := repo.GetConsultants(ctx)
 				So(err, ShouldBeNil)
 
-				var got []*consultationsdomain.Consultant
+				var got []*consultationsdomain.User
 				for _, c := range all {
 					if c.ID == admin || c.ID == plainUser || c.ID == blocked {
 						got = append(got, c)
 					}
 				}
 				So(got, ShouldHaveLength, 1)
-				So(got[0], ShouldResemble, &consultationsdomain.Consultant{ID: admin, FirstName: "Anna", LastName: "Nowak"})
+				So(got[0], ShouldResemble, &consultationsdomain.User{ID: admin, FirstName: "Anna", LastName: "Nowak"})
 			})
 		})
+	})
+}
 
+func TestGetSlotsByIDsForUpdate_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a consultations repository backed by real Postgres", t, func() {
 		Convey("GetSlotsByIDsForUpdate ignores unknown ids", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := newIntegrationRepo(tx)
@@ -223,6 +292,83 @@ func TestSlotsRepository_Integration(t *testing.T) {
 				So(err, ShouldBeNil)
 				So(got, ShouldHaveLength, 1)
 				So(got[0].ID, ShouldEqual, known)
+			})
+		})
+	})
+}
+
+func TestGetUserByID_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a consultations repository backed by real Postgres", t, func() {
+		Convey("GetUserByID returns the names from the profile and the account email", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				email := testutil.RandomTestEmail(t, "cons-getuser")
+				userID := testutil.InsertTestUser(t, tx, email)
+				_, err := tx.Exec(ctx, `INSERT INTO user_profiles (user_id, first_name, last_name) VALUES ($1, 'Anna', 'Nowak')`, userID)
+				So(err, ShouldBeNil)
+
+				got, err := repo.GetUserByID(ctx, userID)
+
+				So(err, ShouldBeNil)
+				So(got.ID, ShouldEqual, userID)
+				So(got.FirstName, ShouldEqual, "Anna")
+				So(got.LastName, ShouldEqual, "Nowak")
+				So(got.Email, ShouldEqual, email)
+			})
+		})
+
+		Convey("A user without a profile row still scans, with empty names", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				userID := testutil.InsertRandomTestUser(t, tx)
+
+				got, err := repo.GetUserByID(ctx, userID)
+
+				So(err, ShouldBeNil)
+				So(got.FirstName, ShouldBeEmpty)
+				So(got.LastName, ShouldBeEmpty)
+				So(got.Email, ShouldNotBeEmpty)
+			})
+		})
+	})
+}
+
+func TestGetUserByIDStatus_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given users in different account states", t, func() {
+		Convey("An active user is reported as active", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+
+				got, err := repo.GetUserByID(ctx, testutil.InsertRandomTestUser(t, tx))
+
+				So(err, ShouldBeNil)
+				So(got.Active, ShouldBeTrue)
+			})
+		})
+
+		Convey("A blocked and a soft-deleted user are still returned, as inactive; an unknown id is not found", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				blocked := testutil.InsertRandomTestUser(t, tx)
+				deleted := testutil.InsertRandomTestUser(t, tx)
+				_, err := tx.Exec(ctx, `UPDATE users SET status = 'blocked' WHERE id = $1`, blocked)
+				So(err, ShouldBeNil)
+				_, err = tx.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, deleted)
+				So(err, ShouldBeNil)
+
+				for _, id := range []string{blocked, deleted} {
+					got, getErr := repo.GetUserByID(ctx, id)
+					So(getErr, ShouldBeNil)
+					So(got.ID, ShouldEqual, id)
+					So(got.Active, ShouldBeFalse)
+				}
+
+				_, err = repo.GetUserByID(ctx, "00000000-0000-4000-8000-000000000000")
+				So(errors.Is(err, consultationsdomain.ErrUserNotFound), ShouldBeTrue)
 			})
 		})
 	})

@@ -27,8 +27,9 @@ const (
 	DurationMinutes = 120
 	// SlotHorizonDays is the default number of days ahead the generator keeps slots.
 	SlotHorizonDays = 60
-	DayStartHours   = 9
-	DayEndHours     = 19
+	// DayStartHours and DayEndHours are the default working day, in whole hours, used by DefaultSlotSchedule.
+	DayStartHours = 9
+	DayEndHours   = 19
 	// SlotTimeZone is the default zone of the slot schedule.
 	SlotTimeZone = "Europe/Warsaw"
 )
@@ -55,7 +56,7 @@ func (st SlotStatus) IsValid() bool {
 	}
 }
 
-// Slot is one bookable consultation time of one consultant. Date and StartTime are the local (Europe/Warsaw) wall clock.
+// Slot is one bookable consultation time of one consultant. Date and StartTime are the wall clock in the schedule time zone (SlotTimeZone by default).
 type Slot struct {
 	ID              string     `json:"id"`
 	ConsultantID    string     `json:"consultant_id"`
@@ -90,13 +91,17 @@ type PublicSlot struct {
 	Status          SlotStatus `json:"status"`
 }
 
-// Consultant is an admin a client can book a consultation with; profile fields are empty when not filled in.
-type Consultant struct {
+// User is a client or a consultant (an admin); profile fields are empty when not filled in.
+// Email is loaded only by GetUserByID, for notifications, and never serialized.
+type User struct {
 	ID        string `json:"id"`
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	AvatarURL string `json:"avatar_url"`
 	Bio       string `json:"bio"`
+	Email     string `json:"-"`
+	// Active is false for a blocked or soft-deleted account, which gets no notifications; only GetUserByID sets it.
+	Active bool `json:"-"`
 }
 
 // SlotBooking identifies the brief and the client of the live booking that holds a slot, for the admin calendar.

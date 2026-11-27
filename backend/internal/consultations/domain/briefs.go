@@ -22,6 +22,26 @@ const (
 	CheckPartnerBriefGoal                   BriefGoal = "check_partner"
 )
 
+var briefGoalLabels = map[BriefGoal]string{
+	BringPartnerBackBriefGoal:               "Bring a partner back",
+	RecoverAfterBreakupBriefGoal:            "Recover after a breakup",
+	ImproveGoodRelationshipBriefGoal:        "Improve a good relationship",
+	RecoverProblematicRelationshipBriefGoal: "Recover a problematic relationship",
+	ImproveMeetingSkillsBriefGoal:           "Improve meeting skills",
+	FindGoodPartnerSkillsBriefGoal:          "Find a good partner",
+	AnalyzeSituationBriefGoal:               "Analyze the situation",
+	CheckPartnerBriefGoal:                   "Check a partner",
+}
+
+// Label returns the goal as readable text for emails; an unknown goal is returned as is.
+func (g BriefGoal) Label() string {
+	if label, ok := briefGoalLabels[g]; ok {
+		return label
+	}
+
+	return string(g)
+}
+
 // Length limits of brief text fields, in characters.
 const (
 	MinBriefGoalLength    = 20

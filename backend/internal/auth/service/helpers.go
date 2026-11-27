@@ -46,13 +46,13 @@ func (s *Service) revokeAllUserTokens(ctx context.Context, caller, userID string
 }
 
 // newTokenPayload builds the payload of a one-time-token link email; profile may be nil (greeting falls back).
-func newTokenPayload(userID, email, rawToken string, expiresAt time.Time, profile *authdomain.UserProfile) events.TokenPayload {
+func newTokenPayload(userID, email, firstName, rawToken string, expiresAt time.Time) events.TokenPayload {
 	return events.TokenPayload{
 		UserID:    userID,
 		Email:     email,
 		ExpiresAt: expiresAt,
 		RawToken:  rawToken,
-		UserName:  profile.GetFirstName(),
+		UserName:  firstName,
 	}
 }
 

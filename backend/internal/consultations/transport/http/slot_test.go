@@ -96,7 +96,7 @@ func TestUpdateSlotsRoute(t *testing.T) {
 			return &consultationsdomain.UpdateSlotsResult{Applied: []string{"s1"}, Skipped: []consultationsdomain.SkippedSlot{}}, svcErr
 		}}
 		f := newHTTPFixture(svc, http.MethodPatch, adminPath)
-		body := `{"slots":[{"slot_id":"11111111-1111-4111-8111-111111111111","status":"blocked"}]}`
+		body := `{"slots":[{"slot_id":"` + slotUUID + `","status":"blocked"}]}`
 
 		Convey("A valid batch → 200 and the admin comes from the session", func() {
 			w := testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(body, nil)))
@@ -110,7 +110,7 @@ func TestUpdateSlotsRoute(t *testing.T) {
 		})
 
 		Convey("An invalid batch (booked status requested) → 4xx, service not called", func() {
-			bad := `{"slots":[{"slot_id":"11111111-1111-4111-8111-111111111111","status":"booked"}]}`
+			bad := `{"slots":[{"slot_id":"` + slotUUID + `","status":"booked"}]}`
 
 			code := testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(bad, nil))).Code
 
@@ -132,8 +132,8 @@ func TestUpdateSlotsRoute(t *testing.T) {
 func TestGetConsultantsRoute(t *testing.T) {
 	Convey("GET "+consPath, t, func() {
 		var svcErr error
-		svc := &mockService{getConsultants: func(context.Context) ([]*consultationsdomain.Consultant, error) {
-			return []*consultationsdomain.Consultant{{ID: "c1", FirstName: "Anna", Bio: "b"}}, svcErr
+		svc := &mockService{getConsultants: func(context.Context) ([]*consultationsdomain.User, error) {
+			return []*consultationsdomain.User{{ID: "c1", FirstName: "Anna", Bio: "b"}}, svcErr
 		}}
 		f := newHTTPFixture(svc, http.MethodGet, consPath)
 

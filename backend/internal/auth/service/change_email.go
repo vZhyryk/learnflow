@@ -48,7 +48,7 @@ func (s *Service) InitiateEmailChange(ctx context.Context, req authdomain.Reques
 					return nil, fmt.Errorf("init_email_change: create token: %w", err)
 				}
 
-				return newTokenPayload(req.UserID, req.NewEmail, rawToken, expiresAt, userProfile), nil
+				return newTokenPayload(req.UserID, req.NewEmail, userProfile.FirstName, rawToken, expiresAt), nil
 			})
 	})
 }

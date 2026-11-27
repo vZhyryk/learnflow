@@ -282,13 +282,13 @@ func TestUpdateSlotsErrors(t *testing.T) {
 
 func TestGenerateSlots(t *testing.T) {
 	Convey("Given two consultants", t, func() {
-		consultants := []*consultationsdomain.Consultant{{ID: admin}, {ID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}}
+		consultants := []*consultationsdomain.User{{ID: admin}, {ID: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"}}
 
 		Convey("When slots are generated", func() {
 			created := make(map[string]int)
 			var gotDuration int
 			svc := newTestService(&mockSlotRepo{
-				getConsultants: func(context.Context) ([]*consultationsdomain.Consultant, error) { return consultants, nil },
+				getConsultants: func(context.Context) ([]*consultationsdomain.User, error) { return consultants, nil },
 				createSlotsIfMissing: func(_ context.Context, id string, dates []time.Time, starts []string, duration int) error {
 					So(dates, ShouldHaveLength, len(starts))
 					So(dates, ShouldNotBeEmpty)
@@ -308,7 +308,7 @@ func TestGenerateSlots(t *testing.T) {
 
 		Convey("When loading consultants fails", func() {
 			svc := newTestService(&mockSlotRepo{
-				getConsultants: func(context.Context) ([]*consultationsdomain.Consultant, error) {
+				getConsultants: func(context.Context) ([]*consultationsdomain.User, error) {
 					return nil, testutil.ErrDBUnexpected
 				},
 			}, nil)
@@ -321,7 +321,7 @@ func TestGenerateSlots(t *testing.T) {
 
 		Convey("When creating slots fails the cause and consultant are in the error", func() {
 			svc := newTestService(&mockSlotRepo{
-				getConsultants: func(context.Context) ([]*consultationsdomain.Consultant, error) { return consultants, nil },
+				getConsultants: func(context.Context) ([]*consultationsdomain.User, error) { return consultants, nil },
 				createSlotsIfMissing: func(context.Context, string, []time.Time, []string, int) error {
 					return testutil.ErrDBUnexpected
 				},
@@ -339,9 +339,9 @@ func TestGenerateSlots(t *testing.T) {
 func TestGetConsultants(t *testing.T) {
 	Convey("Given the consultants list", t, func() {
 		Convey("When the repository returns consultants", func() {
-			want := []*consultationsdomain.Consultant{{ID: admin, FirstName: "Anna"}}
+			want := []*consultationsdomain.User{{ID: admin, FirstName: "Anna"}}
 			svc := newTestService(&mockSlotRepo{
-				getConsultants: func(context.Context) ([]*consultationsdomain.Consultant, error) { return want, nil },
+				getConsultants: func(context.Context) ([]*consultationsdomain.User, error) { return want, nil },
 			}, nil)
 
 			got, err := svc.GetConsultants(context.Background())
@@ -352,7 +352,7 @@ func TestGetConsultants(t *testing.T) {
 
 		Convey("When the repository fails", func() {
 			svc := newTestService(&mockSlotRepo{
-				getConsultants: func(context.Context) ([]*consultationsdomain.Consultant, error) {
+				getConsultants: func(context.Context) ([]*consultationsdomain.User, error) {
 					return nil, testutil.ErrDBUnexpected
 				},
 			}, nil)

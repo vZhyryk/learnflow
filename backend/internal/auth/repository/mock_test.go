@@ -29,7 +29,7 @@ func fakeProfile(now time.Time) *authdomain.UserProfile {
 	avatarURL := ""
 	return &authdomain.UserProfile{
 		UserID:      TestUserID,
-		FirstName:   &firstName,
+		FirstName:   firstName,
 		LastName:    &lastName,
 		PhoneNumber: &phoneNumber,
 		Country:     &country,
@@ -49,7 +49,7 @@ func fakeScanProfile(now time.Time) func(dest ...any) error {
 	p := fakeProfile(now)
 	return func(dest ...any) error {
 		*testutil.CastStr(dest[0], 0) = p.UserID
-		*testutil.CastPtrStr(dest[1], 1) = p.FirstName
+		*testutil.CastStr(dest[1], 1) = p.FirstName
 		*testutil.CastPtrStr(dest[2], 2) = p.LastName
 		*testutil.CastPtrStr(dest[3], 3) = p.PhoneNumber
 		*testutil.CastPtrStr(dest[4], 4) = p.Country

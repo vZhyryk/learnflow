@@ -10,8 +10,8 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
+// ExecTestID and ExecTestArg are the two arguments TestExecMethod passes to the bound method.
 const (
-	// ExecTestID and ExecTestArg are the two arguments TestExecMethod passes to the bound method.
 	ExecTestID  = "item-123"
 	ExecTestArg = "user-1"
 )

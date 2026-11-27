@@ -46,44 +46,44 @@ func TestRegisterRequestValidate(t *testing.T) {
 		})
 		Convey("email string is empty", func() {
 			email := ""
-			err := (&RegisterRequest{Email: email}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: email}).Validate()
 			So(errors.Is(err, ErrInvalidCredentialFormat), ShouldBeTrue)
 		})
 		Convey("email too short", func() {
 			email := strings.Repeat("a", 2)
-			err := (&RegisterRequest{Email: email}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: email}).Validate()
 			So(errors.Is(err, ErrInvalidCredentialFormat), ShouldBeTrue)
 		})
 
 		Convey("invalid email format", func() {
 			email := strings.Repeat("a", 5)
-			err := (&RegisterRequest{Email: email}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: email}).Validate()
 			So(errors.Is(err, ErrInvalidCredentialFormat), ShouldBeTrue)
 		})
 
 		Convey("password string is empty", func() {
 			email := "test@gmail.com"
 			password := ""
-			err := (&RegisterRequest{Email: email, Password: password}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: email, Password: password}).Validate()
 			So(errors.Is(err, ErrInvalidCredentialFormat), ShouldBeTrue)
 		})
 		Convey("password too short", func() {
 			email := "test@gmail.com"
 			password := strings.Repeat("a", 5)
-			err := (&RegisterRequest{Email: email, Password: password}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: email, Password: password}).Validate()
 			So(errors.Is(err, ErrInvalidCredentialFormat), ShouldBeTrue)
 		})
 		Convey("password too long", func() {
 			email := "test@gmail.com"
 			password := strings.Repeat("a", 73)
-			err := (&RegisterRequest{Email: email, Password: password}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: email, Password: password}).Validate()
 			So(errors.Is(err, ErrInvalidCredentialFormat), ShouldBeTrue)
 		})
 
 		Convey("password exactly 72 bytes is accepted (bcrypt's own limit)", func() {
 			email := "test@gmail.com"
 			password := strings.Repeat("a", 72)
-			err := (&RegisterRequest{Email: email, Password: password}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: email, Password: password}).Validate()
 			So(err, ShouldBeNil)
 		})
 
@@ -94,7 +94,7 @@ func TestRegisterRequestValidate(t *testing.T) {
 			email := "test@gmail.com"
 			password := strings.Repeat("я", 36)
 			So(len(password), ShouldEqual, 72)
-			err := (&RegisterRequest{Email: email, Password: password}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: email, Password: password}).Validate()
 			So(err, ShouldBeNil)
 		})
 
@@ -104,14 +104,14 @@ func TestRegisterRequestValidate(t *testing.T) {
 			email := "test@gmail.com"
 			password := strings.Repeat("я", 37)
 			So(len(password), ShouldBeGreaterThan, 72)
-			err := (&RegisterRequest{Email: email, Password: password}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: email, Password: password}).Validate()
 			So(errors.Is(err, ErrInvalidCredentialFormat), ShouldBeTrue)
 		})
 
 		Convey("valid request", func() {
 			email := "test@gmail.com"
 			password := "validpassword"
-			So((&RegisterRequest{Email: email, Password: password}).Validate(), ShouldBeNil)
+			So((&RegisterRequest{FirstName: "Anna", Email: email, Password: password}).Validate(), ShouldBeNil)
 		})
 	})
 }
@@ -130,8 +130,8 @@ func TestRegisterRequestValidatePasswordNormalization(t *testing.T) {
 			nfd := "pa\u0438\u0306ssword1"
 			So(nfc, ShouldNotEqual, nfd)
 
-			reqNFC := &RegisterRequest{Email: email, Password: nfc}
-			reqNFD := &RegisterRequest{Email: email, Password: nfd}
+			reqNFC := &RegisterRequest{FirstName: "Anna", Email: email, Password: nfc}
+			reqNFD := &RegisterRequest{FirstName: "Anna", Email: email, Password: nfd}
 			So(reqNFC.Validate(), ShouldBeNil)
 			So(reqNFD.Validate(), ShouldBeNil)
 
@@ -143,13 +143,13 @@ func TestRegisterRequestValidatePasswordNormalization(t *testing.T) {
 func TestRegisterRequestValidateCountry(t *testing.T) {
 	Convey("Register request Country validation", t, func() {
 		Convey("empty is allowed (not provided)", func() {
-			So((&RegisterRequest{Email: "test@gmail.com", Password: "validpassword"}).Validate(), ShouldBeNil)
+			So((&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword"}).Validate(), ShouldBeNil)
 		})
 		Convey("valid 2-char code is accepted", func() {
-			So((&RegisterRequest{Email: "test@gmail.com", Password: "validpassword", Country: "UA"}).Validate(), ShouldBeNil)
+			So((&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword", Country: "UA"}).Validate(), ShouldBeNil)
 		})
 		Convey("invalid code is rejected", func() {
-			err := (&RegisterRequest{Email: "test@gmail.com", Password: "validpassword", Country: "USA"}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword", Country: "USA"}).Validate()
 			So(errors.Is(err, ErrInvalidCountryCode), ShouldBeTrue)
 		})
 	})
@@ -158,13 +158,13 @@ func TestRegisterRequestValidateCountry(t *testing.T) {
 func TestRegisterRequestValidateGender(t *testing.T) {
 	Convey("Register request Gender validation", t, func() {
 		Convey("empty is allowed (not provided)", func() {
-			So((&RegisterRequest{Email: "test@gmail.com", Password: "validpassword"}).Validate(), ShouldBeNil)
+			So((&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword"}).Validate(), ShouldBeNil)
 		})
 		Convey("valid value is accepted", func() {
-			So((&RegisterRequest{Email: "test@gmail.com", Password: "validpassword", Gender: "female"}).Validate(), ShouldBeNil)
+			So((&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword", Gender: "female"}).Validate(), ShouldBeNil)
 		})
 		Convey("unsupported value is rejected", func() {
-			err := (&RegisterRequest{Email: "test@gmail.com", Password: "validpassword", Gender: "unknown"}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword", Gender: "unknown"}).Validate()
 			So(errors.Is(err, ErrInvalidGender), ShouldBeTrue)
 		})
 	})
@@ -173,15 +173,15 @@ func TestRegisterRequestValidateGender(t *testing.T) {
 func TestRegisterRequestValidateDateOfBirth(t *testing.T) {
 	Convey("Register request DateOfBirth validation", t, func() {
 		Convey("nil is allowed (not provided)", func() {
-			So((&RegisterRequest{Email: "test@gmail.com", Password: "validpassword"}).Validate(), ShouldBeNil)
+			So((&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword"}).Validate(), ShouldBeNil)
 		})
 		Convey("valid past date is accepted", func() {
 			dob := "1990-06-15"
-			So((&RegisterRequest{Email: "test@gmail.com", Password: "validpassword", DateOfBirth: &dob}).Validate(), ShouldBeNil)
+			So((&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword", DateOfBirth: &dob}).Validate(), ShouldBeNil)
 		})
 		Convey("future date is rejected", func() {
 			dob := "2999-01-01"
-			err := (&RegisterRequest{Email: "test@gmail.com", Password: "validpassword", DateOfBirth: &dob}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword", DateOfBirth: &dob}).Validate()
 			So(errors.Is(err, ErrInvalidDateOfBirth), ShouldBeTrue)
 		})
 	})
@@ -190,16 +190,16 @@ func TestRegisterRequestValidateDateOfBirth(t *testing.T) {
 func TestRegisterRequestValidateUILanguage(t *testing.T) {
 	Convey("Register request UILanguage validation", t, func() {
 		Convey("empty is allowed (not provided, defaults downstream)", func() {
-			So((&RegisterRequest{Email: "test@gmail.com", Password: "validpassword"}).Validate(), ShouldBeNil)
+			So((&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword"}).Validate(), ShouldBeNil)
 		})
 		for _, valid := range []string{"uk", "pl", "ru", "en"} {
 			v := valid
 			Convey(v+" is valid", func() {
-				So((&RegisterRequest{Email: "test@gmail.com", Password: "validpassword", UILanguage: v}).Validate(), ShouldBeNil)
+				So((&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword", UILanguage: v}).Validate(), ShouldBeNil)
 			})
 		}
 		Convey("unsupported code is rejected", func() {
-			err := (&RegisterRequest{Email: "test@gmail.com", Password: "validpassword", UILanguage: "de"}).Validate()
+			err := (&RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword", UILanguage: "de"}).Validate()
 			So(errors.Is(err, ErrInvalidUILanguage), ShouldBeTrue)
 		})
 	})
@@ -541,7 +541,7 @@ func TestTokenBaseIsExpired(t *testing.T) {
 
 func TestRegisterRequestValidateProfileFields(t *testing.T) {
 	base := func() *RegisterRequest {
-		return &RegisterRequest{Email: "test@gmail.com", Password: "validpassword"}
+		return &RegisterRequest{FirstName: "Anna", Email: "test@gmail.com", Password: "validpassword"}
 	}
 
 	Convey("Register profile fields validation", t, func() {
@@ -550,6 +550,13 @@ func TestRegisterRequestValidateProfileFields(t *testing.T) {
 			r.FirstName, r.LastName, r.PhoneNumber, r.City = "Anna", "Nowak", "+380501234567", "Kyiv"
 			r.AvatarURL, r.Timezone, r.Bio = "https://cdn.example.com/a.png", "Europe/Kyiv", "hi"
 			So(r.Validate(), ShouldBeNil)
+		})
+		Convey("a missing or one-character first name is rejected", func() {
+			for _, name := range []string{"", "A", "Я"} {
+				r := base()
+				r.FirstName = name
+				So(errors.Is(r.Validate(), ErrInvalidFirstName), ShouldBeTrue)
+			}
 		})
 		Convey("first name over 100 runes is rejected", func() {
 			r := base()
@@ -585,25 +592,6 @@ func TestRegisterRequestValidateProfileFields(t *testing.T) {
 			r := base()
 			r.Bio = strings.Repeat("a", 501)
 			So(errors.Is(r.Validate(), ErrInvalidBio), ShouldBeTrue)
-		})
-	})
-}
-
-func TestUserProfileGetFirstName(t *testing.T) {
-	Convey("UserProfile.GetFirstName", t, func() {
-		name, empty := "Anna", ""
-		Convey("returns the name when set", func() {
-			So((&UserProfile{FirstName: &name}).GetFirstName(), ShouldEqual, "Anna")
-		})
-		Convey("falls back to User for an empty name", func() {
-			So((&UserProfile{FirstName: &empty}).GetFirstName(), ShouldEqual, "User")
-		})
-		Convey("falls back to User for a nil name", func() {
-			So((&UserProfile{}).GetFirstName(), ShouldEqual, "User")
-		})
-		Convey("falls back to User for a nil profile", func() {
-			var p *UserProfile
-			So(p.GetFirstName(), ShouldEqual, "User")
 		})
 	})
 }

@@ -31,6 +31,11 @@ func (h *Handler) handleErrorResponse(w http.ResponseWriter, r *http.Request, er
 			return helpers.NotFoundResponse(w)
 		})
 
+	case errors.Is(err, consultationsdomain.ErrUserNotFound):
+		h.handleErrorRespond(r, "user_not_found", func() error {
+			return helpers.NotFoundResponse(w)
+		})
+
 	case errors.Is(err, consultationsdomain.ErrRescheduleTooLate),
 		errors.Is(err, consultationsdomain.ErrCancelTooLate),
 		errors.Is(err, consultationsdomain.ErrBookingNotReschedulable):
@@ -39,6 +44,7 @@ func (h *Handler) handleErrorResponse(w http.ResponseWriter, r *http.Request, er
 		})
 
 	case errors.Is(err, consultationsdomain.ErrCanceledBooking),
+		errors.Is(err, consultationsdomain.ErrBookingNotEditable),
 		errors.Is(err, consultationsdomain.ErrBookingInvalidState),
 		errors.Is(err, consultationsdomain.ErrBriefIsUsed):
 		h.handleErrorRespond(r, "booking_conflict", func() error {

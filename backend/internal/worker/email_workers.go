@@ -27,5 +27,14 @@ func NewEmailWorkers(
 		NewEmailUserDeleteWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
 		NewEmailUserRestoreWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
 		NewEmailGrantAccessWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
+
+		NewBookingConsultantChanged(queryRunner, redisClient, jsonLogger, m, baseURL),
+		NewBookingRescheduleAdmin(queryRunner, redisClient, jsonLogger, m, baseURL),
+		NewBookingRescheduleUser(queryRunner, redisClient, jsonLogger, m, baseURL),
+
+		NewBookingCancelAdmin(queryRunner, redisClient, jsonLogger, m, baseURL),
+		NewBookingCancelUser(queryRunner, redisClient, jsonLogger, m, baseURL),
+		NewBookingCreatedAdmin(queryRunner, redisClient, jsonLogger, m, baseURL),
+		NewBookingCreatedUser(queryRunner, redisClient, jsonLogger, m, baseURL),
 	}
 }

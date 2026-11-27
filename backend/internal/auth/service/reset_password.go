@@ -44,7 +44,7 @@ func (s *Service) InitiatePasswordReset(ctx context.Context, req authdomain.Requ
 					return nil, fmt.Errorf("init_password_reset: create token: %w", err)
 				}
 
-				return newTokenPayload(user.ID, user.Email, rawToken, expiresAt, userProfile), nil
+				return newTokenPayload(user.ID, user.Email, userProfile.FirstName, rawToken, expiresAt), nil
 			},
 		)
 	})

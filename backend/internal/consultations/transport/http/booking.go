@@ -43,7 +43,10 @@ func (h *Handler) createBooking(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) rescheduleBooking(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	user := appcontext.MustUserFromContext(ctx)
-	bookingID := r.PathValue("id")
+	bookingID, ok := h.bookingIDFromPath(w, r)
+	if !ok {
+		return
+	}
 
 	var req consultationsdomain.RescheduleBookingRequest
 	if !helpers.DecodeAndValidate(w, r, h.jsonLogger, &req, func() {
@@ -160,24 +163,30 @@ func (h *Handler) getUserBookings(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, r, helpers.Envelope{"result": bookings, "count": count})
 }
 
-func (h *Handler) getAdminBookings(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	user := appcontext.MustUserFromContext(ctx)
+// listAdminBookings serves the admin booking list; ownOnly pins it to the session admin's slots,
+// otherwise an optional consultant_id in the body narrows it to one consultant.
+func (h *Handler) listAdminBookings(ownOnly bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
 
-	var req consultationsdomain.GetAdminBookingFilters
-	if !helpers.DecodeAndValidate(w, r, h.jsonLogger, &req, func() {
-		req.ConsultantID = &user.ID
-	}) {
-		return
+		var req consultationsdomain.GetAdminBookingFilters
+		if !helpers.DecodeAndValidate(w, r, h.jsonLogger, &req, func() {
+			if ownOnly {
+				user := appcontext.MustUserFromContext(ctx)
+				req.ConsultantID = &user.ID
+			}
+		}) {
+			return
+		}
+
+		bookings, count, err := h.svc.GetAdminBookings(ctx, req, pagination.ParsePaginationParams(r))
+		if err != nil {
+			h.handleErrorResponse(w, r, err)
+			return
+		}
+
+		h.writeJSON(w, r, helpers.Envelope{"result": bookings, "count": count})
 	}
-
-	bookings, count, err := h.svc.GetAdminBookings(ctx, req, pagination.ParsePaginationParams(r))
-	if err != nil {
-		h.handleErrorResponse(w, r, err)
-		return
-	}
-
-	h.writeJSON(w, r, helpers.Envelope{"result": bookings, "count": count})
 }
 
 func (h *Handler) addNotesToBooking(w http.ResponseWriter, r *http.Request) {

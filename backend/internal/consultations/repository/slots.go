@@ -70,9 +70,23 @@ func (rep *Repository) CreateSlotsIfMissing(ctx context.Context, consultantID st
 }
 
 // GetConsultants returns the active admin accounts, who conduct consultations, with their optional profile data.
-func (rep *Repository) GetConsultants(ctx context.Context) ([]*consultationsdomain.Consultant, error) {
+func (rep *Repository) GetConsultants(ctx context.Context) ([]*consultationsdomain.User, error) {
 	return repository.GetAndParseListWithArgs(ctx, &rep.BaseRepository,
 		getConsultantsSQL, "GetConsultants", nil, scanConsultant, nil)
+}
+
+// GetUserByID returns a user with their profile names, email and whether the account is active; ErrUserNotFound when no such row exists.
+func (rep *Repository) GetUserByID(ctx context.Context, id string) (*consultationsdomain.User, error) {
+	user, err := scanUser(rep.QueryRunner(ctx).QueryRow(ctx, getUserByIDSQL, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, consultationsdomain.ErrUserNotFound
+	}
+
+	if err != nil {
+		return nil, fmt.Errorf("repository.GetUserByID: %w", err)
+	}
+
+	return user, nil
 }
 
 // GetSlotByID returns the slot or ErrSlotNotFound.
@@ -104,15 +118,14 @@ func (rep *Repository) ScheduleBookSlot(ctx context.Context, id, updatedBy strin
 }
 
 // FreeSlot makes a booked slot available again; it returns ErrSlotNotAvailable when the slot is not booked.
-func (rep *Repository) FreeSlot(ctx context.Context, id, updatedBy string) error {
-	tag, err := rep.QueryRunner(ctx).Exec(ctx, freeSlotSQL, id, updatedBy)
+func (rep *Repository) FreeSlot(ctx context.Context, id, updatedBy string) (*consultationsdomain.Slot, error) {
+	slot, err := scanSlot(rep.QueryRunner(ctx).QueryRow(ctx, freeSlotSQL, id, updatedBy))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, consultationsdomain.ErrSlotNotAvailable
+	}
 	if err != nil {
-		return fmt.Errorf("repository.FreeSlot: %w", err)
+		return nil, fmt.Errorf("repository.FreeSlot: %w", err)
 	}
 
-	if tag.RowsAffected() == 0 {
-		return consultationsdomain.ErrSlotNotAvailable
-	}
-
-	return nil
+	return slot, nil
 }

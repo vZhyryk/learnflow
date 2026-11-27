@@ -3,11 +3,11 @@ package consultationsrepository
 import (
 	"context"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
+	"learnflow_backend/internal/shared/pagination"
 	"learnflow_backend/internal/shared/testutil"
 
 	"github.com/jackc/pgx/v5"
@@ -27,147 +27,114 @@ func countRow(total int) *testutil.MockRow {
 	}}
 }
 
+func fakeConsultant(n int) *consultationsdomain.User {
+	id := strconv.Itoa(n)
+
+	return &consultationsdomain.User{ID: "consultant-" + id, FirstName: "Anna" + id, LastName: "K", AvatarURL: "u", Bio: "b"}
+}
+
+func fakeConsultantScan(c *consultationsdomain.User) func(dest ...any) error {
+	return func(dest ...any) error {
+		*testutil.CastStr(dest[0], 0) = c.ID
+		*testutil.CastStr(dest[1], 1) = c.FirstName
+		*testutil.CastStr(dest[2], 2) = c.LastName
+		*testutil.CastStr(dest[3], 3) = c.AvatarURL
+		*testutil.CastStr(dest[4], 4) = c.Bio
+
+		return nil
+	}
+}
+
+// fakeUserScan simulates row.Scan for getUserByIDSQL: the consultant columns plus the email.
+func fakeUserScan(u *consultationsdomain.User) func(dest ...any) error {
+	consultantScan := fakeConsultantScan(u)
+	return func(dest ...any) error {
+		if err := consultantScan(dest...); err != nil {
+			return err
+		}
+		*testutil.CastStr(dest[5], 5) = u.Email
+		*testutil.CastBool(dest[6], 6) = u.Active
+
+		return nil
+	}
+}
+
+func fakeAdminSlotScanNoBooking(slot *consultationsdomain.Slot) func(dest ...any) error {
+	return fakeAdminSlotScan(slot, nil, nil)
+}
+
 func TestGetAvailableSlots(t *testing.T) {
+	testutil.TestCountListMethod(t, "GetAvailableSlots",
+		func(runner *testutil.MockQueryRunner) func(context.Context, pagination.Params) ([]*consultationsdomain.PublicSlot, int, error) {
+			return func(ctx context.Context, _ pagination.Params) ([]*consultationsdomain.PublicSlot, int, error) {
+				return newTestRepo(runner).GetAvailableSlots(ctx, rangeFrom, rangeTo, nil)
+			}
+		}, fakePublicSlot, fakePublicSlotScan)
+}
+
+func TestGetAvailableSlotsQueryArgs(t *testing.T) {
 	Convey("Given a consultations repository", t, func() {
-		var countErr error
-		var queryErr error
-		var rows *testutil.MockRows
 		var gotQuery string
 		var gotArgs []any
 		repo := newTestRepo(&testutil.MockQueryRunner{
-			QueryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
-				if countErr != nil {
-					return &testutil.MockRow{ScanFn: func(_ ...any) error { return countErr }}
-				}
-				return countRow(2)
-			},
+			QueryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row { return countRow(2) },
 			QueryFn: func(_ context.Context, query string, args ...any) (pgx.Rows, error) {
 				gotQuery, gotArgs = query, args
-				if queryErr != nil {
-					return nil, queryErr
-				}
-				return rows, nil
+				return &testutil.MockRows{Rows: []*testutil.MockRow{
+					{ScanFn: fakePublicSlotScan(fakePublicSlot(1))},
+					{ScanFn: fakePublicSlotScan(fakePublicSlot(2))},
+				}}, nil
 			},
 		})
 
-		Convey("When the count fails", func() {
-			countErr = testutil.ErrDBUnexpected
-
-			_, _, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, nil)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "repository.GetAvailableSlots count")
-		})
-
-		Convey("When the query fails", func() {
-			queryErr = testutil.ErrDBUnexpected
-
-			_, _, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, nil)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "repository.GetAvailableSlots")
-		})
-
-		Convey("When two slots are returned, they are scanned in order and the range and no consultant are passed", func() {
-			first, second := fakePublicSlot(1), fakePublicSlot(2)
-			rows = &testutil.MockRows{Rows: []*testutil.MockRow{
-				{ScanFn: fakePublicSlotScan(first)},
-				{ScanFn: fakePublicSlotScan(second)},
-			}}
-
+		Convey("When no consultant is given, the range and a nil consultant are passed and only available slots are queried", func() {
 			got, total, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, nil)
 
 			So(err, ShouldBeNil)
 			So(total, ShouldEqual, 2)
-			So(got, ShouldResemble, []*consultationsdomain.PublicSlot{first, second})
+			So(got, ShouldResemble, []*consultationsdomain.PublicSlot{fakePublicSlot(1), fakePublicSlot(2)})
 			So(gotArgs, ShouldResemble, []any{rangeFrom, rangeTo, (*string)(nil)})
 			So(gotQuery, ShouldContainSubstring, "status = 'available'")
 		})
-	})
-}
 
-func TestGetAvailableSlotsRows(t *testing.T) {
-	Convey("Given a consultations repository returning rows", t, func() {
-		var rows *testutil.MockRows
-		repo := newTestRepo(&testutil.MockQueryRunner{
-			QueryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row { return countRow(1) },
-			QueryFn: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) {
-				return rows, nil
-			},
-		})
+		Convey("When a consultant is given, it is passed as the third arg", func() {
+			consultantID := "consultant-1"
 
-		Convey("When a row fails to scan", func() {
-			rows = &testutil.MockRows{Rows: []*testutil.MockRow{{ScanFn: func(_ ...any) error { return testutil.ErrDBUnexpected }}}}
+			_, _, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, &consultantID)
 
-			_, _, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, nil)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "scan")
-		})
-
-		Convey("When rows.Err() reports a failure", func() {
-			rows = &testutil.MockRows{RowsErr: testutil.ErrDBUnexpected}
-
-			_, _, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, nil)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "rows")
+			So(err, ShouldBeNil)
+			So(gotArgs, ShouldResemble, []any{rangeFrom, rangeTo, &consultantID})
 		})
 	})
 }
 
 func TestGetAllSlots(t *testing.T) {
+	testutil.TestCountListMethod(t, "GetAllSlots",
+		func(runner *testutil.MockQueryRunner) func(context.Context, pagination.Params) ([]*consultationsdomain.Slot, int, error) {
+			return func(ctx context.Context, _ pagination.Params) ([]*consultationsdomain.Slot, int, error) {
+				return newTestRepo(runner).GetAllSlots(ctx, rangeFrom, rangeTo, nil)
+			}
+		}, fakeSlot, fakeAdminSlotScanNoBooking)
+}
+
+func TestGetAllSlotsBooking(t *testing.T) {
 	Convey("Given a consultations repository", t, func() {
-		var queryErr error
-		var rows *testutil.MockRows
 		var gotArgs []any
+		free, booked := fakeSlot(1), fakeSlot(2)
+		booked.Status = consultationsdomain.SlotStatusBooked
+		briefID, userID := "brief-1", "user-1"
 		repo := newTestRepo(&testutil.MockQueryRunner{
 			QueryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row { return countRow(2) },
 			QueryFn: func(_ context.Context, _ string, args ...any) (pgx.Rows, error) {
 				gotArgs = args
-				if queryErr != nil {
-					return nil, queryErr
-				}
-				return rows, nil
+				return &testutil.MockRows{Rows: []*testutil.MockRow{
+					{ScanFn: fakeAdminSlotScan(free, nil, nil)},
+					{ScanFn: fakeAdminSlotScan(booked, &briefID, &userID)},
+				}}, nil
 			},
 		})
 
-		Convey("When the query fails", func() {
-			queryErr = testutil.ErrDBUnexpected
-
-			_, _, err := repo.GetAllSlots(context.Background(), rangeFrom, rangeTo, nil)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "repository.GetAllSlots")
-		})
-
-		Convey("When a row fails to scan", func() {
-			rows = &testutil.MockRows{Rows: []*testutil.MockRow{{ScanFn: func(_ ...any) error { return testutil.ErrDBUnexpected }}}}
-
-			_, _, err := repo.GetAllSlots(context.Background(), rangeFrom, rangeTo, nil)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "scan")
-		})
-
-		Convey("When rows.Err() reports a failure", func() {
-			rows = &testutil.MockRows{RowsErr: testutil.ErrDBUnexpected}
-
-			_, _, err := repo.GetAllSlots(context.Background(), rangeFrom, rangeTo, nil)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "rows")
-		})
-
 		Convey("When a booked slot has a holder, the booking is set; a free slot has none", func() {
-			free, booked := fakeSlot(1), fakeSlot(2)
-			booked.Status = consultationsdomain.SlotStatusBooked
-			briefID, userID := "brief-1", "user-1"
-			rows = &testutil.MockRows{Rows: []*testutil.MockRow{
-				{ScanFn: fakeAdminSlotScan(free, nil, nil)},
-				{ScanFn: fakeAdminSlotScan(booked, &briefID, &userID)},
-			}}
-
 			got, total, err := repo.GetAllSlots(context.Background(), rangeFrom, rangeTo, nil)
 
 			So(err, ShouldBeNil)
@@ -181,62 +148,31 @@ func TestGetAllSlots(t *testing.T) {
 }
 
 func TestGetSlotsByIDsForUpdate(t *testing.T) {
+	ids := []string{"slot-1", "slot-2"}
+
+	testutil.TestListMethod(t, "GetSlotsByIDsForUpdate",
+		func(runner *testutil.MockQueryRunner) func(context.Context, pagination.Params) ([]*consultationsdomain.Slot, error) {
+			return func(ctx context.Context, _ pagination.Params) ([]*consultationsdomain.Slot, error) {
+				return newTestRepo(runner).GetSlotsByIDsForUpdate(ctx, ids)
+			}
+		}, fakeSlot, fakeSlotScan)
+
 	Convey("Given a consultations repository", t, func() {
-		var queryErr error
-		var rows *testutil.MockRows
 		var gotQuery string
 		var gotArgs []any
 		repo := newTestRepo(&testutil.MockQueryRunner{
 			QueryFn: func(_ context.Context, query string, args ...any) (pgx.Rows, error) {
 				gotQuery, gotArgs = query, args
-				if queryErr != nil {
-					return nil, queryErr
-				}
-				return rows, nil
+				return &testutil.MockRows{}, nil
 			},
 		})
-		ids := []string{"slot-1", "slot-2"}
 
-		Convey("When the query fails", func() {
-			queryErr = testutil.ErrDBUnexpected
-
+		Convey("When slots are requested, ids are passed as one array arg and the rows are locked", func() {
 			_, err := repo.GetSlotsByIDsForUpdate(context.Background(), ids)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "repository.GetSlotsByIDsForUpdate")
-		})
-
-		Convey("When a row fails to scan", func() {
-			rows = &testutil.MockRows{Rows: []*testutil.MockRow{{ScanFn: func(_ ...any) error { return testutil.ErrDBUnexpected }}}}
-
-			_, err := repo.GetSlotsByIDsForUpdate(context.Background(), ids)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "scan")
-		})
-
-		Convey("When rows.Err() reports a failure", func() {
-			rows = &testutil.MockRows{RowsErr: testutil.ErrDBUnexpected}
-
-			_, err := repo.GetSlotsByIDsForUpdate(context.Background(), ids)
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "rows")
-		})
-
-		Convey("When slots are found, ids are passed as one array arg and the rows are locked", func() {
-			first, second := fakeSlot(1), fakeSlot(2)
-			rows = &testutil.MockRows{Rows: []*testutil.MockRow{
-				{ScanFn: fakeSlotScan(first)},
-				{ScanFn: fakeSlotScan(second)},
-			}}
-
-			got, err := repo.GetSlotsByIDsForUpdate(context.Background(), ids)
 
 			So(err, ShouldBeNil)
-			So(got, ShouldResemble, []*consultationsdomain.Slot{first, second})
 			So(gotArgs, ShouldResemble, []any{ids})
-			So(strings.Contains(gotQuery, "FOR UPDATE"), ShouldBeTrue)
+			So(gotQuery, ShouldContainSubstring, "FOR UPDATE")
 		})
 	})
 }
@@ -297,28 +233,6 @@ func TestUpdateSlotsStatus(t *testing.T) {
 	})
 }
 
-func TestGetAvailableSlotsConsultantFilter(t *testing.T) {
-	Convey("Given a consultations repository", t, func() {
-		var gotArgs []any
-		repo := newTestRepo(&testutil.MockQueryRunner{
-			QueryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row { return countRow(0) },
-			QueryFn: func(_ context.Context, _ string, args ...any) (pgx.Rows, error) {
-				gotArgs = args
-				return &testutil.MockRows{}, nil
-			},
-		})
-
-		Convey("When a consultant is given, it is passed as the third arg", func() {
-			consultantID := "consultant-1"
-
-			_, _, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, &consultantID)
-
-			So(err, ShouldBeNil)
-			So(gotArgs, ShouldResemble, []any{rangeFrom, rangeTo, &consultantID})
-		})
-	})
-}
-
 func TestCreateSlotsIfMissing(t *testing.T) {
 	Convey("Given a consultations repository", t, func() {
 		var execErr error
@@ -370,66 +284,26 @@ func TestCreateSlotsIfMissing(t *testing.T) {
 }
 
 func TestGetConsultants(t *testing.T) {
+	testutil.TestListMethod(t, "GetConsultants",
+		func(runner *testutil.MockQueryRunner) func(context.Context, pagination.Params) ([]*consultationsdomain.User, error) {
+			return func(ctx context.Context, _ pagination.Params) ([]*consultationsdomain.User, error) {
+				return newTestRepo(runner).GetConsultants(ctx)
+			}
+		}, fakeConsultant, fakeConsultantScan)
+
 	Convey("Given a consultations repository", t, func() {
-		var queryErr error
-		var rows *testutil.MockRows
 		var gotQuery string
 		repo := newTestRepo(&testutil.MockQueryRunner{
 			QueryFn: func(_ context.Context, query string, _ ...any) (pgx.Rows, error) {
 				gotQuery = query
-				if queryErr != nil {
-					return nil, queryErr
-				}
-				return rows, nil
+				return &testutil.MockRows{}, nil
 			},
 		})
 
-		Convey("When the query fails", func() {
-			queryErr = testutil.ErrDBUnexpected
-
+		Convey("When consultants are requested, only live active admins are queried", func() {
 			_, err := repo.GetConsultants(context.Background())
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "repository.GetConsultants")
-		})
-
-		Convey("When a row fails to scan", func() {
-			rows = &testutil.MockRows{Rows: []*testutil.MockRow{{ScanFn: func(_ ...any) error { return testutil.ErrDBUnexpected }}}}
-
-			_, err := repo.GetConsultants(context.Background())
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "scan")
-		})
-
-		Convey("When rows.Err() reports a failure", func() {
-			rows = &testutil.MockRows{RowsErr: testutil.ErrDBUnexpected}
-
-			_, err := repo.GetConsultants(context.Background())
-
-			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "rows")
-		})
-
-		Convey("When consultants are found, only live active admins are queried", func() {
-			scan := func(c *consultationsdomain.Consultant) func(dest ...any) error {
-				return func(dest ...any) error {
-					*testutil.CastStr(dest[0], 0) = c.ID
-					*testutil.CastStr(dest[1], 1) = c.FirstName
-					*testutil.CastStr(dest[2], 2) = c.LastName
-					*testutil.CastStr(dest[3], 3) = c.AvatarURL
-					*testutil.CastStr(dest[4], 4) = c.Bio
-					return nil
-				}
-			}
-			first := &consultationsdomain.Consultant{ID: "a", FirstName: "Anna", LastName: "K", AvatarURL: "u", Bio: "b"}
-			second := &consultationsdomain.Consultant{ID: "b"}
-			rows = &testutil.MockRows{Rows: []*testutil.MockRow{{ScanFn: scan(first)}, {ScanFn: scan(second)}}}
-
-			got, err := repo.GetConsultants(context.Background())
 
 			So(err, ShouldBeNil)
-			So(got, ShouldResemble, []*consultationsdomain.Consultant{first, second})
 			So(gotQuery, ShouldContainSubstring, "role = 'admin'")
 			So(gotQuery, ShouldContainSubstring, "status = 'active'")
 			So(gotQuery, ShouldContainSubstring, "deleted_at IS NULL")

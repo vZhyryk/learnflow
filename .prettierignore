@@ -1,0 +1,2 @@
+# Go email templates: plainBody line breaks are part of the email text
+backend/internal/shared/mailer/templates/

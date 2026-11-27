@@ -102,7 +102,7 @@ func (s *Service) issueRecoveryToken(ctx context.Context, user *authdomain.User)
 			if err != nil {
 				return nil, fmt.Errorf("init_recover_account: create token: %w", err)
 			}
-			return newTokenPayload(user.ID, user.Email, rawToken, expiresAt, userProfile), nil
+			return newTokenPayload(user.ID, user.Email, userProfile.FirstName, rawToken, expiresAt), nil
 		},
 	)
 }

@@ -10,6 +10,7 @@ import (
 
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	consultationsrepository "learnflow_backend/internal/consultations/repository"
+	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/shared/repository"
 	"learnflow_backend/internal/shared/testutil"
 
@@ -17,12 +18,14 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
+// unknownUUID is a well-formed id that matches no row.
+const unknownUUID = "00000000-0000-4000-8000-000000000000"
+
 func newIntegrationService(tx pgx.Tx) *Service {
 	repo := &consultationsrepository.Repository{BaseRepository: repository.BaseRepository{DB: tx}}
-	loc, err := time.LoadLocation(consultationsdomain.SlotTimeZone)
-	So(err, ShouldBeNil)
 
-	return New(repo, repo, repo, &mockActionRepo{}, testutil.NoopTransactor{}, consultationsdomain.DefaultSlotSchedule(loc))
+	return New(Repos{SlotRepo: repo, BriefRepo: repo, BookingRepo: repo, ActionRepo: &mockActionRepo{}},
+		testutil.NoopTransactor{}, testSchedule(), events.NewOutboxWriterWithRunner(tx))
 }
 
 func TestCreateBooking_Integration(t *testing.T) {
@@ -107,12 +110,35 @@ func TestCreateBookingRefused_Integration(t *testing.T) {
 			})
 		})
 
+		Convey("A free slot of a blocked or soft-deleted consultant is refused and stays available", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				svc := newIntegrationService(tx)
+				userID := testutil.InsertRandomTestUser(t, tx)
+				blocked := testutil.InsertRandomTestUser(t, tx)
+				deleted := testutil.InsertRandomTestUser(t, tx)
+				_, err := tx.Exec(ctx, `UPDATE users SET status = 'blocked' WHERE id = $1`, blocked)
+				So(err, ShouldBeNil)
+				_, err = tx.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, deleted)
+				So(err, ShouldBeNil)
+
+				for _, consultantID := range []string{blocked, deleted} {
+					slotID := testutil.InsertTestConsultationSlot(t, tx, consultantID, "2041-05-01", "10:00", "available")
+
+					_, err = svc.CreateBooking(ctx, bookingRequestFor(userID, slotID))
+
+					So(errors.Is(err, consultationsdomain.ErrSlotNotAvailable), ShouldBeTrue)
+					So(testutil.CountRows(t, tx, `SELECT COUNT(*) FROM consultation_slots WHERE id = $1 AND status = 'available'`, slotID), ShouldEqual, 1)
+				}
+				So(testutil.CountRows(t, tx, `SELECT COUNT(*) FROM consultation_bookings WHERE user_id = $1`, userID), ShouldEqual, 0)
+			})
+		})
+
 		Convey("An unknown slot gives ErrSlotNotFound", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				svc := newIntegrationService(tx)
 				userID := testutil.InsertRandomTestUser(t, tx)
 
-				_, err := svc.CreateBooking(ctx, bookingRequestFor(userID, "00000000-0000-4000-8000-000000000000"))
+				_, err := svc.CreateBooking(ctx, bookingRequestFor(userID, unknownUUID))
 
 				So(errors.Is(err, consultationsdomain.ErrSlotNotFound), ShouldBeTrue)
 			})

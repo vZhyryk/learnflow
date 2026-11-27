@@ -13,10 +13,14 @@ const (
 	EventEmailChange                        EventType = "email.change"
 	EventAccountRecovery                    EventType = "account.recovery"
 	EventPasswordReset                      EventType = "password.reset"
-	EventBriefSubmitted                     EventType = "brief.submitted"
-	EventBookingCreated                     EventType = "booking.created"
+	EventBookingAdminCreated                EventType = "booking.admin.created"
+	EventBookingUserCreated                 EventType = "booking.user.created"
+	EventBookingChangedRescheduled          EventType = "booking.changed.rescheduled"
+	EventBookingAdminRescheduled            EventType = "booking.admin.rescheduled"
+	EventBookingUserRescheduled             EventType = "booking.user.rescheduled"
+	EventBookingAdminCancelled              EventType = "booking.admin.cancelled"
+	EventBookingUserCancelled               EventType = "booking.user.cancelled"
 	EventPaymentCompleted                   EventType = "payment.completed"
-	EventNotificationSend                   EventType = "notification.send"
 	EventAnnouncementApprove                EventType = "announcement.approved"
 	EventRegistrationAttemptOnExistingEmail EventType = "user.existed.register"
 	EventAnnouncementDeliver                EventType = "announcement.deliver"
@@ -35,13 +39,17 @@ func IsKnownEventType(t EventType) bool {
 		EventEmailChange,
 		EventAccountRecovery,
 		EventPasswordReset,
-		EventBriefSubmitted,
-		EventBookingCreated,
+		EventBookingChangedRescheduled,
+		EventBookingAdminRescheduled,
+		EventBookingUserRescheduled,
+		EventBookingAdminCreated,
+		EventBookingUserCreated,
 		EventPaymentCompleted,
-		EventNotificationSend,
 		EventAnnouncementApprove,
 		EventRegistrationAttemptOnExistingEmail,
 		EventAnnouncementDeliver,
+		EventBookingAdminCancelled,
+		EventBookingUserCancelled,
 		EventGrantAccess:
 		return true
 	}

@@ -61,11 +61,9 @@ func TestAnnouncementDeliveryPollerGetList_Integration(t *testing.T) {
 			})
 		})
 
-		Convey("When the recipient has a user_profiles row with a NULL first name, getList still scans", func() {
+		Convey("When the recipient has no user_profiles row, getList still scans", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				userID := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "delivery-poller-nullname"))
-				_, err := tx.Exec(ctx, `INSERT INTO user_profiles (user_id, first_name) VALUES ($1, NULL)`, userID)
-				So(err, ShouldBeNil)
+				userID := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "delivery-poller-noprofile"))
 				announcementID := insertTestAnnouncement(t, tx, userID)
 				insertAnnouncementDelivery(t, tx, announcementID, userID, "pending", nil)
 
@@ -99,6 +97,44 @@ func TestAnnouncementDeliveryPollerPoll_Integration(t *testing.T) {
 				err := tx.QueryRow(ctx, `SELECT status FROM announcement_email_deliveries WHERE id = $1`, deliveryID).Scan(&status)
 				So(err, ShouldBeNil)
 				So(status, ShouldEqual, "sent")
+			})
+		})
+	})
+}
+
+func TestAnnouncementDeliveryPollerPublishFailure_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a pending delivery row and a publisher that always fails", t, func() {
+		Convey("A failed publish keeps the row pending with the error and one attempt; the last allowed attempt marks it failed", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				userID := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "delivery-poller-fail"))
+				announcementID := insertTestAnnouncement(t, tx, userID)
+				deliveryID := insertAnnouncementDelivery(t, tx, announcementID, userID, "pending", nil)
+
+				publisher := &mockPublisher{publish: func(_ context.Context, _ events.EventType, _ any) error { return testutil.ErrRedisUnavailable }}
+				p := NewAnnouncementDeliveryPoller(tx, publisher, testutil.NewTestLogger(), testutil.NoopTransactor{})
+				state := func() (status string, attempts int, lastError *string) {
+					So(tx.QueryRow(ctx, `SELECT status, attempt_count, last_error FROM announcement_email_deliveries WHERE id = $1`, deliveryID).
+						Scan(&status, &attempts, &lastError), ShouldBeNil)
+					return status, attempts, lastError
+				}
+
+				p.poll(ctx)
+
+				status, attempts, lastError := state()
+				So(status, ShouldEqual, "pending")
+				So(attempts, ShouldEqual, 1)
+				So(lastError, ShouldNotBeNil)
+
+				_, err := tx.Exec(ctx, `UPDATE announcement_email_deliveries SET attempt_count = $2 WHERE id = $1`, deliveryID, p.maxAttemptsCount-1)
+				So(err, ShouldBeNil)
+
+				p.poll(ctx)
+
+				status, attempts, _ = state()
+				So(status, ShouldEqual, "failed")
+				So(attempts, ShouldEqual, p.maxAttemptsCount)
 			})
 		})
 	})

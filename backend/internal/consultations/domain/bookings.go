@@ -117,10 +117,7 @@ func (b *Booking) CanCancel(now time.Time) bool {
 
 // CanReschedule reports whether the client may still move the booking: it is live and starts at least RescheduleMinNotice from now.
 func (b *Booking) CanReschedule(now time.Time) bool {
-	if b.Status != CreatedBookingStatus && b.Status != ConfirmedBookingStatus {
-		return false
-	}
-	return b.ScheduledAt.Sub(now) >= RescheduleMinNotice
+	return b.IsLive() && b.ScheduledAt.Sub(now) >= RescheduleMinNotice
 }
 
 // RescheduleBookingRequest asks to move a booking to SlotID; BookingID comes from the path, UserID from the session.
@@ -238,9 +235,10 @@ func (req *BookingActionRequest) Validate() error {
 }
 
 // GetAdminBookingFilters narrows the admin booking list; a nil field applies no filter, a non-nil one
-// selects the bookings whose slot belongs to ConsultantID or whose confirmed/cancelled/completed time is (not) set.
+// selects the bookings whose slot belongs to ConsultantID, whose confirmed/cancelled time is (not) set or that are (not) in the completed status (a no_show is not completed).
 type GetAdminBookingFilters struct {
-	ConsultantID           *string `json:"-"`
+	// ConsultantID narrows the list to one consultant; the own-slots list always sets it to the session admin.
+	ConsultantID           *string `json:"consultant_id"`
 	IsConfirmedFilterAdded *bool   `json:"confirmed_at"`
 	IsCanceledFilterAdded  *bool   `json:"cancelled_at"`
 	IsCompletedFilterAdded *bool   `json:"completed_at"`
@@ -249,7 +247,7 @@ type GetAdminBookingFilters struct {
 // Validate checks ConsultantID when it is set.
 func (req *GetAdminBookingFilters) Validate() error {
 	if req.ConsultantID != nil && !validator.IsValidUUID(*req.ConsultantID) {
-		return ErrInvalidUserID
+		return ErrInvalidConsultant
 	}
 	return nil
 }

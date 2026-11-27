@@ -26,15 +26,23 @@ type bookingFixture struct {
 	scheduleErr    error
 	createBriefErr error
 	createBookErr  error
+	users          map[string]*consultationsdomain.User
+	emits          [][]any
 }
 
 func newBookingFixture() *bookingFixture {
 	f := &bookingFixture{
 		slot: &consultationsdomain.Slot{
-			ID:        slotA,
-			Date:      time.Now().AddDate(0, 0, 10).Truncate(24 * time.Hour),
-			StartTime: "10:00",
-			Status:    consultationsdomain.SlotStatusAvailable,
+			ID:              slotA,
+			Date:            time.Now().AddDate(0, 0, 10).Truncate(24 * time.Hour),
+			StartTime:       "10:00",
+			Status:          consultationsdomain.SlotStatusAvailable,
+			ConsultantID:    consultantID,
+			DurationMinutes: 60,
+		},
+		users: map[string]*consultationsdomain.User{
+			userID:       {ID: userID, FirstName: "Bob", LastName: "Kowalski", Email: "bob@example.com", Active: true},
+			consultantID: {ID: consultantID, FirstName: "Anna", LastName: "Nowak", Email: "anna@example.com", Active: true},
 		},
 	}
 
@@ -47,6 +55,13 @@ func newBookingFixture() *bookingFixture {
 			f.calls = append(f.calls, "book_slot")
 			f.scheduledSlot, f.scheduledBy = id, updatedBy
 			return f.scheduleErr
+		},
+		getUserByID: func(_ context.Context, id string) (*consultationsdomain.User, error) {
+			user, ok := f.users[id]
+			if !ok {
+				return nil, consultationsdomain.ErrUserNotFound
+			}
+			return user, nil
 		},
 	}
 	briefs := &mockBriefRepo{
@@ -69,7 +84,7 @@ func newBookingFixture() *bookingFixture {
 			return &consultationsdomain.Booking{ID: bookingID}, nil
 		},
 	}
-	f.svc = newTestBookingService(slots, briefs, bookings, &mockActionRepo{})
+	f.svc = newTestBookingServiceWithOutbox(testRepos{slot: slots, brief: briefs, booking: bookings, action: &mockActionRepo{}}, testutil.NewRecordingOutbox(&f.emits))
 
 	return f
 }

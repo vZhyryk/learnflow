@@ -6,6 +6,7 @@ import (
 
 	auditdomain "learnflow_backend/internal/audit/domain"
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
+	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/shared/pagination"
 	"learnflow_backend/internal/shared/testutil"
 )
@@ -16,10 +17,11 @@ type mockSlotRepo struct {
 	updateSlotsStatus      func(ctx context.Context, ids []string, status consultationsdomain.SlotStatus, updatedBy string) error
 	getSlotsByIDsForUpdate func(ctx context.Context, ids []string) ([]*consultationsdomain.Slot, error)
 	createSlotsIfMissing   func(ctx context.Context, consultantID string, dates []time.Time, starts []string, durationMinutes int) error
-	getConsultants         func(ctx context.Context) ([]*consultationsdomain.Consultant, error)
+	getConsultants         func(ctx context.Context) ([]*consultationsdomain.User, error)
 	getSlotByID            func(ctx context.Context, id string) (*consultationsdomain.Slot, error)
 	scheduleBookSlot       func(ctx context.Context, id, updatedBy string) error
-	freeSlot               func(ctx context.Context, id, updatedBy string) error
+	freeSlot               func(ctx context.Context, id, updatedBy string) (*consultationsdomain.Slot, error)
+	getUserByID            func(ctx context.Context, id string) (*consultationsdomain.User, error)
 }
 
 func (m *mockSlotRepo) GetAvailableSlots(ctx context.Context, from, to time.Time, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error) {
@@ -62,7 +64,7 @@ func (m *mockSlotRepo) CreateSlotsIfMissing(ctx context.Context, consultantID st
 	return m.createSlotsIfMissing(ctx, consultantID, dates, starts, durationMinutes)
 }
 
-func (m *mockSlotRepo) GetConsultants(ctx context.Context) ([]*consultationsdomain.Consultant, error) {
+func (m *mockSlotRepo) GetConsultants(ctx context.Context) ([]*consultationsdomain.User, error) {
 	if m.getConsultants == nil {
 		panic("mockSlotRepo.GetConsultants: not set")
 	}
@@ -86,12 +88,20 @@ func (m *mockSlotRepo) ScheduleBookSlot(ctx context.Context, id, updatedBy strin
 	return m.scheduleBookSlot(ctx, id, updatedBy)
 }
 
-func (m *mockSlotRepo) FreeSlot(ctx context.Context, id, updatedBy string) error {
+func (m *mockSlotRepo) FreeSlot(ctx context.Context, id, updatedBy string) (*consultationsdomain.Slot, error) {
 	if m.freeSlot == nil {
 		panic("mockSlotRepo.FreeSlot: not set")
 	}
 
 	return m.freeSlot(ctx, id, updatedBy)
+}
+
+func (m *mockSlotRepo) GetUserByID(ctx context.Context, id string) (*consultationsdomain.User, error) {
+	if m.getUserByID == nil {
+		panic("mockSlotRepo.GetUserByID: not set")
+	}
+
+	return m.getUserByID(ctx, id)
 }
 
 type mockActionRepo struct {
@@ -109,7 +119,7 @@ func (m *mockActionRepo) CreateAdminAction(ctx context.Context, action *auditdom
 type mockBriefRepo struct {
 	createBrief        func(ctx context.Context, brief *consultationsdomain.Brief) (*consultationsdomain.Brief, error)
 	updateContextBrief func(ctx context.Context, brief consultationsdomain.Brief) error
-	addNotesToBrief    func(ctx context.Context, notes, id string) error
+	addNotesToBrief    func(ctx context.Context, notes, id, adminID string) error
 	updateSlotBrief    func(ctx context.Context, briefID, userID, slotID string) error
 	getBriefByID       func(ctx context.Context, briefID string) (*consultationsdomain.Brief, error)
 }
@@ -130,12 +140,12 @@ func (m *mockBriefRepo) UpdateContextBrief(ctx context.Context, brief consultati
 	return m.updateContextBrief(ctx, brief)
 }
 
-func (m *mockBriefRepo) AddNotesToBrief(ctx context.Context, notes, id string) error {
+func (m *mockBriefRepo) AddNotesToBrief(ctx context.Context, notes, id, adminID string) error {
 	if m.addNotesToBrief == nil {
 		panic("mockBriefRepo.AddNotesToBrief: not set")
 	}
 
-	return m.addNotesToBrief(ctx, notes, id)
+	return m.addNotesToBrief(ctx, notes, id, adminID)
 }
 
 func (m *mockBriefRepo) UpdateSlotBrief(ctx context.Context, briefID, userID, slotID string) error {
@@ -166,7 +176,7 @@ type mockBookingRepo struct {
 	getAdminBookings      func(ctx context.Context, filters consultationsdomain.GetAdminBookingFilters, params pagination.Params) ([]*consultationsdomain.AdminBooking, int, error)
 	addNotesToBooking     func(ctx context.Context, notes, id string) error
 	getBookingByIDByUser  func(ctx context.Context, id, userID string) (*consultationsdomain.Booking, error)
-	getBookingByIDByAdmin func(ctx context.Context, id string) (*consultationsdomain.Booking, error)
+	getBookingByIDByAdmin func(ctx context.Context, id, adminID string) (*consultationsdomain.Booking, error)
 	getBookingByBriefID   func(ctx context.Context, briefID string) (*consultationsdomain.Booking, error)
 }
 
@@ -250,12 +260,12 @@ func (m *mockBookingRepo) GetBookingByIDByUser(ctx context.Context, id, userID s
 	return m.getBookingByIDByUser(ctx, id, userID)
 }
 
-func (m *mockBookingRepo) GetBookingByIDByAdmin(ctx context.Context, id string) (*consultationsdomain.Booking, error) {
+func (m *mockBookingRepo) GetBookingByIDByAdmin(ctx context.Context, id, adminID string) (*consultationsdomain.Booking, error) {
 	if m.getBookingByIDByAdmin == nil {
 		panic("mockBookingRepo.GetBookingByIDByAdmin: not set")
 	}
 
-	return m.getBookingByIDByAdmin(ctx, id)
+	return m.getBookingByIDByAdmin(ctx, id, adminID)
 }
 
 func newTestService(slotRepo *mockSlotRepo, actionRepo *mockActionRepo) *Service {
@@ -267,12 +277,41 @@ func newTestServiceWithBriefs(slotRepo *mockSlotRepo, briefRepo *mockBriefRepo, 
 }
 
 func newTestBookingService(slotRepo *mockSlotRepo, briefRepo *mockBriefRepo, bookingRepo *mockBookingRepo, actionRepo *mockActionRepo) *Service {
+	return newTestBookingServiceWithOutbox(testRepos{slot: slotRepo, brief: briefRepo, booking: bookingRepo, action: actionRepo}, testutil.NewNoopOutbox())
+}
+
+type testRepos struct {
+	slot    *mockSlotRepo
+	brief   *mockBriefRepo
+	booking *mockBookingRepo
+	action  *mockActionRepo
+}
+
+func newTestBookingServiceWithOutbox(repos testRepos, outbox *events.OutboxWriter) *Service {
+	slotRepo, briefRepo, bookingRepo, actionRepo := repos.slot, repos.brief, repos.booking, repos.action
+	if slotRepo == nil {
+		slotRepo = &mockSlotRepo{}
+	}
+	if briefRepo == nil {
+		briefRepo = &mockBriefRepo{}
+	}
+	if bookingRepo == nil {
+		bookingRepo = &mockBookingRepo{}
+	}
+	if actionRepo == nil {
+		actionRepo = &mockActionRepo{}
+	}
+
+	return New(Repos{SlotRepo: slotRepo, BriefRepo: briefRepo, BookingRepo: bookingRepo, ActionRepo: actionRepo}, testutil.NoopTransactor{}, testSchedule(), outbox)
+}
+
+func testSchedule() consultationsdomain.SlotSchedule {
 	loc, err := time.LoadLocation(consultationsdomain.SlotTimeZone)
 	if err != nil {
 		panic(err)
 	}
 
-	return New(slotRepo, briefRepo, bookingRepo, actionRepo, testutil.NoopTransactor{}, consultationsdomain.DefaultSlotSchedule(loc))
+	return consultationsdomain.DefaultSlotSchedule(loc)
 }
 
 func (m *mockBookingRepo) GetBookingByBriefID(ctx context.Context, briefID string) (*consultationsdomain.Booking, error) {
