@@ -8,7 +8,31 @@ import (
 	"learnflow_backend/internal/infrastructure/logger"
 	"learnflow_backend/internal/shared/repository"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
+
+// NewAnnouncementDeliveryWorker returns an EmailWorker configured to handle announcement
+// delivery events — Worker Б (step 5) of the announcement notification flow.
+func NewAnnouncementDeliveryWorker(
+	queryRunner db.QueryRunner,
+	redisClient *redis.Client,
+	jsonLogger *logger.Logger,
+	m Mailer,
+	baseURL string,
+) *EmailWorker[AnnouncementDeliver] {
+	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[AnnouncementDeliver]{
+		EventType:       string(events.EventAnnouncementDeliver),
+		AggregationType: string(events.AggregationTypeEmail),
+		Name:            "announcement_delivery",
+		Schema:          "announcement_delivery.html",
+		SchemaFields: []SchemaField[AnnouncementDeliver]{
+			{Name: "name", Value: func(p AnnouncementDeliver, _ string) string { return p.FirstName }},
+			{Name: "title", Value: func(p AnnouncementDeliver, _ string) string { return p.Title }},
+			{Name: "body", Value: func(p AnnouncementDeliver, _ string) string { return p.Body }},
+		},
+	})
+}
 
 // AnnouncementDeliveryPoller is a phantom type parameterizing Poller[T] for
 // announcement_email_deliveries — step 4 of the announcement notification flow. It reads

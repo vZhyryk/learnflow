@@ -11,6 +11,70 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
+// TestNewAnnouncementCleanUpWorker only checks wiring — poll's own branches (partial
+// batch, full-batch loop, ctx cancellation, Exec failure) are exercised generically by
+// TestOutboxCleanupWorkerPoll* in outbox_cleanup_test.go against the same CleanupWorker[T]
+// engine, so they aren't duplicated here.
+func TestNewAnnouncementCleanUpWorker(t *testing.T) {
+	Convey("Given a NewAnnouncementCleanUpWorker", t, func() {
+		Convey("When wiring the cleanup worker", func() {
+			w := NewAnnouncementCleanUpWorker(&testutil.MockQueryRunner{}, testutil.NewTestLogger(), 24*time.Hour)
+
+			So(w.cleanUpQuery, ShouldEqual, announcementCleanUpQuery)
+			So(w.workerName, ShouldEqual, "AnnouncementCleanupWorker")
+			So(w.pollInterval, ShouldEqual, 24*time.Hour)
+		})
+	})
+}
+
+func TestTokenCleanupWorkers(t *testing.T) {
+	Convey("NewTokenCleanupWorkers", t, func() {
+		var gotQueries []string
+		runner := &testutil.MockQueryRunner{
+			ExecFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+				gotQueries = append(gotQueries, sql)
+				return pgconn.NewCommandTag("DELETE 0"), nil
+			},
+		}
+
+		workers := NewTokenCleanupWorkers(runner, testutil.NewTestLogger(), time.Hour)
+
+		Convey("it returns one worker per token table, each deleting only expired rows", func() {
+			So(workers, ShouldHaveLength, len(tokenTables))
+
+			for _, w := range workers {
+				cw, ok := w.(*CleanupWorker[TokenCleanupWorker])
+				So(ok, ShouldBeTrue)
+				cw.poll(context.Background())
+			}
+
+			So(gotQueries, ShouldHaveLength, len(tokenTables))
+			for i, table := range tokenTables {
+				So(gotQueries[i], ShouldContainSubstring, "DELETE FROM "+table)
+				So(gotQueries[i], ShouldContainSubstring, "expires_at < now()")
+				So(gotQueries[i], ShouldContainSubstring, "LIMIT 1000")
+			}
+		})
+	})
+}
+
+func TestSessionCleanupWorker(t *testing.T) {
+	Convey("NewSessionCleanupWorker", t, func() {
+		var gotQuery string
+		runner := &testutil.MockQueryRunner{
+			ExecFn: func(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
+				gotQuery = sql
+				return pgconn.NewCommandTag("DELETE 0"), nil
+			},
+		}
+
+		NewSessionCleanupWorker(runner, testutil.NewTestLogger(), time.Hour).poll(context.Background())
+
+		So(gotQuery, ShouldContainSubstring, "DELETE FROM user_sessions")
+		So(gotQuery, ShouldContainSubstring, "interval '"+sessionRetention+"'")
+	})
+}
+
 func newTestOutboxCleanupWorker(runner *testutil.MockQueryRunner) *CleanupWorker[OutboxCleanupWorker] {
 	return NewOutboxCleanupWorker(runner, testutil.NewTestLogger(), 24*time.Hour)
 }
