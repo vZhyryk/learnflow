@@ -15,26 +15,7 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-// insertFailedJob inserts a failed_jobs row with the given starting attempt_count
-// and returns its id, so markAsRetriedFailedSQL's attempt_count + 1 boundary can
-// be exercised against a real Postgres.
-func insertFailedJob(t *testing.T, ctx context.Context, tx pgx.Tx, attemptCount int) (id string) {
-	t.Helper()
-
-	err := tx.QueryRow(ctx,
-		`INSERT INTO failed_jobs (event_type, queue_name, payload_json, attempt_count, failed_at)
-		 VALUES ($1, $2, $3, $4, now())
-		 RETURNING id`,
-		"user.registered", "email", `{"id":"u-1"}`, attemptCount,
-	).Scan(&id)
-	if err != nil {
-		t.Fatalf("insertFailedJob: %v", err)
-	}
-
-	return id
-}
-
-func getFailedJobState(t *testing.T, ctx context.Context, tx pgx.Tx, id string) (attemptCount int, resolutionNote *string, resolved bool) {
+func getFailedJobState(ctx context.Context, t *testing.T, tx pgx.Tx, id string) (attemptCount int, resolutionNote *string, resolved bool) {
 	t.Helper()
 
 	err := tx.QueryRow(ctx,
@@ -48,6 +29,47 @@ func getFailedJobState(t *testing.T, ctx context.Context, tx pgx.Tx, id string) 
 	return attemptCount, resolutionNote, resolved
 }
 
+const (
+	tokenPayload = `{"user_id":"u-1","raw_token":"secret"}`
+	// farPast sorts a row ahead of other packages' rows in the poll batch.
+	farPast = "2000-01-01"
+)
+
+// failedJobRow describes a failed_jobs row to insert; zero values mean user.registered, an empty payload object, now and unresolved.
+type failedJobRow struct {
+	eventType string
+	payload   string
+	attempts  int
+	failedAt  string
+	resolved  bool
+}
+
+func insertFailedJob(ctx context.Context, t *testing.T, tx pgx.Tx, row failedJobRow) (id string) {
+	t.Helper()
+
+	if row.eventType == "" {
+		row.eventType = "user.registered"
+	}
+	if row.payload == "" {
+		row.payload = `{"id":"u-1"}`
+	}
+	if row.failedAt == "" {
+		row.failedAt = "now"
+	}
+
+	err := tx.QueryRow(ctx,
+		`INSERT INTO failed_jobs (event_type, queue_name, payload_json, attempt_count, failed_at, resolved_at)
+		 VALUES ($1, 'email', $2, $3, $4::timestamptz, CASE WHEN $5 THEN now() END)
+		 RETURNING id`,
+		row.eventType, row.payload, row.attempts, row.failedAt, row.resolved,
+	).Scan(&id)
+	if err != nil {
+		t.Fatalf("insertFailedJob: %v", err)
+	}
+
+	return id
+}
+
 func TestMarkAsRetriedFailedSQL_MaxRetriesBoundary_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 
@@ -55,11 +77,11 @@ func TestMarkAsRetriedFailedSQL_MaxRetriesBoundary_Integration(t *testing.T) {
 		Convey("When attempt_count + 1 is still below the ceiling, the row stays unresolved", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				w := NewDLQRetryWorker(tx, nil, testutil.NewTestLogger(), nil)
-				id := insertFailedJob(t, ctx, tx, 4)
+				id := insertFailedJob(ctx, t, tx, failedJobRow{attempts: 4})
 
 				w.markEntryFailed(ctx, errors.New("boom"), id, w.maxAttemptsCount)
 
-				attemptCount, resolutionNote, resolved := getFailedJobState(t, ctx, tx, id)
+				attemptCount, resolutionNote, resolved := getFailedJobState(ctx, t, tx, id)
 				So(attemptCount, ShouldEqual, 5)
 				So(resolutionNote, ShouldBeNil)
 				So(resolved, ShouldBeFalse)
@@ -69,11 +91,11 @@ func TestMarkAsRetriedFailedSQL_MaxRetriesBoundary_Integration(t *testing.T) {
 		Convey("When attempt_count + 1 reaches the ceiling, the row is resolved as max_retries_exceeded", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				w := NewDLQRetryWorker(tx, nil, testutil.NewTestLogger(), nil)
-				id := insertFailedJob(t, ctx, tx, 5)
+				id := insertFailedJob(ctx, t, tx, failedJobRow{attempts: 5})
 
 				w.markEntryFailed(ctx, errors.New("boom"), id, w.maxAttemptsCount)
 
-				attemptCount, resolutionNote, resolved := getFailedJobState(t, ctx, tx, id)
+				attemptCount, resolutionNote, resolved := getFailedJobState(ctx, t, tx, id)
 				So(attemptCount, ShouldEqual, 6)
 				So(resolutionNote, ShouldNotBeNil)
 				So(*resolutionNote, ShouldEqual, "max_retries_exceeded")
@@ -83,7 +105,7 @@ func TestMarkAsRetriedFailedSQL_MaxRetriesBoundary_Integration(t *testing.T) {
 	})
 }
 
-func hasRawToken(t *testing.T, ctx context.Context, tx pgx.Tx, id string) bool {
+func hasRawToken(ctx context.Context, t *testing.T, tx pgx.Tx, id string) bool {
 	t.Helper()
 
 	var present bool
@@ -99,66 +121,39 @@ func TestFailedJobRawTokenScrubbed_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 
 	Convey("Given a failed_jobs row carrying a one-time token", t, func() {
-		insertWithToken := func(ctx context.Context, tx pgx.Tx, attempts int) string {
-			var id string
-			err := tx.QueryRow(ctx,
-				`INSERT INTO failed_jobs (event_type, queue_name, payload_json, attempt_count, failed_at)
-				 VALUES ('user.registered', 'email', '{"user_id":"u-1","raw_token":"secret"}', $1, now())
-				 RETURNING id`, attempts).Scan(&id)
-			So(err, ShouldBeNil)
-			return id
-		}
-
 		Convey("When a retry fails below the ceiling, the token is kept for the next retry", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				w := NewDLQRetryWorker(tx, nil, testutil.NewTestLogger(), nil)
-				id := insertWithToken(ctx, tx, 0)
+				id := insertFailedJob(ctx, t, tx, failedJobRow{payload: tokenPayload})
 
 				w.markEntryFailed(ctx, errors.New("boom"), id, w.maxAttemptsCount)
 
-				So(hasRawToken(t, ctx, tx, id), ShouldBeTrue)
+				So(hasRawToken(ctx, t, tx, id), ShouldBeTrue)
 			})
 		})
 
 		Convey("When the ceiling is reached, the token is removed", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				w := NewDLQRetryWorker(tx, nil, testutil.NewTestLogger(), nil)
-				id := insertWithToken(ctx, tx, w.maxAttemptsCount-1)
+				id := insertFailedJob(ctx, t, tx, failedJobRow{payload: tokenPayload, attempts: w.maxAttemptsCount - 1})
 
 				w.markEntryFailed(ctx, errors.New("boom"), id, w.maxAttemptsCount)
 
-				So(hasRawToken(t, ctx, tx, id), ShouldBeFalse)
+				So(hasRawToken(ctx, t, tx, id), ShouldBeFalse)
 			})
 		})
 
 		Convey("When the retry succeeds, the token is removed", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				w := NewDLQRetryWorker(tx, nil, testutil.NewTestLogger(), nil)
-				id := insertWithToken(ctx, tx, 0)
+				id := insertFailedJob(ctx, t, tx, failedJobRow{payload: tokenPayload})
 
 				w.markPublished(ctx, []string{id})
 
-				So(hasRawToken(t, ctx, tx, id), ShouldBeFalse)
+				So(hasRawToken(ctx, t, tx, id), ShouldBeFalse)
 			})
 		})
 	})
-}
-
-// insertDLQRow inserts a failed_jobs row with a far-past failed_at so it sorts ahead of other packages' rows in the poll batch.
-func insertDLQRow(ctx context.Context, t *testing.T, tx pgx.Tx, eventType string, attemptCount int, resolved bool) (id string) {
-	t.Helper()
-
-	err := tx.QueryRow(ctx,
-		`INSERT INTO failed_jobs (event_type, queue_name, payload_json, attempt_count, failed_at, resolved_at)
-		 VALUES ($1, 'email', '{"id":"u-1"}', $2, '2000-01-01', CASE WHEN $3 THEN now() END)
-		 RETURNING id`,
-		eventType, attemptCount, resolved,
-	).Scan(&id)
-	if err != nil {
-		t.Fatalf("insertDLQRow: %v", err)
-	}
-
-	return id
 }
 
 func TestDLQRetryWorkerPoll_Integration(t *testing.T) {
@@ -167,10 +162,10 @@ func TestDLQRetryWorkerPoll_Integration(t *testing.T) {
 	Convey("Given failed_jobs rows in several states and a working publisher", t, func() {
 		Convey("Only unresolved rows below the ceiling are requeued and resolved; an unknown event type is closed at once", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				retryable := insertDLQRow(ctx, t, tx, "user.registered", 1, false)
-				alreadyResolved := insertDLQRow(ctx, t, tx, "user.registered", 1, true)
-				atCeiling := insertDLQRow(ctx, t, tx, "user.registered", dlqMaxAttempts, false)
-				unknown := insertDLQRow(ctx, t, tx, "no.such.event", 0, false)
+				retryable := insertFailedJob(ctx, t, tx, failedJobRow{attempts: 1, failedAt: farPast})
+				alreadyResolved := insertFailedJob(ctx, t, tx, failedJobRow{attempts: 1, failedAt: farPast, resolved: true})
+				atCeiling := insertFailedJob(ctx, t, tx, failedJobRow{attempts: dlqMaxAttempts, failedAt: farPast})
+				unknown := insertFailedJob(ctx, t, tx, failedJobRow{eventType: "no.such.event", failedAt: farPast})
 
 				published := map[string]int{}
 				publisher := &mockPublisher{publish: func(_ context.Context, eventType events.EventType, _ any) error {
@@ -190,6 +185,7 @@ func TestDLQRetryWorkerPoll_Integration(t *testing.T) {
 
 				retried, retriedResolved, _ := note(retryable)
 				So(retriedResolved, ShouldBeTrue)
+				So(retried, ShouldNotBeNil)
 				So(*retried, ShouldEqual, "retried_successfully")
 
 				_, _, resolvedAttempts := note(alreadyResolved)
@@ -202,6 +198,7 @@ func TestDLQRetryWorkerPoll_Integration(t *testing.T) {
 
 				unknownNote, unknownResolved, _ := note(unknown)
 				So(unknownResolved, ShouldBeTrue)
+				So(unknownNote, ShouldNotBeNil)
 				So(*unknownNote, ShouldEqual, "max_retries_exceeded")
 			})
 		})

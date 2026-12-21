@@ -15,9 +15,8 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-// insertOutboxRow inserts a 'pending' row for the poller's own publish-path tests. For
-// arbitrary status/published_at combinations (e.g. cleanup-worker retention tests), use
-// insertOutboxRowWithStatus (outbox_cleanup_integration_test.go) instead.
+// insertOutboxRow inserts a 'pending' row for the publish-path tests; for other status or
+// published_at combinations use insertOutboxRowWithStatus.
 func insertOutboxRow(t *testing.T, pool db.QueryRunner, eventType events.EventType) string {
 	t.Helper()
 	return insertOutboxRowWithStatus(t, pool, eventType, "pending", nil)
@@ -162,9 +161,9 @@ func TestOutboxPollerPublishedRowDropsRawToken(t *testing.T) {
 
 			var hasToken bool
 			var hasUser bool
-			err := pool.QueryRow(context.Background(),
+			scanErr := pool.QueryRow(context.Background(),
 				`SELECT payload_json ? 'raw_token', payload_json ? 'user_id' FROM event_outbox WHERE id = $1`, id).Scan(&hasToken, &hasUser)
-			So(err, ShouldBeNil)
+			So(scanErr, ShouldBeNil)
 			So(getOutboxStatus(t, pool, id), ShouldEqual, "published")
 			So(hasToken, ShouldBeFalse)
 			So(hasUser, ShouldBeTrue)

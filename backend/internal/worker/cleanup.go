@@ -10,11 +10,8 @@ import (
 
 const cleanupBatchSize = 1000
 
-// CleanupWorker is a generic ticker-based retention worker: on each tick it deletes rows
-// matching cleanUpQuery in batches until a batch affects fewer than cleanupBatchSize rows.
-// One generic engine, different table/query per instantiation — see
-// NewOutboxCleanupWorker (event_outbox) and NewAnnouncementCleanUpWorker
-// (announcement_email_deliveries).
+// CleanupWorker is a generic ticker-based retention worker: each tick deletes rows matching cleanUpQuery in batches
+// of cleanupBatchSize. Each constructor (outbox, announcements, auth tokens and sessions) supplies its own query.
 type CleanupWorker[T any] struct {
 	pollInterval time.Duration
 	cleanUpQuery string
@@ -32,8 +29,10 @@ func (w *CleanupWorker[T]) queryRunner(ctx context.Context) db.QueryRunner {
 	return db.FallbackQueryRunner(ctx, w.db)
 }
 
-// Run polls on pollInterval until ctx is cancelled.
+// Run polls once at start, so frequent restarts cannot postpone the cleanup, then on pollInterval until ctx is cancelled.
 func (w *CleanupWorker[T]) Run(ctx context.Context) {
+	w.poll(ctx)
+
 	ticker := time.NewTicker(w.pollInterval)
 	defer ticker.Stop()
 	for {
@@ -66,7 +65,7 @@ func (w *CleanupWorker[T]) poll(ctx context.Context) {
 	}
 }
 
-const deleteOutboxPublishedBatchSQL = `
+const queryDeletePublishedOutbox = `
 	DELETE FROM event_outbox
 	WHERE id IN (
 		SELECT id FROM event_outbox
@@ -81,14 +80,26 @@ type OutboxCleanupWorker string
 
 // NewOutboxCleanupWorker returns an OutboxCleanupWorker that runs on pollInterval.
 func NewOutboxCleanupWorker(queryRunner db.QueryRunner, jsonLogger *logger.Logger, pollInterval time.Duration) *CleanupWorker[OutboxCleanupWorker] {
-	return NewCleanupWorker[OutboxCleanupWorker](queryRunner, jsonLogger, pollInterval, deleteOutboxPublishedBatchSQL, "OutboxCleanupWorker")
+	return NewCleanupWorker[OutboxCleanupWorker](queryRunner, jsonLogger, pollInterval, queryDeletePublishedOutbox, "OutboxCleanupWorker")
 }
 
-const announcementCleanUpQuery = `
+// queryDeleteAnnouncementDeliveries also drops pending rows the delivery poller can no longer pick up (recipient deleted,
+// blocked or opted out since the fan-out), so they do not stay pending forever.
+const queryDeleteAnnouncementDeliveries = `
 	DELETE FROM announcement_email_deliveries
 	WHERE id IN (
-        SELECT id FROM announcement_email_deliveries
-        WHERE status IN ('sent', 'failed') AND updated_at < now() - interval '7 days'
+        SELECT aed.id FROM announcement_email_deliveries aed
+        WHERE aed.updated_at < now() - interval '7 days'
+        AND (
+            aed.status IN ('sent', 'failed')
+            OR NOT EXISTS (
+                SELECT 1 FROM users u
+                JOIN announcements an ON an.id = aed.announcement_id
+                LEFT JOIN notification_preferences np ON np.user_id = u.id
+                WHERE u.id = aed.user_id AND u.deleted_at IS NULL AND u.status = 'active'
+                AND (an.entity_type IN ('course', 'content_item') OR COALESCE(np.email_on_announcement, true))
+            )
+        )
         LIMIT 1000
 	)
 `
@@ -100,7 +111,7 @@ type AnnouncementCleanUpWorker string
 // NewAnnouncementCleanUpWorker returns a CleanupWorker that deletes old
 // sent/failed announcement_email_deliveries rows on pollInterval.
 func NewAnnouncementCleanUpWorker(queryRunner db.QueryRunner, jsonLogger *logger.Logger, pollInterval time.Duration) *CleanupWorker[AnnouncementCleanUpWorker] {
-	return NewCleanupWorker[AnnouncementCleanUpWorker](queryRunner, jsonLogger, pollInterval, announcementCleanUpQuery, "AnnouncementCleanupWorker")
+	return NewCleanupWorker[AnnouncementCleanUpWorker](queryRunner, jsonLogger, pollInterval, queryDeleteAnnouncementDeliveries, "AnnouncementCleanupWorker")
 }
 
 // sessionRetention keeps expired/revoked sessions long enough for refresh-token reuse detection
@@ -126,7 +137,7 @@ func deleteExpiredTokensQuery(table string) string {
 `, table, cleanupBatchSize)
 }
 
-var deleteExpiredSessionsQuery = fmt.Sprintf(`
+var queryDeleteExpiredSessions = fmt.Sprintf(`
 	DELETE FROM user_sessions
 	WHERE id IN (
 		SELECT id FROM user_sessions
@@ -156,5 +167,27 @@ type SessionCleanupWorker string
 // NewSessionCleanupWorker returns a CleanupWorker that deletes sessions expired or revoked longer than
 // sessionRetention ago.
 func NewSessionCleanupWorker(queryRunner db.QueryRunner, jsonLogger *logger.Logger, pollInterval time.Duration) *CleanupWorker[SessionCleanupWorker] {
-	return NewCleanupWorker[SessionCleanupWorker](queryRunner, jsonLogger, pollInterval, deleteExpiredSessionsQuery, "SessionCleanupWorker")
+	return NewCleanupWorker[SessionCleanupWorker](queryRunner, jsonLogger, pollInterval, queryDeleteExpiredSessions, "SessionCleanupWorker")
+}
+
+// emailNotificationRetention keeps the email delivery records of notifications long enough for support questions;
+// in-app notifications (the bell) are never removed here.
+const emailNotificationRetention = "90 days"
+
+var queryDeleteEmailNotifications = fmt.Sprintf(`
+	DELETE FROM notifications
+	WHERE id IN (
+		SELECT id FROM notifications
+		WHERE channel = 'email' AND created_at < now() - interval '%s'
+		LIMIT %d
+	)
+`, emailNotificationRetention, cleanupBatchSize)
+
+// NotificationCleanupWorker is a phantom type parameterizing CleanupWorker[T] for the email rows of notifications.
+type NotificationCleanupWorker string
+
+// NewNotificationCleanupWorker returns a CleanupWorker that deletes email notification records older than
+// emailNotificationRetention.
+func NewNotificationCleanupWorker(queryRunner db.QueryRunner, jsonLogger *logger.Logger, pollInterval time.Duration) *CleanupWorker[NotificationCleanupWorker] {
+	return NewCleanupWorker[NotificationCleanupWorker](queryRunner, jsonLogger, pollInterval, queryDeleteEmailNotifications, "NotificationCleanupWorker")
 }

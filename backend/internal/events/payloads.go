@@ -44,6 +44,12 @@ func (p TokenPayload) GetEmail() string {
 	return p.Email
 }
 
+// Redacted is what a failed delivery leaves in failed_jobs: the user and the token's SHA-256 instead of a usable token.
+func (p TokenPayload) Redacted() any {
+	sum := sha256.Sum256([]byte(p.RawToken))
+	return map[string]any{"user_id": p.UserID, "expires_at": p.ExpiresAt, "token_sha256": hex.EncodeToString(sum[:])}
+}
+
 // RegistrationAttemptPayload carries data for a registration attempt event.
 type RegistrationAttemptPayload struct {
 	UserID   string `json:"user_id"`
@@ -98,6 +104,11 @@ func (p BookingCreatedPayload) GetIdempotencyKey() []string {
 // GetEmail returns the recipient address.
 func (p BookingCreatedPayload) GetEmail() string {
 	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingCreatedPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
 }
 
 // RequiredFields lists the fields the worker validates before sending.
@@ -191,16 +202,22 @@ type BookingRescheduleChangedPayload struct {
 	OldStart       string `json:"old_start"`
 	Duration       string `json:"duration"`
 	Email          string `json:"email"`
+	RescheduledAt  string `json:"rescheduled_at"`
 }
 
-// GetIdempotencyKey returns the fields that identify a unique notification.
+// GetIdempotencyKey identifies one reschedule: RescheduledAt tells apart two moves of the same booking within the dedupe window.
 func (p BookingRescheduleChangedPayload) GetIdempotencyKey() []string {
-	return []string{p.BookingID}
+	return []string{p.BookingID, p.RescheduledAt}
 }
 
 // GetEmail returns the recipient address.
 func (p BookingRescheduleChangedPayload) GetEmail() string {
 	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingRescheduleChangedPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
 }
 
 // RequiredFields lists the fields the worker validates before sending.
@@ -227,16 +244,22 @@ type BookingRescheduleAdminPayload struct {
 	NewStart       string `json:"new_start"`
 	Duration       string `json:"duration"`
 	Email          string `json:"email"`
+	RescheduledAt  string `json:"rescheduled_at"`
 }
 
-// GetIdempotencyKey returns the fields that identify a unique notification.
+// GetIdempotencyKey identifies one reschedule: RescheduledAt tells apart two moves of the same booking within the dedupe window.
 func (p BookingRescheduleAdminPayload) GetIdempotencyKey() []string {
-	return []string{p.BookingID}
+	return []string{p.BookingID, p.RescheduledAt}
 }
 
 // GetEmail returns the recipient address.
 func (p BookingRescheduleAdminPayload) GetEmail() string {
 	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingRescheduleAdminPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
 }
 
 // RequiredFields lists the fields the worker validates before sending.
@@ -264,16 +287,22 @@ type BookingRescheduleUserPayload struct {
 	NewStart       string `json:"new_start"`
 	Duration       string `json:"duration"`
 	Email          string `json:"email"`
+	RescheduledAt  string `json:"rescheduled_at"`
 }
 
-// GetIdempotencyKey returns the fields that identify a unique notification.
+// GetIdempotencyKey identifies one reschedule: RescheduledAt tells apart two moves of the same booking within the dedupe window.
 func (p BookingRescheduleUserPayload) GetIdempotencyKey() []string {
-	return []string{p.BookingID}
+	return []string{p.BookingID, p.RescheduledAt}
 }
 
 // GetEmail returns the recipient address.
 func (p BookingRescheduleUserPayload) GetEmail() string {
 	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingRescheduleUserPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
 }
 
 // RequiredFields lists the fields the worker validates before sending.
@@ -310,6 +339,11 @@ func (p BookingCancelPayload) GetIdempotencyKey() []string {
 // GetEmail returns the recipient address.
 func (p BookingCancelPayload) GetEmail() string {
 	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingCancelPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
 }
 
 // RequiredFields lists the fields the worker validates before sending.

@@ -2,6 +2,9 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
+	"learnflow_backend/internal/events"
+	"learnflow_backend/internal/infrastructure/db"
 	"strings"
 	"testing"
 
@@ -48,20 +51,27 @@ func newNotificationFixture() *notificationFixture {
 		},
 	}
 
+	f.w = newNotificationWorker(runner, func() error {
+		f.sent++
+		return f.sendErr
+	})
+
+	return f
+}
+
+// newNotificationWorker returns an opt-out EmailWorker (support_message_admin, keyed by the payload value) on runner;
+// send stands in for the mailer.
+func newNotificationWorker(runner db.QueryRunner, send func() error) *EmailWorker[testPayload] {
 	w := newTestEmailWorker()
 	w.queryRunner = runner
 	w.dlq = NewDLQ(runner, w.logger)
 	w.redisClient = testutil.UnreachableRedis()
-	w.mailer = &mockMailer{send: func(string, any, mailer.CCUser, []string) error {
-		f.sent++
-		return f.sendErr
-	}}
+	w.mailer = &mockMailer{send: func(string, any, mailer.CCUser, []string) error { return send() }}
 	w.cfg.NotificationKind = "support_message_admin"
 	w.cfg.RecipientID = func(p testPayload) string { return p.Value }
 	w.cfg.PrefField = func(p *notificationPreferences) bool { return p.EmailOnSupportMessage }
-	f.w = w
 
-	return f
+	return w
 }
 
 // notificationRecords returns the args of every INSERT INTO notifications.
@@ -89,7 +99,7 @@ func TestEmailWorkerNotificationFlow(t *testing.T) {
 			So(records[0][0], ShouldEqual, "user-1")
 			So(records[0][1], ShouldEqual, "support_message_admin")
 			So(records[0][2], ShouldEqual, deliverySent)
-			So(records[0][3], ShouldEqual, `{"value":"user-1"}`)
+			So(records[0][3], ShouldEqual, `{}`) // testPayload names no data for notifications, so none is kept
 			So(records[0][4], ShouldNotBeNil)
 		})
 
@@ -154,9 +164,9 @@ func TestEmailWorkerMandatoryNotification(t *testing.T) {
 			f.w.processAndHandleFailure(context.Background(), &payload, "key")
 
 			So(f.sent, ShouldEqual, 1)
-			for _, record := range f.notificationRecords() {
-				So(record[2], ShouldNotEqual, deliverySkipped)
-			}
+			records := f.notificationRecords()
+			So(records, ShouldHaveLength, 1)
+			So(records[0][2], ShouldEqual, deliverySent)
 		})
 	})
 }
@@ -165,6 +175,7 @@ func TestEmailWorkerWithoutNotificationFlow(t *testing.T) {
 	Convey("Given an account EmailWorker without NotificationKind", t, func() {
 		f := newNotificationFixture()
 		f.w.cfg.NotificationKind = ""
+		f.w.cfg.PrefField = nil
 		f.w.queryRunner = &testutil.MockQueryRunner{} // any preferences read or notifications insert would panic
 		payload := testPayload{Value: "user-1"}
 
@@ -173,6 +184,39 @@ func TestEmailWorkerWithoutNotificationFlow(t *testing.T) {
 
 			So(f.sent, ShouldEqual, 1)
 			So(f.execs, ShouldBeEmpty)
+		})
+	})
+}
+
+func TestNewEmailWorkerRejectsOptOutWithoutNotificationFlow(t *testing.T) {
+	Convey("Given a Config with PrefField but no NotificationKind", t, func() {
+		cfg := Config[testPayload]{
+			Name:        "misconfigured",
+			PrefField:   func(p *notificationPreferences) bool { return p.EmailOnSupportMessage },
+			RecipientID: func(p testPayload) string { return p.Value },
+		}
+
+		Convey("When the worker is built, it panics instead of silently skipping the opt-out", func() {
+			So(func() {
+				NewEmailWorker(EmailDeps{QueryRunner: &testutil.MockQueryRunner{}, Logger: testutil.NewTestLogger(), BaseURL: testBaseURL}, cfg)
+			}, ShouldPanic)
+		})
+	})
+}
+
+func TestNotificationDataKeepsOnlyTheBooking(t *testing.T) {
+	Convey("Given a booking payload with the recipient's address and names", t, func() {
+		payload := events.BookingCancelPayload{BookingID: "booking-1", Email: "client@example.com", ClientName: "John Doe", ConsultantName: "Jane"}
+
+		Convey("The stored projection is the booking id alone", func() {
+			data, err := json.Marshal(notificationData(payload))
+
+			So(err, ShouldBeNil)
+			So(string(data), ShouldEqual, `{"booking_id":"booking-1"}`)
+		})
+
+		Convey("A payload without a projection stores an empty object", func() {
+			So(notificationData(testPayload{Value: "secret"}), ShouldBeEmpty)
 		})
 	})
 }

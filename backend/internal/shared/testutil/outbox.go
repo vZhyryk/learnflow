@@ -44,3 +44,19 @@ func NewCapturingOutbox(captured *[]any) *events.OutboxWriter {
 		},
 	})
 }
+
+// NewFailingOutboxAfter returns an OutboxWriter whose first ok Emit calls succeed and every later one fails with err.
+func NewFailingOutboxAfter(ok int, err error) *events.OutboxWriter {
+	calls := 0
+
+	return events.NewOutboxWriterWithRunner(&MockQueryRunner{
+		ExecFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+			calls++
+			if calls > ok {
+				return pgconn.CommandTag{}, err
+			}
+
+			return pgconn.CommandTag{}, nil
+		},
+	})
+}

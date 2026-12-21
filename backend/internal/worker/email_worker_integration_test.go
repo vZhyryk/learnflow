@@ -20,16 +20,19 @@ import (
 
 // newRealRedisEmailWorker returns an EmailWorker wired to the docker-compose Redis
 // (localhost:6379) with a unique idempotency key for this test run, cleaned up after.
-func newRealRedisEmailWorker(t *testing.T, keyPrefix string) (*EmailWorker[testPayload], string) {
+func newRealRedisEmailWorker(t *testing.T, keyPrefix string) (w *EmailWorker[testPayload], key string) {
 	t.Helper()
-	w := newTestEmailWorker()
+	w = newTestEmailWorker()
 	w.redisClient = redis.NewClient(&redis.Options{Addr: "localhost:6379"})
 	w.cfg.Name = fmt.Sprintf("%s:%d", keyPrefix, time.Now().UnixNano())
-	key := GenerateIdempotencyKey(w.cfg.Name, testPayload{Value: "value"})
+	key = GenerateIdempotencyKey(w.cfg.Name, testPayload{Value: "value"})
+	testutil.CleanupClose(t, w.redisClient) // registered first: cleanups run last-in first-out, so the Del below still has a live client
 	t.Cleanup(func() {
-		w.redisClient.Del(context.Background(), key)
-		w.redisClient.Close()
+		if err := w.redisClient.Del(context.Background(), key).Err(); err != nil {
+			t.Logf("cleanup del: %v", err)
+		}
 	})
+
 	return w, key
 }
 
@@ -68,17 +71,8 @@ func TestHandleMessage_Integration(t *testing.T) {
 		})
 
 		Convey("Unknown JSON fields on a struct payload are silently ignored, not rejected", func() {
-			// handleMessage parses event payloads via plain json.Unmarshal
-			// (email_worker.go:94), unlike the HTTP layer's helpers.ReadJSON
-			// which sets DisallowUnknownFields. This documents that gap for a
-			// real struct-typed event payload (events.RegistrationAttemptPayload
-			// — map[string]string, used elsewhere in this file for convenience,
-			// has no "known fields" concept and would keep everything, which
-			// isn't representative of production payload types): if a producer
-			// adds a field an older, still-deployed worker doesn't know about,
-			// the worker does NOT error out — it silently drops the unknown
-			// field and processes the message using only the fields its struct
-			// declares.
+			// handleMessage decodes with plain json.Unmarshal (helpers.ReadJSON rejects unknown fields), so a field from
+			// a newer producer is dropped silently and the message is processed with the fields the struct declares.
 			w := &EmailWorker[events.RegistrationAttemptPayload]{
 				logger: testutil.NewTestLogger(),
 				cfg: Config[events.RegistrationAttemptPayload]{
@@ -88,9 +82,11 @@ func TestHandleMessage_Integration(t *testing.T) {
 			}
 			w.redisClient = redis.NewClient(&redis.Options{Addr: "localhost:6379"})
 			key := GenerateIdempotencyKey(w.cfg.Name, events.RegistrationAttemptPayload{UserID: "user-123"})
+			testutil.CleanupClose(t, w.redisClient)
 			t.Cleanup(func() {
-				w.redisClient.Del(context.Background(), key) //nolint:errcheck // best-effort cleanup
-				w.redisClient.Close()                        //nolint:errcheck // best-effort cleanup
+				if err := w.redisClient.Del(context.Background(), key).Err(); err != nil {
+					t.Logf("cleanup del: %v", err)
+				}
 			})
 
 			message := `{"user_id": "user-123", "email": "user@example.com", "user_name": "John", "unexpected_new_field": "from a newer producer"}`

@@ -20,6 +20,23 @@ type CourseReview struct {
 	DeletedByUserID *string    `json:"deleted_by_user_id"`
 }
 
+// maxCommentLength is the longest accepted review comment, in characters.
+const maxCommentLength = 2000
+
+// validateComment accepts a missing comment or one that is non-blank and at most maxCommentLength characters.
+func validateComment(comment *string) error {
+	if comment == nil {
+		return nil
+	}
+
+	trimmed := strings.TrimSpace(*comment)
+	if trimmed == "" || utf8.RuneCountInString(trimmed) > maxCommentLength {
+		return ErrInvalidComment
+	}
+
+	return nil
+}
+
 // CreateCourseReviewRequest is the input for creating a CourseReview.
 type CreateCourseReviewRequest struct {
 	CourseID string `json:"course_id"`
@@ -61,15 +78,7 @@ func (req *CreateCourseReviewRequest) validateRating() error {
 }
 
 func (req *CreateCourseReviewRequest) validateComment() error {
-	if req.Comment == nil {
-		return nil
-	}
-
-	trimmed := strings.TrimSpace(*req.Comment)
-	if trimmed == "" || utf8.RuneCountInString(trimmed) > 2000 {
-		return ErrInvalidComment
-	}
-	return nil
+	return validateComment(req.Comment)
 }
 
 func (req *CreateCourseReviewRequest) validateUserID() error {
@@ -120,15 +129,7 @@ func (req *UpdateCourseReviewRequest) validateRating() error {
 }
 
 func (req *UpdateCourseReviewRequest) validateComment() error {
-	if req.Comment == nil {
-		return nil
-	}
-
-	trimmed := strings.TrimSpace(*req.Comment)
-	if trimmed == "" || utf8.RuneCountInString(trimmed) > 2000 {
-		return ErrInvalidComment
-	}
-	return nil
+	return validateComment(req.Comment)
 }
 
 // Apply merges the request's non-nil fields onto p.
@@ -208,15 +209,7 @@ func (req *CreateContentReviewRequest) validateRating() error {
 }
 
 func (req *CreateContentReviewRequest) validateComment() error {
-	if req.Comment == nil {
-		return nil
-	}
-
-	trimmed := strings.TrimSpace(*req.Comment)
-	if trimmed == "" || utf8.RuneCountInString(trimmed) > 2000 {
-		return ErrInvalidComment
-	}
-	return nil
+	return validateComment(req.Comment)
 }
 
 func (req *CreateContentReviewRequest) validateUserID() error {
@@ -267,15 +260,7 @@ func (req *UpdateContentReviewRequest) validateRating() error {
 }
 
 func (req *UpdateContentReviewRequest) validateComment() error {
-	if req.Comment == nil {
-		return nil
-	}
-
-	trimmed := strings.TrimSpace(*req.Comment)
-	if trimmed == "" || utf8.RuneCountInString(trimmed) > 2000 {
-		return ErrInvalidComment
-	}
-	return nil
+	return validateComment(req.Comment)
 }
 
 // Apply merges the request's non-nil fields onto p.
@@ -355,15 +340,7 @@ func (req *CreateArticleReviewRequest) validateRating() error {
 }
 
 func (req *CreateArticleReviewRequest) validateComment() error {
-	if req.Comment == nil {
-		return nil
-	}
-
-	trimmed := strings.TrimSpace(*req.Comment)
-	if trimmed == "" || utf8.RuneCountInString(trimmed) > 2000 {
-		return ErrInvalidComment
-	}
-	return nil
+	return validateComment(req.Comment)
 }
 
 func (req *CreateArticleReviewRequest) validateUserID() error {
@@ -414,15 +391,7 @@ func (req *UpdateArticleReviewRequest) validateRating() error {
 }
 
 func (req *UpdateArticleReviewRequest) validateComment() error {
-	if req.Comment == nil {
-		return nil
-	}
-
-	trimmed := strings.TrimSpace(*req.Comment)
-	if trimmed == "" || utf8.RuneCountInString(trimmed) > 2000 {
-		return ErrInvalidComment
-	}
-	return nil
+	return validateComment(req.Comment)
 }
 
 // Apply merges the request's non-nil fields onto p.

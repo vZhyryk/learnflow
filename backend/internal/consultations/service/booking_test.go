@@ -1,4 +1,4 @@
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -161,6 +161,7 @@ func TestCreateBookingFailures(t *testing.T) {
 			_, err := f.svc.CreateBooking(context.Background(), req)
 
 			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "slot.StartsAt")
 			So(f.calls, ShouldResemble, []string{"get_slot"})
 		})
 
@@ -206,6 +207,20 @@ func TestCreateBookingFailures(t *testing.T) {
 			So(id, ShouldBeEmpty)
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "service.CreateBooking")
+		})
+	})
+}
+
+func TestCreateBookingSlotDuration(t *testing.T) {
+	Convey("Given a free slot", t, func() {
+		f := newBookingFixture()
+
+		Convey("When the slot has a negative duration, creating fails with the cause", func() {
+			f.slot.DurationMinutes = -30
+			_, err := f.svc.CreateBooking(context.Background(), bookingRequest())
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "negative duration")
 		})
 	})
 }

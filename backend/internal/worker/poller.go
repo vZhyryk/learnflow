@@ -24,10 +24,8 @@ type PollerEntry[T any] struct {
 	AttemptCount int
 }
 
-// SQLList holds the queries and scan logic for one poller instantiation. scanEntry is
-// required because pollers over different tables (event_outbox vs failed_jobs) select
-// different columns in different order — there is no single fixed Scan shape shared by
-// both.
+// SQLList holds the queries and scan logic for one poller instantiation; scanEntry is needed because
+// event_outbox and failed_jobs select different columns.
 type SQLList[T any] struct {
 	selectSQL      string
 	markSuccessSQL string
@@ -35,13 +33,9 @@ type SQLList[T any] struct {
 	scanEntry      func(row repository.RowScanner) (PollerEntry[T], error)
 }
 
-// Poller is a generic transactional-poll worker: on each tick it selects a batch of rows
-// under FOR UPDATE SKIP LOCKED, publishes each to Redis, and marks it success/failed.
-// One generic engine, different table/queries per instantiation via SQLList[T]:
-// NewOutboxPoller (event_outbox -> Redis, every 5s), NewAnnouncementDeliveryPoller and
-// NewDLQRetryWorker (failed_jobs -> requeue to Redis, every 5m).
-// A failed publish is retried until maxAttemptsCount; markFailedSQL receives
-// (id, error text, maxAttemptsCount) and decides retry vs terminal failure.
+// Poller is a generic transactional-poll worker: each tick it selects a batch under FOR UPDATE SKIP LOCKED,
+// publishes each row to Redis and marks it sent or failed; the table and queries come from SQLList[T].
+// A failed publish is retried until maxAttemptsCount; markFailedSQL receives (id, error text, maxAttemptsCount).
 type Poller[T any] struct {
 	db               db.QueryRunner
 	publisher        events.Publisher

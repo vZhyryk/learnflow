@@ -22,8 +22,11 @@ func validEntry() *ActivityLog {
 
 func TestEventTypeIsValid(t *testing.T) {
 	Convey("EventType.IsValid", t, func() {
-		Convey("Every defined event type is valid", func() {
-			for _, event := range []EventType{EventTypeCreate, EventTypeCancel, EventTypeComplete, EventTypeUpdate} {
+		Convey("Every defined event type is listed and valid", func() {
+			defined := []EventType{EventTypeCreate, EventTypeCancel, EventTypeComplete, EventTypeUpdate}
+
+			So(EventTypes(), ShouldResemble, defined)
+			for _, event := range defined {
 				So(event.IsValid(), ShouldBeTrue)
 			}
 		})
@@ -38,9 +41,11 @@ func TestEventTypeIsValid(t *testing.T) {
 
 func TestResourceTypeIsValid(t *testing.T) {
 	Convey("ResourceType.IsValid", t, func() {
-		Convey("Every defined resource type is valid", func() {
-			all := []ResourceType{ResourceTypeBooking, ResourceTypePayment, ResourceTypeArticle, ResourceTypeContent, ResourceTypeCourse}
-			for _, resource := range all {
+		Convey("Every defined resource type is listed and valid", func() {
+			defined := []ResourceType{ResourceTypeBooking, ResourceTypePayment, ResourceTypeArticle, ResourceTypeContent, ResourceTypeCourse}
+
+			So(ResourceTypes(), ShouldResemble, defined)
+			for _, resource := range defined {
 				So(resource.IsValid(), ShouldBeTrue)
 			}
 		})

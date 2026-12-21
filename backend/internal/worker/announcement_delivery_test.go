@@ -59,7 +59,7 @@ func TestNewAnnouncementDeliveryPoller(t *testing.T) {
 			p := NewAnnouncementDeliveryPoller(&testutil.MockQueryRunner{}, nil, testutil.NewTestLogger(), testutil.NoopTransactor{})
 
 			So(p.SQLList.selectSQL, ShouldEqual, querySelectAnnouncements)
-			So(p.SQLList.markSuccessSQL, ShouldEqual, queryMarkAnnouncementSend)
+			So(p.SQLList.markSuccessSQL, ShouldEqual, queryMarkAnnouncementSent)
 			So(p.SQLList.markFailedSQL, ShouldEqual, queryMarkAnnouncementFailed)
 			So(p.pollInterval, ShouldEqual, 5*time.Second)
 		})
@@ -77,7 +77,7 @@ func validAnnouncementDeliver() AnnouncementDeliver {
 
 func TestAnnouncementDeliveryWorker(t *testing.T) {
 	runEmailWorkerCase(t, "announcement_delivery", emailWorkerCase[AnnouncementDeliver]{
-		worker:      NewAnnouncementDeliveryWorker(nil, nil, testutil.NewTestLogger(), nil, testBaseURL),
+		worker:      NewAnnouncementDeliveryWorker(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL}),
 		valid:       validAnnouncementDeliver(),
 		invalid:     AnnouncementDeliver{},
 		wantMissing: []string{"UserID", "Email", "AnnouncementID", "FirstName", "Title", "Body"},
@@ -98,16 +98,25 @@ func TestAnnouncementDeliverRequiredFields(t *testing.T) {
 			"Body":           func(p *AnnouncementDeliver) { p.Body = "" },
 		}
 
-		for field, clear := range cases {
+		for field, mutate := range cases {
 			Convey("When "+field+" is missing, only that field is reported", func() {
 				p := validAnnouncementDeliver()
-				clear(&p)
+				mutate(&p)
 
 				err := ValidatePayload("announcement_delivery", p)
 
 				So(err, ShouldNotBeNil)
 				So(err.Error(), ShouldContainSubstring, "["+field+"]")
+				assertNoOtherFieldReported(err.Error(), field, cases)
 			})
 		}
 	})
+}
+
+func assertNoOtherFieldReported(msg, field string, cases map[string]func(p *AnnouncementDeliver)) {
+	for other := range cases {
+		if other != field {
+			So(msg, ShouldNotContainSubstring, "["+other+"]")
+		}
+	}
 }

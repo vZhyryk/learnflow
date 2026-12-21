@@ -1,7 +1,6 @@
 package activityhttp
 
 import (
-	"fmt"
 	"net/http"
 
 	"learnflow_backend/internal/infrastructure/helpers"
@@ -15,14 +14,7 @@ func (h *Handler) getUserHistory(w http.ResponseWriter, r *http.Request) {
 
 	entries, total, err := h.svc.GetUserHistory(ctx, user.ID, pagination.ParsePaginationParams(r))
 	if err != nil {
-		h.jsonLogger.Error(err, map[string]any{
-			"path":       r.URL.Path,
-			"ip":         appcontext.IPAddressFromContext(ctx),
-			"error_type": fmt.Sprintf("%T", err),
-		})
-		helpers.LogRespondError(h.jsonLogger, r, "server_error_response_write", nil, func() error {
-			return helpers.ServerErrorResponse(w)
-		})
+		h.handleErrorResponse(w, r, err)
 		return
 	}
 

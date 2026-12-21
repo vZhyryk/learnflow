@@ -34,6 +34,22 @@ const (
 
 var errAlreadyProcessed = errors.New("already processed")
 
+// errInvalidPayload marks a message that cannot be decoded or fails validation; retrying it never helps.
+var errInvalidPayload = errors.New("invalid payload")
+
+// invalidPayloadError keeps the message of the error it wraps and only makes it match errInvalidPayload.
+type invalidPayloadError struct{ err error }
+
+func (e invalidPayloadError) Error() string        { return e.err.Error() }
+func (e invalidPayloadError) Unwrap() error        { return e.err }
+func (e invalidPayloadError) Is(target error) bool { return target == errInvalidPayload }
+
+// redactable is implemented by payloads that carry a one-time secret: failed_jobs keeps their redacted form and the row
+// is terminal, since a redacted payload cannot be sent again (the user asks for a new link instead).
+type redactable interface {
+	Redacted() any
+}
+
 // NewDLQ returns a DLQWriter backed by the given query runner.
 func NewDLQ(queryRunner db.QueryRunner, jsonLogger *logger.Logger) *DLQWriter {
 	return &DLQWriter{jsonLogger: jsonLogger, db: queryRunner}
@@ -52,13 +68,17 @@ func (d *DLQWriter) Write(ctx context.Context, eventName, queueName string, payl
 		return
 	}
 
+	if r, ok := payload.(redactable); ok {
+		payload, attempts = r.Redacted(), dlqMaxAttempts
+	}
+
 	data, err := json.Marshal(payload)
 	if err != nil {
 		d.jsonLogger.Error(fmt.Errorf("DLQ Write: Marshal: %w", err), nil)
 		return
 	}
 
-	if _, err := d.db.Exec(ctx, queryInsertDLQ, eventName, queueName, string(data), processErr.Error(), attempts); err != nil {
+	if _, err = d.db.Exec(ctx, queryInsertDLQ, eventName, queueName, string(data), processErr.Error(), attempts); err != nil {
 		d.jsonLogger.Error(fmt.Errorf("DLQ Write: Exec: %w", err), nil)
 	}
 }

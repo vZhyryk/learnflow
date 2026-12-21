@@ -30,7 +30,7 @@ import (
 	"learnflow_backend/internal/consultations"
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	consultationsrepository "learnflow_backend/internal/consultations/repository"
-	consultationservice "learnflow_backend/internal/consultations/service"
+	consultationsservice "learnflow_backend/internal/consultations/service"
 	"learnflow_backend/internal/content"
 	contentrepository "learnflow_backend/internal/content/repository"
 	contentservice "learnflow_backend/internal/content/service"
@@ -43,6 +43,9 @@ import (
 	"learnflow_backend/internal/notes"
 	notesrepository "learnflow_backend/internal/notes/repository"
 	notesservice "learnflow_backend/internal/notes/service"
+	"learnflow_backend/internal/notifications"
+	notificationsrepository "learnflow_backend/internal/notifications/repository"
+	notificationsservice "learnflow_backend/internal/notifications/service"
 	"learnflow_backend/internal/review"
 	reviewrepository "learnflow_backend/internal/review/repository"
 	reviewservice "learnflow_backend/internal/review/service"
@@ -109,7 +112,7 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 
 	// User Routes
 	usersrepo := usersrepository.NewRepository(a.DB)
-	userSvc := usersservice.New(usersrepo)
+	userSvc := usersservice.New(usersrepo, usersrepo)
 	users.RegisterUsersRoutes(router, userSvc, chains.StaticWithAuth, a.Logger)
 
 	courseRepo, contentRepo := route.registerCatalogRoutes(router, chains, adminStaticWithAuth, adminAction, transactor)
@@ -125,9 +128,7 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 	notesSvc := notesservice.New(notesRepo, courseRepo, contentRepo, transactor)
 	notes.RegisterNotesRoutes(router, notesSvc, chains.StaticWithAuth, a.Logger)
 
-	// Activity Routes
-	activitySvc := activityservice.New(activityRepo)
-	activity.RegisterActivityRoutes(router, activitySvc, chains.StaticWithAuth, a.Logger)
+	route.registerUserDataRoutes(router, chains.StaticWithAuth, activityRepo)
 
 	// Admin Routes
 	adminRepo := adminrepository.NewRepository(a.DB)
@@ -150,7 +151,7 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 		return nil, fmt.Errorf("router: NewRouter: %w", err)
 	}
 
-	route.registerHelperRoutes(router)
+	route.registerHelperRoutes(router, chains.Static)
 
 	return route, nil
 }
@@ -172,6 +173,14 @@ func (route *RouteHandler) registerCatalogRoutes(router *http.ServeMux, chains a
 	return courseRepo, contentRepo
 }
 
+// registerUserDataRoutes wires the per-user read modules: the activity history and the in-app notification inbox.
+func (route *RouteHandler) registerUserDataRoutes(router *http.ServeMux, authChain alice.Chain, activityRepo *activityrepository.Repository) {
+	activity.RegisterActivityRoutes(router, activityservice.New(activityRepo), authChain, route.App.Logger)
+
+	notificationsSvc := notificationsservice.New(notificationsrepository.NewRepository(route.App.DB))
+	notifications.RegisterNotificationsRoutes(router, notificationsSvc, authChain, route.App.Logger)
+}
+
 // registerConsultationRoutes wires the consultations module: userChain for clients, adminChain for admins and subadmins, onlyAdminChain for admin-only actions.
 func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adminAction consultationsdomain.AdminActionRepository, activityRecorder consultationsdomain.ActivityRecorder, transactor consultationsdomain.Transactor, outbox *events.OutboxWriter, userChain, adminChain, onlyAdminChain alice.Chain) error {
 	slotSchedule, err := consultations.LoadSlotSchedule()
@@ -180,8 +189,8 @@ func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adm
 	}
 
 	repo := consultationsrepository.NewRepository(route.App.DB)
-	svc := consultationservice.New(
-		consultationservice.Repos{
+	svc := consultationsservice.New(
+		consultationsservice.Repos{
 			SlotRepo:    repo,
 			BriefRepo:   repo,
 			BookingRepo: repo,
@@ -194,21 +203,28 @@ func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adm
 	return nil
 }
 
-// registerHelperRoutes registers the JSON 404 fallback and the unauthenticated health, readiness and metrics endpoints.
-func (route *RouteHandler) registerHelperRoutes(router *http.ServeMux) {
-	router.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// registerHelperRoutes registers the JSON 404 fallback (behind the standard chain, so unknown paths are logged and
+// rate limited) and the unauthenticated health, readiness and metrics endpoints. The probes get panic recovery and
+// request ids but not the request logger, which would log every orchestrator check; /readiness, the only one that
+// touches the database and Redis, also gets its own per-IP limiter. /metrics is expected to be reachable only from
+// the monitoring network.
+func (route *RouteHandler) registerHelperRoutes(router *http.ServeMux, notFoundChain alice.Chain) {
+	router.Handle("/", notFoundChain.ThenFunc(func(w http.ResponseWriter, r *http.Request) {
 		helpers.LogRespondError(route.App.Logger, r, "not_found_response_write", nil, func() error {
 			return helpers.NotFoundResponse(w)
 		})
 	}))
 
-	router.Handle("GET /health", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	probes := alice.New(route.SetIPAddress, route.SetRequestID, route.RecoverPanic)
+	readiness := probes.Append(route.NewRouteRateLimiter("readiness", 1, time.Second, 5, ipKey))
+
+	router.Handle("GET /health", probes.ThenFunc(func(w http.ResponseWriter, r *http.Request) {
 		helpers.LogRespondError(route.App.Logger, r, "health_response_write", map[string]any{"method": r.Method}, func() error {
 			return helpers.WriteJSON(w, http.StatusOK, helpers.Envelope{"status": "ok"}, nil)
 		})
 	}))
 
-	router.Handle("GET /readiness", http.HandlerFunc(route.Readiness))
+	router.Handle("GET /readiness", readiness.ThenFunc(route.Readiness))
 
 	router.Handle("GET /metrics", promhttp.Handler())
 }
@@ -307,33 +323,25 @@ func (route *RouteHandler) buildChains() authhttp.AuthRouteChains {
 }
 
 // Readiness checks DB and Redis connectivity and returns 200 if the service is ready to handle traffic.
-func (h *RouteHandler) Readiness(w http.ResponseWriter, r *http.Request) {
+func (route *RouteHandler) Readiness(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 
-	if err := h.App.DB.Ping(ctx); err != nil {
-		if respErr := helpers.WriteJSON(w, http.StatusServiceUnavailable, helpers.Envelope{"status": "unavailable", "reason": "database"}, nil); respErr != nil {
-			h.App.Logger.Error(respErr, map[string]any{
-				"status":   http.StatusServiceUnavailable,
-				"envelope": helpers.Envelope{"status": "unavailable", "reason": "database"},
-			})
-		}
+	if err := route.App.DB.Ping(ctx); err != nil {
+		route.writeReadiness(w, http.StatusServiceUnavailable, helpers.Envelope{"status": "unavailable", "reason": "database"})
 		return
 	}
-	if err := h.App.Redis.Raw().Ping(ctx).Err(); err != nil {
-		if respErr := helpers.WriteJSON(w, http.StatusServiceUnavailable, helpers.Envelope{"status": "unavailable", "reason": "redis"}, nil); respErr != nil {
-			h.App.Logger.Error(respErr, map[string]any{
-				"status":   http.StatusServiceUnavailable,
-				"envelope": helpers.Envelope{"status": "unavailable", "reason": "redis"},
-			})
-		}
+	if err := route.App.Redis.Raw().Ping(ctx).Err(); err != nil {
+		route.writeReadiness(w, http.StatusServiceUnavailable, helpers.Envelope{"status": "unavailable", "reason": "redis"})
 		return
 	}
-	if respErr := helpers.WriteJSON(w, http.StatusOK, helpers.Envelope{"status": "ready"}, nil); respErr != nil {
-		h.App.Logger.Error(respErr, map[string]any{
-			"status":   http.StatusOK,
-			"envelope": helpers.Envelope{"status": "ready"},
-		})
+
+	route.writeReadiness(w, http.StatusOK, helpers.Envelope{"status": "ready"})
+}
+
+func (route *RouteHandler) writeReadiness(w http.ResponseWriter, status int, envelope helpers.Envelope) {
+	if err := helpers.WriteJSON(w, status, envelope, nil); err != nil {
+		route.App.Logger.Error(err, map[string]any{"status": status, "envelope": envelope})
 	}
 }
 

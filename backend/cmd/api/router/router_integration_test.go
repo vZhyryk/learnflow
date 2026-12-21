@@ -4,6 +4,7 @@ package router
 
 import (
 	"context"
+	"fmt"
 	"learnflow_backend/cmd/api/app"
 	authdomain "learnflow_backend/internal/auth/domain"
 	redisinfra "learnflow_backend/internal/infrastructure/redis"
@@ -14,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/redis/go-redis/v9"
 	. "github.com/smartystreets/goconvey/convey"
 )
 
@@ -27,8 +27,7 @@ const (
 func newSmokeRouter(t *testing.T) (*RouteHandler, *redisinfra.Instance) {
 	t.Helper()
 
-	client := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
-	t.Cleanup(func() { client.Close() }) //nolint:errcheck // Close's error is never actionable in test cleanup
+	client := testutil.NewTestRedisClient(t)
 	redisInstance := redisinfra.NewInstance(client)
 
 	a := &app.App{Logger: testutil.NewTestLogger(), DB: testutil.NewTestPool(t), Redis: redisInstance}
@@ -47,15 +46,17 @@ func newSmokeRouter(t *testing.T) (*RouteHandler, *redisinfra.Instance) {
 	return route, redisInstance
 }
 
-func serve(route *RouteHandler, method, path, bearer string) *httptest.ResponseRecorder {
-	w := httptest.NewRecorder()
+func serveAs(route *RouteHandler, method, path, bearer string) *httptest.ResponseRecorder {
 	r := httptest.NewRequestWithContext(context.Background(), method, path, http.NoBody)
 	if bearer != "" {
 		r.Header.Set("Authorization", "Bearer "+bearer)
 	}
-	route.Router.ServeHTTP(w, r)
 
-	return w
+	return serveRequest(route.Router, r)
+}
+
+func serve(route *RouteHandler, path, bearer string) *httptest.ResponseRecorder {
+	return serveAs(route, http.MethodGet, path, bearer)
 }
 
 func TestNewRouterSmoke_Integration(t *testing.T) {
@@ -67,31 +68,35 @@ func TestNewRouterSmoke_Integration(t *testing.T) {
 			So(err, ShouldBeNil)
 			return signed
 		}
-		userID := "11111111-1111-4111-8111-" + time.Now().Format("150405000000")
-		t.Cleanup(func() { redisInstance.UnBlockUser(context.Background(), userID) }) //nolint:errcheck // best-effort cleanup
+		userID := fmt.Sprintf("11111111-1111-4111-8111-%012d", time.Now().UnixNano()%1_000_000_000_000)
+		t.Cleanup(func() {
+			if err := redisInstance.UnBlockUser(context.Background(), userID); err != nil {
+				t.Logf("cleanup unblock: %v", err)
+			}
+		})
 
 		Convey("The helper routes respond", func() {
-			So(serve(route, http.MethodGet, "/health", "").Code, ShouldEqual, http.StatusOK)
-			So(serve(route, http.MethodGet, "/readiness", "").Code, ShouldEqual, http.StatusOK)
-			So(serve(route, http.MethodGet, "/metrics", "").Code, ShouldEqual, http.StatusOK)
+			So(serve(route, "/health", "").Code, ShouldEqual, http.StatusOK)
+			So(serve(route, "/readiness", "").Code, ShouldEqual, http.StatusOK)
+			So(serve(route, "/metrics", "").Code, ShouldEqual, http.StatusOK)
 		})
 
 		Convey("An unknown path returns 404", func() {
-			So(serve(route, http.MethodGet, "/no-such-route", "").Code, ShouldEqual, http.StatusNotFound)
+			So(serve(route, "/no-such-route", "").Code, ShouldEqual, http.StatusNotFound)
 		})
 
 		Convey("The admin users route requires a token", func() {
-			So(serve(route, http.MethodGet, "/api/v1/admin/users", "").Code, ShouldEqual, http.StatusUnauthorized)
+			So(serve(route, "/api/v1/admin/users", "").Code, ShouldEqual, http.StatusUnauthorized)
 		})
 
 		Convey("The admin users route rejects a student token with 403", func() {
-			w := serve(route, http.MethodGet, "/api/v1/admin/users", tokenFor(userID, authdomain.UserRole("student")))
+			w := serve(route, "/api/v1/admin/users", tokenFor(userID, authdomain.UserRole("student")))
 
 			So(w.Code, ShouldEqual, http.StatusForbidden)
 		})
 
 		Convey("The admin users route accepts an admin token", func() {
-			w := serve(route, http.MethodGet, "/api/v1/admin/users", tokenFor(userID, authdomain.RoleAdmin))
+			w := serve(route, "/api/v1/admin/users", tokenFor(userID, authdomain.RoleAdmin))
 
 			So(w.Code, ShouldEqual, http.StatusOK)
 		})
@@ -100,7 +105,44 @@ func TestNewRouterSmoke_Integration(t *testing.T) {
 			token := tokenFor(userID, authdomain.RoleAdmin)
 			So(redisInstance.BlockUser(context.Background(), userID, time.Minute), ShouldBeNil)
 
-			So(serve(route, http.MethodGet, "/api/v1/admin/users", token).Code, ShouldEqual, http.StatusUnauthorized)
+			So(serve(route, "/api/v1/admin/users", token).Code, ShouldEqual, http.StatusUnauthorized)
+		})
+	})
+}
+
+func TestNewRouterRouteAuth_Integration(t *testing.T) {
+	const bookingPath = "/v1/consultations/bookings/33333333-3333-4333-8333-333333333333"
+
+	Convey("Given the fully wired router on real Postgres and Redis", t, func() {
+		route, _ := newSmokeRouter(t)
+		signer := tokens.NewTokens(smokeSecret, "", smokeIssuer, smokeAudience)
+		subAdmin, err := signer.GenerateAccessToken(&authdomain.User{ID: "44444444-4444-4444-8444-444444444444", Role: authdomain.RoleSubAdmin}, time.Minute)
+		So(err, ShouldBeNil)
+
+		Convey("Routes of the history, notifications and consultations modules require a token", func() {
+			for _, endpoint := range []struct{ method, path string }{
+				{http.MethodGet, "/api/v1/history"},
+				{http.MethodGet, "/api/v1/notifications"},
+				{http.MethodPatch, "/api/v1/notifications/read"},
+				{http.MethodGet, "/v1/consultations/bookings"},
+				{http.MethodPut, bookingPath + "/confirm"},
+			} {
+				So(serveAs(route, endpoint.method, endpoint.path, "").Code, ShouldEqual, http.StatusUnauthorized)
+			}
+		})
+
+		Convey("Admin-only booking actions reject a subadmin with 403", func() {
+			for _, action := range []string{"/confirm", "/complete", "/no_show"} {
+				So(serveAs(route, http.MethodPut, bookingPath+action, subAdmin).Code, ShouldEqual, http.StatusForbidden)
+			}
+			So(serveAs(route, http.MethodPut, "/v1/admin/consultations/bookings/33333333-3333-4333-8333-333333333333/cancel", subAdmin).Code, ShouldEqual, http.StatusForbidden)
+		})
+
+		Convey("The admin consultations list is open to a subadmin", func() {
+			code := serveAs(route, http.MethodPost, "/v1/admin/consultations/bookings", subAdmin).Code
+
+			So(code, ShouldNotEqual, http.StatusUnauthorized)
+			So(code, ShouldNotEqual, http.StatusForbidden)
 		})
 	})
 }

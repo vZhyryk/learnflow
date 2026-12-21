@@ -19,11 +19,15 @@ type notificationKinder interface {
 }
 
 // registeredNotificationKinds returns the notifications.kind of every worker registered in NewEmailWorkers that records one.
-func registeredNotificationKinds() []string {
+func registeredNotificationKinds(t *testing.T) []string {
+	t.Helper()
+
 	var kinds []string
-	for _, w := range NewEmailWorkers(nil, nil, testutil.NewTestLogger(), nil, "https://example.com") {
+	for _, w := range NewEmailWorkers(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: "https://example.com"}) {
 		k, ok := w.(notificationKinder)
-		So(ok, ShouldBeTrue)
+		if !ok {
+			t.Fatalf("%T does not expose notificationKind", w)
+		}
 		if kind := k.notificationKind(); kind != "" {
 			kinds = append(kinds, kind)
 		}
@@ -33,7 +37,7 @@ func registeredNotificationKinds() []string {
 }
 
 func insertKind(ctx context.Context, tx pgx.Tx, userID, kind string) error {
-	_, err := tx.Exec(ctx, insertEmailNotificationSQL, userID, kind, deliverySent, `{}`, nil)
+	_, err := tx.Exec(ctx, queryInsertEmailNotification, userID, kind, deliverySent, `{}`, nil)
 
 	return err //nolint:wrapcheck // the raw error is what the test inspects
 }
@@ -44,9 +48,9 @@ func TestEmailWorkersNotificationKinds_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 
 	Convey("Given every email worker registered in NewEmailWorkers", t, func() {
-		kinds := registeredNotificationKinds()
+		kinds := registeredNotificationKinds(t)
 
-		Convey("The booking workers record notifications", func() {
+		Convey("Seven workers record a notification, including all four booking kinds", func() {
 			So(kinds, ShouldHaveLength, 7)
 			So(kinds, ShouldContain, "consultation_booked_admin")
 			So(kinds, ShouldContain, "booking_created")

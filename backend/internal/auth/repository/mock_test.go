@@ -1,7 +1,6 @@
 package authrepository
 
 import (
-	"fmt"
 	authdomain "learnflow_backend/internal/auth/domain"
 	"learnflow_backend/internal/shared/repository"
 	"learnflow_backend/internal/shared/testutil"
@@ -12,14 +11,6 @@ import (
 
 func newTestRepo(runner *testutil.MockQueryRunner) *Repository {
 	return &Repository{repository.BaseRepository{DB: runner}}
-}
-
-func castPtrRevokeReason(v any, idx int) **authdomain.RevokeReason {
-	s, ok := v.(**authdomain.RevokeReason)
-	if !ok {
-		panic(fmt.Sprintf("dest[%d]: expected **authdomain.RevokeReason, got %T", idx, v))
-	}
-	return s
 }
 
 func fakeProfile(now time.Time) *authdomain.UserProfile {
@@ -140,7 +131,7 @@ func fakeScanUserSession(now time.Time) func(dest ...any) error {
 		*testutil.CastPtrStr(dest[4], 4) = userSession.IPAddress
 		*testutil.CastTime(dest[5], 5) = userSession.ExpiresAt
 		*testutil.CastPtrTime(dest[6], 6) = userSession.RevokedAt
-		*castPtrRevokeReason(dest[7], 7) = userSession.RevokeReason
+		*testutil.CastEnum[*authdomain.RevokeReason](dest[7], 7) = userSession.RevokeReason
 		*testutil.CastPtrStr(dest[8], 8) = userSession.RevokedByUserID
 		*testutil.CastTime(dest[9], 9) = userSession.CreatedAt
 		*testutil.CastInt(dest[10], 10) = userSession.TokenVersion

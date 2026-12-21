@@ -20,7 +20,7 @@ type emailWorkerMeta interface {
 // and the account emails record nothing. The first opt-out worker (support chat, Phase 4.1) must update this test.
 func TestNewEmailWorkersAreMandatory(t *testing.T) {
 	Convey("Given every email worker returned by NewEmailWorkers", t, func() {
-		workers := NewEmailWorkers(nil, nil, testutil.NewTestLogger(), nil, testBaseURL)
+		workers := NewEmailWorkers(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL})
 
 		for _, w := range workers {
 			o, ok := w.(emailWorkerOptOut)
@@ -38,7 +38,7 @@ func TestNewEmailWorkersAreMandatory(t *testing.T) {
 
 func TestNewEmailWorkersRegistration(t *testing.T) {
 	Convey("Given every email worker returned by NewEmailWorkers", t, func() {
-		workers := NewEmailWorkers(nil, nil, testutil.NewTestLogger(), nil, testBaseURL)
+		workers := NewEmailWorkers(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL})
 
 		So(workers, ShouldHaveLength, 18)
 
@@ -57,15 +57,18 @@ func TestNewEmailWorkersRegistration(t *testing.T) {
 			So(ok, ShouldBeTrue)
 			eventType, name := m.meta()
 
-			Convey(name+" consumes a known, unique event type under a unique name", func() {
+			Convey(name+" consumes a known event type under a non-empty name", func() {
 				So(events.IsKnownEventType(events.EventType(eventType)), ShouldBeTrue)
 				So(eventType, ShouldNotBeEmpty)
 				So(name, ShouldNotBeEmpty)
 			})
 
-			So(eventTypes[eventType], ShouldBeFalse)
-			So(names[name], ShouldBeFalse)
 			eventTypes[eventType], names[name] = true, true
 		}
+
+		Convey("Every worker has its own event type and its own name", func() {
+			So(eventTypes, ShouldHaveLength, len(workers))
+			So(names, ShouldHaveLength, len(workers))
+		})
 	})
 }

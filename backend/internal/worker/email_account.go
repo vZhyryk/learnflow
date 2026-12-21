@@ -2,21 +2,11 @@ package worker
 
 import (
 	"learnflow_backend/internal/events"
-	"learnflow_backend/internal/infrastructure/db"
-	"learnflow_backend/internal/infrastructure/logger"
-
-	"github.com/redis/go-redis/v9"
 )
 
 // NewEmailVerificationWorker returns an EmailWorker configured to handle email verification events.
-func NewEmailVerificationWorker(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.TokenPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.TokenPayload]{
+func NewEmailVerificationWorker(deps EmailDeps) *EmailWorker[events.TokenPayload] {
+	return NewEmailWorker(deps, Config[events.TokenPayload]{
 		EventType:       string(events.EventUserRegistered),
 		AggregationType: string(events.AggregationTypeEmail),
 		Name:            "email_verification",
@@ -26,19 +16,13 @@ func NewEmailVerificationWorker(
 }
 
 // NewEmailChangeWorker returns an EmailWorker configured to handle email change events.
-func NewEmailChangeWorker(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.TokenPayload] {
+func NewEmailChangeWorker(deps EmailDeps) *EmailWorker[events.TokenPayload] {
 	fields := append(tokenFields("confirmationUrl", "/api/v1/auth/email/change"), SchemaField[events.TokenPayload]{
 		Name:  "newEmail",
 		Value: func(p events.TokenPayload, _ string) string { return p.Email },
 	})
 
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.TokenPayload]{
+	return NewEmailWorker(deps, Config[events.TokenPayload]{
 		EventType:       string(events.EventEmailChange),
 		AggregationType: string(events.AggregationTypeEmail),
 		Name:            "email_change",
@@ -48,14 +32,8 @@ func NewEmailChangeWorker(
 }
 
 // NewPasswordResetWorker returns an EmailWorker configured to handle password reset events.
-func NewPasswordResetWorker(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.TokenPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.TokenPayload]{
+func NewPasswordResetWorker(deps EmailDeps) *EmailWorker[events.TokenPayload] {
+	return NewEmailWorker(deps, Config[events.TokenPayload]{
 		EventType:       string(events.EventPasswordReset),
 		AggregationType: string(events.AggregationTypePassword),
 		Name:            "password_reset",
@@ -65,14 +43,8 @@ func NewPasswordResetWorker(
 }
 
 // NewRegistrationAttemptsWorker returns an EmailWorker configured to handle registration attempt events.
-func NewRegistrationAttemptsWorker(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.RegistrationAttemptPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.RegistrationAttemptPayload]{
+func NewRegistrationAttemptsWorker(deps EmailDeps) *EmailWorker[events.RegistrationAttemptPayload] {
+	return NewEmailWorker(deps, Config[events.RegistrationAttemptPayload]{
 		EventType:       string(events.EventRegistrationAttemptOnExistingEmail),
 		AggregationType: string(events.AggregationTypeUser),
 		Name:            "registration_attempt",
@@ -85,14 +57,8 @@ func NewRegistrationAttemptsWorker(
 }
 
 // NewAccountRecoveryWorker returns an EmailWorker configured to handle account recovery events.
-func NewAccountRecoveryWorker(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.TokenPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.TokenPayload]{
+func NewAccountRecoveryWorker(deps EmailDeps) *EmailWorker[events.TokenPayload] {
+	return NewEmailWorker(deps, Config[events.TokenPayload]{
 		EventType:       string(events.EventAccountRecovery),
 		AggregationType: string(events.AggregationTypeAccount),
 		Name:            "account_recovery",

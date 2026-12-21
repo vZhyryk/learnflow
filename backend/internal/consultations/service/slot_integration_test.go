@@ -1,6 +1,6 @@
 //go:build integration
 
-package consultationservice
+package consultationsservice
 
 import (
 	"context"

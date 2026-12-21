@@ -1,7 +1,9 @@
 package main
 
 import (
+	"sync"
 	"testing"
+	"time"
 
 	"learnflow_backend/internal/shared/testutil"
 
@@ -37,6 +39,16 @@ func TestGetMailerConfig(t *testing.T) {
 
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "SMTP_HOST")
+		})
+
+		Convey("When the stub host is used outside production, no SMTP credentials are required", func() {
+			t.Setenv("SMTP_HOST", "stub")
+			t.Setenv("SMTP_USERNAME", "")
+			t.Setenv("SMTP_PASSWORD", "")
+			t.Setenv("SMTP_SENDER", "")
+			cfg := &Config{}
+
+			So(getMailerConfig(cfg, "development"), ShouldBeNil)
 		})
 
 		Convey("When SMTP_HOST is unset outside production, it falls back to the stub host", func() {
@@ -140,6 +152,56 @@ func TestGetAppConfig(t *testing.T) {
 
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "REDIS_PASSWORD")
+		})
+	})
+}
+
+func TestValidateBaseURL(t *testing.T) {
+	cases := []struct {
+		name, baseURL, environment string
+		wantErr                    string
+	}{
+		{"an https URL is valid in production", "https://learnflow.example.com", "production", ""},
+		{"an http URL is valid outside production", "http://localhost:3000", "development", ""},
+		{"an empty value is rejected", "", "development", "BASE_URL env var is required"},
+		{"a value without a scheme and host is rejected", "learnflow.example.com", "development", "absolute http(s) URL"},
+		{"another scheme is rejected", "ftp://learnflow.example.com", "development", "absolute http(s) URL"},
+		{"a trailing slash is rejected, since paths are appended", "https://learnflow.example.com/", "production", "end with a slash"},
+		{"http is rejected in production", "http://learnflow.example.com", "production", "https in production"},
+	}
+
+	Convey("validateBaseURL", t, func() {
+		for _, tc := range cases {
+			Convey(tc.name, func() {
+				err := validateBaseURL(tc.baseURL, tc.environment)
+
+				if tc.wantErr == "" {
+					So(err, ShouldBeNil)
+					return
+				}
+				So(err, ShouldNotBeNil)
+				So(err.Error(), ShouldContainSubstring, tc.wantErr)
+			})
+		}
+	})
+}
+
+func TestWaitForWorkers(t *testing.T) {
+	Convey("waitForWorkers", t, func() {
+		Convey("returns true once the group is done", func() {
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go wg.Done()
+
+			So(waitForWorkers(&wg, time.Second), ShouldBeTrue)
+		})
+
+		Convey("returns false when a worker is still running at the timeout", func() {
+			var wg sync.WaitGroup
+			wg.Add(1)
+			t.Cleanup(wg.Done)
+
+			So(waitForWorkers(&wg, 20*time.Millisecond), ShouldBeFalse)
 		})
 	})
 }

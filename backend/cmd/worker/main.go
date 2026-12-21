@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -14,7 +17,7 @@ import (
 	auditrepository "learnflow_backend/internal/audit/repository"
 	"learnflow_backend/internal/consultations"
 	consultationsrepository "learnflow_backend/internal/consultations/repository"
-	consultationservice "learnflow_backend/internal/consultations/service"
+	consultationsservice "learnflow_backend/internal/consultations/service"
 	contentrepository "learnflow_backend/internal/content/repository"
 	courserepository "learnflow_backend/internal/courses/repository"
 	"learnflow_backend/internal/infrastructure/bootstrap"
@@ -43,8 +46,8 @@ func main() {
 	transactor := db.NewTransactor(dbInstance)
 
 	baseURL := env.GetStringEnv("BASE_URL", "")
-	if baseURL == "" {
-		jsonLogger.Fatal(errors.New("BASE_URL env var is required and must not be empty"), nil)
+	if err = validateBaseURL(baseURL, environment); err != nil {
+		jsonLogger.Fatal(err, nil)
 	}
 
 	adminRepo := adminrepository.NewRepository(dbInstance)
@@ -61,8 +64,8 @@ func main() {
 	}
 
 	consultationRepo := consultationsrepository.NewRepository(dbInstance)
-	consultationSvc := consultationservice.New(
-		consultationservice.Repos{
+	consultationSvc := consultationsservice.New(
+		consultationsservice.Repos{
 			SlotRepo:    consultationRepo,
 			BriefRepo:   consultationRepo,
 			BookingRepo: consultationRepo,
@@ -78,9 +81,10 @@ func main() {
 		worker.NewOutboxCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewAnnouncementCleanUpWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewSessionCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
+		worker.NewNotificationCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewAnnouncementFanOutWorker(dbInstance, redisClient.Raw(), app.Logger, adminRepo, contentRepo, courseRepo, articleRepo),
 		worker.NewGenerateSlotsWorker(app.Logger, slotGenerationInterval, consultationSvc),
-	}, worker.NewEmailWorkers(dbInstance, redisClient.Raw(), app.Logger, app.Mailer, baseURL)...)
+	}, worker.NewEmailWorkers(worker.EmailDeps{QueryRunner: dbInstance, Redis: redisClient.Raw(), Logger: app.Logger, Mailer: app.Mailer, BaseURL: baseURL})...)
 	workers = append(workers, worker.NewTokenCleanupWorkers(dbInstance, app.Logger, cleanUpPollInterval)...)
 
 	for _, w := range workers {
@@ -98,7 +102,52 @@ func main() {
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
 	<-quit
 	cancel()
-	app.Wg.Wait()
+	if !waitForWorkers(&app.Wg, shutdownTimeout) {
+		jsonLogger.Error(errors.New("shutdown timed out: some workers are still running"), nil)
+	}
+}
+
+// shutdownTimeout bounds how long the worker waits for its goroutines after SIGTERM, so one stuck send cannot hold the
+// process until the orchestrator kills it.
+const shutdownTimeout = 30 * time.Second
+
+// waitForWorkers reports whether wg finished within timeout.
+func waitForWorkers(wg *sync.WaitGroup, timeout time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		return true
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+// validateBaseURL checks the public base URL that email links are built from: an absolute http(s) URL without a trailing
+// slash (paths are appended to it), and https in production.
+func validateBaseURL(baseURL, environment string) error {
+	if baseURL == "" {
+		return errors.New("BASE_URL env var is required and must not be empty")
+	}
+
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return errors.New("BASE_URL must be an absolute http(s) URL")
+	}
+
+	if strings.HasSuffix(baseURL, "/") {
+		return errors.New("BASE_URL must not end with a slash")
+	}
+
+	if environment == "production" && u.Scheme != "https" {
+		return errors.New("BASE_URL must use https in production")
+	}
+
+	return nil
 }
 
 func getAppConfig(environment string) (Config, error) {
@@ -133,6 +182,10 @@ func getMailerConfig(cfg *Config, environment string) error {
 
 	if cfg.SMTP.Host == "" || (cfg.SMTP.Host == "stub" && environment == "production") {
 		return errors.New("SMTP_HOST env var is required in production and must not be the stub value")
+	}
+
+	if cfg.SMTP.Host == "stub" {
+		return nil
 	}
 
 	if cfg.SMTP.Username == "" {

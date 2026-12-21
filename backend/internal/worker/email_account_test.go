@@ -8,7 +8,7 @@ import (
 
 func TestEmailVerificationWorker(t *testing.T) {
 	runEmailWorkerCase(t, "email_verification", emailWorkerCase[events.TokenPayload]{
-		worker: NewEmailVerificationWorker(nil, nil, testutil.NewTestLogger(), nil, testBaseURL),
+		worker: NewEmailVerificationWorker(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL}),
 		valid: events.TokenPayload{
 			UserID: "user-123", Email: "user@example.com", RawToken: "token", UserName: "John Doe", ExpiresAt: testExpiresAt,
 		},
@@ -26,7 +26,7 @@ func TestEmailVerificationWorker(t *testing.T) {
 
 func TestEmailChangeWorker(t *testing.T) {
 	runEmailWorkerCase(t, "email_change", emailWorkerCase[events.TokenPayload]{
-		worker: NewEmailChangeWorker(nil, nil, testutil.NewTestLogger(), nil, testBaseURL),
+		worker: NewEmailChangeWorker(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL}),
 		valid: events.TokenPayload{
 			UserID: "user-123", Email: "new@example.com", RawToken: "token", UserName: "John Doe", ExpiresAt: testExpiresAt,
 		},
@@ -45,7 +45,7 @@ func TestEmailChangeWorker(t *testing.T) {
 
 func TestPasswordResetWorker(t *testing.T) {
 	runEmailWorkerCase(t, "password_reset", emailWorkerCase[events.TokenPayload]{
-		worker: NewPasswordResetWorker(nil, nil, testutil.NewTestLogger(), nil, testBaseURL),
+		worker: NewPasswordResetWorker(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL}),
 		valid: events.TokenPayload{
 			UserID: "user-123", Email: "user@example.com", RawToken: "token", UserName: "John Doe", ExpiresAt: testExpiresAt,
 		},
@@ -63,7 +63,7 @@ func TestPasswordResetWorker(t *testing.T) {
 
 func TestRegistrationAttemptWorker(t *testing.T) {
 	runEmailWorkerCase(t, "registration_attempt", emailWorkerCase[events.RegistrationAttemptPayload]{
-		worker:      NewRegistrationAttemptsWorker(nil, nil, testutil.NewTestLogger(), nil, testBaseURL),
+		worker:      NewRegistrationAttemptsWorker(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL}),
 		valid:       events.RegistrationAttemptPayload{UserID: "user-123", Email: "user@example.com", UserName: "John Doe"},
 		invalid:     events.RegistrationAttemptPayload{UserID: "user-123"},
 		wantMissing: []string{"Email", "UserName"},
@@ -75,7 +75,7 @@ func TestRegistrationAttemptWorker(t *testing.T) {
 
 func TestAccountRecoveryWorker(t *testing.T) {
 	runEmailWorkerCase(t, "account_recovery", emailWorkerCase[events.TokenPayload]{
-		worker: NewAccountRecoveryWorker(nil, nil, testutil.NewTestLogger(), nil, testBaseURL),
+		worker: NewAccountRecoveryWorker(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL}),
 		valid: events.TokenPayload{
 			UserID: "user-123", Email: "user@example.com", RawToken: "token", UserName: "John Doe", ExpiresAt: testExpiresAt,
 		},

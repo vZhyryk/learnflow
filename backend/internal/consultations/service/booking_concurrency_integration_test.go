@@ -1,6 +1,6 @@
 //go:build integration
 
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -86,13 +86,6 @@ func (f *committedFixture) bookNew(t *testing.T, slotID string) (owner, bookingI
 	return owner, bookingID
 }
 
-func (f *committedFixture) slotState(slotID string) string {
-	var status string
-	So(f.pool.QueryRow(context.Background(), `SELECT status FROM consultation_slots WHERE id = $1`, slotID).Scan(&status), ShouldBeNil)
-
-	return status
-}
-
 func (f *committedFixture) bookingRow(bookingID string) (status, slotID string) {
 	So(f.pool.QueryRow(context.Background(), `SELECT status, slot_id FROM consultation_bookings WHERE id = $1`, bookingID).Scan(&status, &slotID), ShouldBeNil)
 
@@ -128,7 +121,7 @@ func TestRescheduleToSameSlotConcurrency_Integration(t *testing.T) {
 
 				So(countSuccesses(errs), ShouldEqual, 1)
 				assertAllFailuresAre(errs, consultationsdomain.ErrSlotNotAvailable)
-				So(f.slotState(target), ShouldEqual, "booked")
+				So(f.slotStatus(target), ShouldEqual, "booked")
 				So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM consultation_bookings WHERE slot_id = $1`, target), ShouldEqual, 1)
 				So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM consultation_slots WHERE id = ANY($1) AND status = 'booked'`, []string{firstSlot, secondSlot, target}), ShouldEqual, 2)
 			}
@@ -164,8 +157,8 @@ func TestRescheduleSwapConcurrency_Integration(t *testing.T) {
 				_, slotOfB := f.bookingRow(bookingB)
 				So(slotOfA, ShouldEqual, slotX)
 				So(slotOfB, ShouldEqual, slotY)
-				So(f.slotState(slotX), ShouldEqual, "booked")
-				So(f.slotState(slotY), ShouldEqual, "booked")
+				So(f.slotStatus(slotX), ShouldEqual, "booked")
+				So(f.slotStatus(slotY), ShouldEqual, "booked")
 			}
 		})
 	})
@@ -192,7 +185,7 @@ func TestRescheduleVsCancelConcurrency_Integration(t *testing.T) {
 				So(errs[1], ShouldBeNil)
 				status, current := f.bookingRow(bookingID)
 				So(status, ShouldEqual, "cancelled")
-				So(f.slotState(current), ShouldEqual, "available")
+				So(f.slotStatus(current), ShouldEqual, "available")
 				So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM consultation_slots WHERE id = ANY($1) AND status = 'booked'`, []string{oldSlot, newSlot}), ShouldEqual, 0)
 			}
 		})

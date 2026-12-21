@@ -1,4 +1,4 @@
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -11,8 +11,8 @@ import (
 )
 
 // GetAvailableSlots returns the free slots of the range, optionally of one consultant.
-func (srv *Service) GetAvailableSlots(ctx context.Context, slotRange consultationsdomain.SlotRange, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error) {
-	slots, count, err := srv.slotRepo.GetAvailableSlots(ctx, slotRange.From, slotRange.To, consultantID)
+func (s *Service) GetAvailableSlots(ctx context.Context, slotRange consultationsdomain.SlotRange, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error) {
+	slots, count, err := s.slotRepo.GetAvailableSlots(ctx, slotRange.From, slotRange.To, consultantID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetAvailableSlots: %w", err)
 	}
@@ -21,8 +21,8 @@ func (srv *Service) GetAvailableSlots(ctx context.Context, slotRange consultatio
 }
 
 // GetAllSlots returns the slots of the range in every status for the admin calendar.
-func (srv *Service) GetAllSlots(ctx context.Context, slotRange consultationsdomain.SlotRange, consultantID *string) ([]*consultationsdomain.Slot, int, error) {
-	slots, count, err := srv.slotRepo.GetAllSlots(ctx, slotRange.From, slotRange.To, consultantID)
+func (s *Service) GetAllSlots(ctx context.Context, slotRange consultationsdomain.SlotRange, consultantID *string) ([]*consultationsdomain.Slot, int, error) {
+	slots, count, err := s.slotRepo.GetAllSlots(ctx, slotRange.From, slotRange.To, consultantID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetAllSlots: %w", err)
 	}
@@ -31,11 +31,11 @@ func (srv *Service) GetAllSlots(ctx context.Context, slotRange consultationsdoma
 }
 
 // UpdateSlots blocks or frees slots in one transaction; booked and unknown slots are reported as skipped.
-func (srv *Service) UpdateSlots(ctx context.Context, req consultationsdomain.UpdateSlotsRequest) (*consultationsdomain.UpdateSlotsResult, error) {
+func (s *Service) UpdateSlots(ctx context.Context, req consultationsdomain.UpdateSlotsRequest) (*consultationsdomain.UpdateSlotsResult, error) {
 	var res *consultationsdomain.UpdateSlotsResult
 
-	err := srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		slots, err := srv.slotRepo.GetSlotsByIDsForUpdate(ctx, req.GetIDList())
+	err := s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		slots, err := s.slotRepo.GetSlotsByIDsForUpdate(ctx, req.GetIDList())
 		if err != nil {
 			return fmt.Errorf("service.UpdateSlots: lock slots: %w", err)
 		}
@@ -43,7 +43,7 @@ func (srv *Service) UpdateSlots(ctx context.Context, req consultationsdomain.Upd
 		var toUpdate map[consultationsdomain.SlotStatus][]string
 		res, toUpdate = planSlotUpdates(req.Slots, slots)
 
-		return srv.applySlotUpdates(ctx, req.AdminUserID, toUpdate)
+		return s.applySlotUpdates(ctx, req.AdminUserID, toUpdate)
 	})
 	if err != nil {
 		return nil, err
@@ -52,14 +52,14 @@ func (srv *Service) UpdateSlots(ctx context.Context, req consultationsdomain.Upd
 	return res, nil
 }
 
-func (srv *Service) applySlotUpdates(ctx context.Context, adminID string, toUpdate map[consultationsdomain.SlotStatus][]string) error {
+func (s *Service) applySlotUpdates(ctx context.Context, adminID string, toUpdate map[consultationsdomain.SlotStatus][]string) error {
 	for _, status := range []consultationsdomain.SlotStatus{consultationsdomain.SlotStatusBlocked, consultationsdomain.SlotStatusAvailable} {
 		ids := toUpdate[status]
 		if len(ids) == 0 {
 			continue
 		}
 
-		if err := srv.slotRepo.UpdateSlotsStatus(ctx, ids, status, adminID); err != nil {
+		if err := s.slotRepo.UpdateSlotsStatus(ctx, ids, status, adminID); err != nil {
 			return fmt.Errorf("service.UpdateSlots: set status %s: %w", status, err)
 		}
 
@@ -70,7 +70,7 @@ func (srv *Service) applySlotUpdates(ctx context.Context, adminID string, toUpda
 				TargetType:  auditdomain.TargetConsultationSlot,
 				TargetID:    id,
 			}
-			if err := srv.actionRepo.CreateAdminAction(ctx, action); err != nil {
+			if err := s.actionRepo.CreateAdminAction(ctx, action); err != nil {
 				return fmt.Errorf("service.UpdateSlots: audit slot %s: %w", id, err)
 			}
 		}
@@ -113,17 +113,17 @@ func planSlotUpdates(changes []consultationsdomain.SlotStatusChange, slots []*co
 }
 
 // GenerateSlots tops up the scheduled slots for every consultant over the schedule horizon.
-func (srv *Service) GenerateSlots(ctx context.Context) error {
-	consultants, err := srv.slotRepo.GetConsultants(ctx)
+func (s *Service) GenerateSlots(ctx context.Context) error {
+	consultants, err := s.slotRepo.GetConsultants(ctx)
 	if err != nil {
 		return fmt.Errorf("service.GenerateSlots: get consultants: %w", err)
 	}
 
-	from := time.Now().In(srv.schedule.Location)
-	dates, starts := srv.schedule.SlotsBetween(from, from.AddDate(0, 0, srv.schedule.HorizonDays))
+	from := time.Now().In(s.schedule.Location)
+	dates, starts := s.schedule.SlotsBetween(from, from.AddDate(0, 0, s.schedule.HorizonDays))
 
 	for _, c := range consultants {
-		if err = srv.slotRepo.CreateSlotsIfMissing(ctx, c.ID, dates, starts, srv.schedule.DurationMinutes); err != nil {
+		if err = s.slotRepo.CreateSlotsIfMissing(ctx, c.ID, dates, starts, s.schedule.DurationMinutes); err != nil {
 			return fmt.Errorf("service.GenerateSlots: create slots for consultant %s: %w", c.ID, err)
 		}
 	}
@@ -132,8 +132,8 @@ func (srv *Service) GenerateSlots(ctx context.Context) error {
 }
 
 // GetConsultants returns the consultants a client can choose from.
-func (srv *Service) GetConsultants(ctx context.Context) ([]*consultationsdomain.User, error) {
-	consultants, err := srv.slotRepo.GetConsultants(ctx)
+func (s *Service) GetConsultants(ctx context.Context) ([]*consultationsdomain.User, error) {
+	consultants, err := s.slotRepo.GetConsultants(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("service.GetConsultants: %w", err)
 	}

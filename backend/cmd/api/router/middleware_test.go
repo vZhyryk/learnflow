@@ -37,6 +37,13 @@ func newTestRequest(path string) (*httptest.ResponseRecorder, *http.Request) {
 	return w, r
 }
 
+func serveRequest(handler http.Handler, r *http.Request) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+
+	return w
+}
+
 // --- RecoverPanic ---
 
 func TestRecoverPanic(t *testing.T) {

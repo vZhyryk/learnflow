@@ -2,26 +2,17 @@ package reviewservice
 
 import (
 	"context"
-	"errors"
 	auditdomain "learnflow_backend/internal/audit/domain"
 	reviewdomain "learnflow_backend/internal/review/domain"
 	"learnflow_backend/internal/shared/testutil"
 	"testing"
-
-	. "github.com/smartystreets/goconvey/convey"
 )
-
-type adminActionCase struct {
-	name string
-	run  func(actions *mockAdminActionRepo) error
-	want auditdomain.AdminAction
-}
 
 func reviewAction(actionType auditdomain.AdminActionType) auditdomain.AdminAction {
 	return auditdomain.AdminAction{AdminUserID: "admin-1", ActionType: actionType, TargetType: auditdomain.TargetReview, TargetID: "target-1"}
 }
 
-func courseActionCases() []adminActionCase {
+func courseActionCases() []testutil.AdminActionCase {
 	ctx := context.Background()
 	nothing := func(_ context.Context, _, _ string) error { return nil }
 
@@ -38,33 +29,33 @@ func courseActionCases() []adminActionCase {
 		updateCourseReview: func(_ context.Context, _ *reviewdomain.CourseReview) error { return nil },
 		deleteCourseReview: nothing,
 	}
-	return []adminActionCase{
+	return []testutil.AdminActionCase{
 		{
-			name: "course review create (admin)",
-			run: func(actions *mockAdminActionRepo) error {
+			Name: "course review create (admin)",
+			Run: func(actions *testutil.MockAdminActionRepo) error {
 				_, err := courseSvc(repo, actions).CreateCourseReviewAdmin(ctx, reviewdomain.CreateCourseReviewRequest{UserID: "admin-1"})
 				return err
 			},
-			want: reviewAction(auditdomain.ActionCreateItem),
+			Want: reviewAction(auditdomain.ActionCreateItem),
 		},
 		{
-			name: "course review update (admin)",
-			run: func(actions *mockAdminActionRepo) error {
+			Name: "course review update (admin)",
+			Run: func(actions *testutil.MockAdminActionRepo) error {
 				return courseSvc(repo, actions).UpdateCourseReviewAdmin(ctx, reviewdomain.UpdateCourseReviewRequest{ReviewID: "target-1", UserID: "admin-1"})
 			},
-			want: reviewAction(auditdomain.ActionUpdateItem),
+			Want: reviewAction(auditdomain.ActionUpdateItem),
 		},
 		{
-			name: "course review delete (admin)",
-			run: func(actions *mockAdminActionRepo) error {
+			Name: "course review delete (admin)",
+			Run: func(actions *testutil.MockAdminActionRepo) error {
 				return courseSvc(repo, actions).DeleteCourseReviewAdmin(ctx, "target-1", "admin-1")
 			},
-			want: reviewAction(auditdomain.ActionDeleteItem),
+			Want: reviewAction(auditdomain.ActionDeleteItem),
 		},
 	}
 }
 
-func contentActionCases() []adminActionCase {
+func contentActionCases() []testutil.AdminActionCase {
 	ctx := context.Background()
 	nothing := func(_ context.Context, _, _ string) error { return nil }
 
@@ -81,33 +72,33 @@ func contentActionCases() []adminActionCase {
 		updateContentReview: func(_ context.Context, _ *reviewdomain.ContentReview) error { return nil },
 		deleteContentReview: nothing,
 	}
-	return []adminActionCase{
+	return []testutil.AdminActionCase{
 		{
-			name: "content review create (admin)",
-			run: func(actions *mockAdminActionRepo) error {
+			Name: "content review create (admin)",
+			Run: func(actions *testutil.MockAdminActionRepo) error {
 				_, err := contentSvc(repo, actions).CreateContentReviewAdmin(ctx, reviewdomain.CreateContentReviewRequest{UserID: "admin-1"})
 				return err
 			},
-			want: reviewAction(auditdomain.ActionCreateItem),
+			Want: reviewAction(auditdomain.ActionCreateItem),
 		},
 		{
-			name: "content review update (admin)",
-			run: func(actions *mockAdminActionRepo) error {
+			Name: "content review update (admin)",
+			Run: func(actions *testutil.MockAdminActionRepo) error {
 				return contentSvc(repo, actions).UpdateContentReviewAdmin(ctx, reviewdomain.UpdateContentReviewRequest{ReviewID: "target-1", UserID: "admin-1"})
 			},
-			want: reviewAction(auditdomain.ActionUpdateItem),
+			Want: reviewAction(auditdomain.ActionUpdateItem),
 		},
 		{
-			name: "content review delete (admin)",
-			run: func(actions *mockAdminActionRepo) error {
+			Name: "content review delete (admin)",
+			Run: func(actions *testutil.MockAdminActionRepo) error {
 				return contentSvc(repo, actions).DeleteContentReviewAdmin(ctx, "target-1", "admin-1")
 			},
-			want: reviewAction(auditdomain.ActionDeleteItem),
+			Want: reviewAction(auditdomain.ActionDeleteItem),
 		},
 	}
 }
 
-func articleActionCases() []adminActionCase {
+func articleActionCases() []testutil.AdminActionCase {
 	ctx := context.Background()
 	nothing := func(_ context.Context, _, _ string) error { return nil }
 
@@ -124,33 +115,33 @@ func articleActionCases() []adminActionCase {
 		updateArticleReview: func(_ context.Context, _ *reviewdomain.ArticleReview) error { return nil },
 		deleteArticleReview: nothing,
 	}
-	return []adminActionCase{
+	return []testutil.AdminActionCase{
 		{
-			name: "article review create (admin)",
-			run: func(actions *mockAdminActionRepo) error {
+			Name: "article review create (admin)",
+			Run: func(actions *testutil.MockAdminActionRepo) error {
 				_, err := articleSvc(repo, actions).CreateArticleReviewAdmin(ctx, reviewdomain.CreateArticleReviewRequest{UserID: "admin-1"})
 				return err
 			},
-			want: reviewAction(auditdomain.ActionCreateItem),
+			Want: reviewAction(auditdomain.ActionCreateItem),
 		},
 		{
-			name: "article review update (admin)",
-			run: func(actions *mockAdminActionRepo) error {
+			Name: "article review update (admin)",
+			Run: func(actions *testutil.MockAdminActionRepo) error {
 				return articleSvc(repo, actions).UpdateArticleReviewAdmin(ctx, reviewdomain.UpdateArticleReviewRequest{ReviewID: "target-1", UserID: "admin-1"})
 			},
-			want: reviewAction(auditdomain.ActionUpdateItem),
+			Want: reviewAction(auditdomain.ActionUpdateItem),
 		},
 		{
-			name: "article review delete (admin)",
-			run: func(actions *mockAdminActionRepo) error {
+			Name: "article review delete (admin)",
+			Run: func(actions *testutil.MockAdminActionRepo) error {
 				return articleSvc(repo, actions).DeleteArticleReviewAdmin(ctx, "target-1", "admin-1")
 			},
-			want: reviewAction(auditdomain.ActionDeleteItem),
+			Want: reviewAction(auditdomain.ActionDeleteItem),
 		},
 	}
 }
 
-func adminActionCases() []adminActionCase {
+func adminActionCases() []testutil.AdminActionCase {
 	cases := courseActionCases()
 	cases = append(cases, contentActionCases()...)
 
@@ -158,37 +149,21 @@ func adminActionCases() []adminActionCase {
 }
 
 func TestAdminActionWritten(t *testing.T) {
-	Convey("Given each admin review operation", t, func() {
-		for _, tc := range adminActionCases() {
-			Convey(tc.name+" writes exactly one audit entry attributed to the admin", func() {
-				var got []*auditdomain.AdminAction
-				So(tc.run(capturingAdminActions(&got, nil)), ShouldBeNil)
-				So(got, ShouldResemble, []*auditdomain.AdminAction{&tc.want})
-			})
-		}
-	})
+	testutil.TestAdminActionsWritten(t, "review", adminActionCases())
 }
 
 func TestAdminActionFailureIsReturned(t *testing.T) {
-	Convey("Given each admin review operation", t, func() {
-		for _, tc := range adminActionCases() {
-			Convey(tc.name+" returns the audit error", func() {
-				var got []*auditdomain.AdminAction
-				err := tc.run(capturingAdminActions(&got, testutil.ErrDBUnexpected))
-				So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
-			})
-		}
-	})
+	testutil.TestAdminActionsFailureReturned(t, "review", adminActionCases())
 }
 
-func courseSvc(repo *mockReviewRepo, actions *mockAdminActionRepo) *Service {
+func courseSvc(repo *mockReviewRepo, actions *testutil.MockAdminActionRepo) *Service {
 	return newTestServiceWithActions(repo, &mockReviewRepo{}, &mockReviewRepo{}, actions)
 }
 
-func contentSvc(repo *mockReviewRepo, actions *mockAdminActionRepo) *Service {
+func contentSvc(repo *mockReviewRepo, actions *testutil.MockAdminActionRepo) *Service {
 	return newTestServiceWithActions(&mockReviewRepo{}, repo, &mockReviewRepo{}, actions)
 }
 
-func articleSvc(repo *mockReviewRepo, actions *mockAdminActionRepo) *Service {
+func articleSvc(repo *mockReviewRepo, actions *testutil.MockAdminActionRepo) *Service {
 	return newTestServiceWithActions(&mockReviewRepo{}, &mockReviewRepo{}, repo, actions)
 }

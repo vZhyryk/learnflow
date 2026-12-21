@@ -21,8 +21,8 @@ func New(repo activitydomain.ActivityRepository) *Service {
 }
 
 // GetUserHistory implements activitydomain.Service.
-func (srv *Service) GetUserHistory(ctx context.Context, userID string, params pagination.Params) ([]*activitydomain.ActivityLog, int, error) {
-	entries, total, err := srv.repo.GetUserActivity(ctx, userID, params)
+func (s *Service) GetUserHistory(ctx context.Context, userID string, params pagination.Params) ([]*activitydomain.ActivityLog, int, error) {
+	entries, total, err := s.repo.GetUserActivity(ctx, userID, params)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetUserHistory: %w", err)
 	}

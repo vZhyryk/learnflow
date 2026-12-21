@@ -1,4 +1,4 @@
-package consultationservice
+package consultationsservice
 
 import (
 	consultationsdomain "learnflow_backend/internal/consultations/domain"

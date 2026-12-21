@@ -1,4 +1,4 @@
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -83,9 +83,10 @@ func TestCreateBookingEmitFailure(t *testing.T) {
 		f := newBookingFixture()
 		f.svc.outbox = testutil.NewFailingOutbox(testutil.ErrDBUnexpected)
 
-		Convey("The booking fails with the outbox error", func() {
-			_, err := f.svc.CreateBooking(context.Background(), bookingRequest())
+		Convey("The booking fails with the outbox error and no id is returned for the rolled-back booking", func() {
+			id, err := f.svc.CreateBooking(context.Background(), bookingRequest())
 
+			So(id, ShouldBeEmpty)
 			So(err, ShouldWrap, testutil.ErrDBUnexpected)
 			So(err.Error(), ShouldContainSubstring, "service.CreateBooking")
 		})

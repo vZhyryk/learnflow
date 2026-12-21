@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,13 +20,19 @@ import (
 const (
 	attemptsCount = 3
 
-	getNotificationPreferencesSQL = `
+	// idempotencyProcessingTTL is how long a message is held as "being processed"; a crash before the email goes out
+	// frees it after this time. idempotencyDoneTTL is how long a finished message is remembered against duplicates.
+	idempotencyProcessingTTL = 10 * time.Minute
+	idempotencyDoneTTL       = 24 * time.Hour
+	settleTimeout            = 5 * time.Second
+
+	querySelectNotificationPreferences = `
 		SELECT email_on_support_reply, email_on_support_message, email_on_announcement
 		FROM notification_preferences
 		WHERE user_id = $1
 	`
 
-	insertEmailNotificationSQL = `
+	queryInsertEmailNotification = `
 		INSERT INTO notifications (user_id, kind, channel, delivery_status, payload_json, sent_at)
 		VALUES ($1, $2, 'email', $3, $4, $5)
 	`
@@ -73,20 +81,15 @@ type Config[T requiredFielder] struct {
 	Schema          string
 	SchemaFields    []SchemaField[T]
 
-	// NotificationKind turns on the notification flow: every outcome is recorded in notifications. Empty for
-	// account emails, which are not recorded.
-	// PrefField is set only for opt-out emails: the recipient's flag is checked before sending and a refusal is
-	// recorded as skipped. Nil means the email is mandatory and always goes out.
+	// NotificationKind turns on the notification flow (every outcome is recorded in notifications); empty for account emails.
 	NotificationKind string
 	RecipientID      func(p T) string
-	PrefField        func(*notificationPreferences) bool
+	// PrefField is set only for opt-out emails: the flag is checked first and a refusal is recorded as skipped.
+	PrefField func(*notificationPreferences) bool
 }
 
-// EmailWorker is a generic Redis BLPop consumer that validates, deduplicates, and
-// processes email events. Every email-sending worker is just this type instantiated
-// with a different payload T + Config[T] (EventType/Name/Schema/SchemaFields) — see
-// NewEmailVerificationWorker, NewEmailChangeWorker, NewPasswordResetWorker,
-// NewRegistrationAttemptsWorker, NewAccountRecoveryWorker.
+// EmailWorker is a generic Redis BLPop consumer that validates, deduplicates and processes email events;
+// each email worker is this type with its own payload T and Config[T].
 type EmailWorker[T requiredFielder] struct {
 	redisClient *redis.Client
 	logger      *logger.Logger
@@ -99,7 +102,7 @@ type EmailWorker[T requiredFielder] struct {
 
 // getPreferences reads the user's email opt-ins; a user without a preferences row gets the column defaults (all on).
 func (w *EmailWorker[T]) getPreferences(ctx context.Context, userID string) (*notificationPreferences, error) {
-	preferences, err := scanPreferences(w.queryRunner.QueryRow(ctx, getNotificationPreferencesSQL, userID))
+	preferences, err := scanPreferences(w.queryRunner.QueryRow(ctx, querySelectNotificationPreferences, userID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return defaultNotificationPreferences(), nil
 	}
@@ -110,73 +113,106 @@ func (w *EmailWorker[T]) getPreferences(ctx context.Context, userID string) (*no
 	return preferences, nil
 }
 
+// EmailDeps are the dependencies every email worker is wired with.
+type EmailDeps struct {
+	QueryRunner db.QueryRunner
+	Redis       *redis.Client
+	Logger      *logger.Logger
+	Mailer      Mailer
+	BaseURL     string
+}
+
 // NewEmailWorker returns an EmailWorker wired with the provided dependencies and config.
-func NewEmailWorker[T requiredFielder](
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-	cfg Config[T],
-) *EmailWorker[T] {
-	return &EmailWorker[T]{
-		redisClient: redisClient,
-		logger:      jsonLogger,
-		mailer:      m,
-		dlq:         NewDLQ(queryRunner, jsonLogger),
-		baseURL:     baseURL,
-		cfg:         cfg,
-		queryRunner: queryRunner,
+func NewEmailWorker[T requiredFielder](deps EmailDeps, cfg Config[T]) *EmailWorker[T] {
+	if cfg.PrefField != nil && (cfg.NotificationKind == "" || cfg.RecipientID == nil) {
+		panic("worker: " + cfg.Name + ": PrefField needs NotificationKind and RecipientID, otherwise the opt-out is never checked")
 	}
-}
 
-// notificationKind returns the notifications.kind this worker records, or "" when it records nothing.
-func (w *EmailWorker[T]) notificationKind() string {
-	return w.cfg.NotificationKind
-}
-
-// optOut reports whether the recipient can turn this email off, i.e. whether a preference flag is checked before sending.
-func (w *EmailWorker[T]) optOut() bool {
-	return w.cfg.PrefField != nil
-}
-
-// meta returns the Redis list key the worker consumes and its unique config name.
-func (w *EmailWorker[T]) meta() (eventType, name string) {
-	return w.cfg.EventType, w.cfg.Name
+	return &EmailWorker[T]{
+		redisClient: deps.Redis,
+		logger:      deps.Logger,
+		mailer:      deps.Mailer,
+		dlq:         NewDLQ(deps.QueryRunner, deps.Logger),
+		baseURL:     deps.BaseURL,
+		cfg:         cfg,
+		queryRunner: deps.QueryRunner,
+	}
 }
 
 // Run starts the BLPop event loop, processing messages until ctx is cancelled.
 func (w *EmailWorker[T]) Run(ctx context.Context) {
 	for {
-		result, err := w.redisClient.BLPop(ctx, 5*time.Second, w.cfg.EventType).Result()
-		isCont, isRet := handleRunBLPopErrors(err, w.cfg.EventType, w.logger)
-		if isCont {
-			continue
-		}
-
-		if isRet {
+		message, skip, stop := nextMessage(ctx, w.redisClient, w.cfg.EventType, w.logger)
+		if stop {
 			return
 		}
-
-		// Defensive: a successful (err == nil) BLPOP is guaranteed by the Redis
-		// protocol to return exactly [key, value] — this only trips if that
-		// contract is ever violated (e.g. a client/library change).
-		if len(result) < 2 {
-			w.logger.Error(fmt.Errorf("%s: BLPop: unexpected result length %d, want 2", w.cfg.EventType, len(result)), nil)
+		if skip {
 			continue
 		}
 
-		payload, key, msgErr := w.handleMessage(ctx, result[1])
-		if errors.Is(msgErr, errAlreadyProcessed) {
-			continue
-		}
+		payload, key, msgErr := w.handleMessage(ctx, message)
 		if msgErr != nil {
-			w.logger.Error(msgErr, nil)
+			w.handleMessageError(ctx, message, msgErr)
 			continue
 		}
 
 		w.processAndHandleFailure(ctx, payload, key)
 	}
+}
+
+// handleMessageError keeps a message that could not be taken up: a duplicate is skipped, an invalid payload goes to the DLQ
+// as terminal without its content (it may carry a token), any other failure goes there with the payload for a retry.
+func (w *EmailWorker[T]) handleMessageError(ctx context.Context, raw string, err error) {
+	if errors.Is(err, errAlreadyProcessed) {
+		return
+	}
+
+	w.logger.Error(err, nil)
+	ctx, cancel := settleContext(ctx)
+	defer cancel()
+
+	if errors.Is(err, errInvalidPayload) {
+		w.dlq.Write(ctx, w.cfg.EventType, w.cfg.AggregationType, invalidPayloadSummary(raw), err, dlqMaxAttempts)
+		return
+	}
+
+	payload, attempts := w.rawDLQPayload(raw)
+	w.dlq.Write(ctx, w.cfg.EventType, w.cfg.AggregationType, payload, err, attempts)
+}
+
+// rawDLQPayload is what a message that could not be taken up leaves in the DLQ: the message itself for a retry, except
+// for payloads with a one-time secret, which are stored redacted and terminal.
+func (w *EmailWorker[T]) rawDLQPayload(raw string) (payload any, attempts int) {
+	var parsed T
+	if json.Unmarshal([]byte(raw), &parsed) == nil {
+		if r, ok := any(parsed).(redactable); ok {
+			return r.Redacted(), dlqMaxAttempts
+		}
+	}
+
+	return json.RawMessage(raw), 0
+}
+
+// invalidPayloadSummary describes a rejected message without storing it: a size and a hash identify it, and the
+// error message says why it was rejected.
+func invalidPayloadSummary(raw string) map[string]any {
+	sum := sha256.Sum256([]byte(raw))
+
+	return map[string]any{"invalid_payload": true, "bytes": len(raw), "sha256": hex.EncodeToString(sum[:])}
+}
+
+// keepIdempotencyKey marks the message as done for the whole duplicate-protection window. SET also recreates a key
+// that expired during a slow send; a failure is only logged, the key then expires after the shorter processing time.
+func (w *EmailWorker[T]) keepIdempotencyKey(ctx context.Context, key string) {
+	if err := w.redisClient.Set(ctx, key, "done", idempotencyDoneTTL).Err(); err != nil {
+		w.logger.Error(fmt.Errorf("%s: idempotency key finalize: %w", w.cfg.EventType, err), nil)
+	}
+}
+
+// settleContext returns a context that survives shutdown for the bookkeeping that follows a send (notification
+// record, idempotency key, DLQ write), so a SIGTERM mid-send does not lose it.
+func settleContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 }
 
 // processAndHandleFailure: opted out -> record skipped; otherwise retry.Do (3x, backoff) -> record sent, or
@@ -188,7 +224,7 @@ func (w *EmailWorker[T]) processAndHandleFailure(ctx context.Context, payload *T
 		return
 	}
 	if !enabled {
-		w.recordNotification(ctx, *payload, deliverySkipped)
+		w.settle(ctx, payload, key, deliverySkipped)
 		return
 	}
 
@@ -199,18 +235,24 @@ func (w *EmailWorker[T]) processAndHandleFailure(ctx context.Context, payload *T
 		return
 	}
 
-	w.recordNotification(ctx, *payload, deliverySent)
+	w.settle(ctx, payload, key, deliverySent)
+}
+
+// settle records the outcome and keeps the idempotency key, on a context that outlives shutdown.
+func (w *EmailWorker[T]) settle(ctx context.Context, payload *T, key, status string) {
+	ctx, cancel := settleContext(ctx)
+	defer cancel()
+
+	w.recordNotification(ctx, *payload, status)
+	w.keepIdempotencyKey(ctx, key)
 }
 
 // moveToDLQ records the failed email, writes the payload to failed_jobs and clears the idempotency key
 // so a later DLQ requeue of this payload isn't skipped as "already processed".
 func (w *EmailWorker[T]) moveToDLQ(ctx context.Context, payload *T, key string, err error) {
 	w.logger.Error(err, nil)
-	if ctx.Err() != nil {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-	}
+	ctx, cancel := settleContext(ctx)
+	defer cancel()
 
 	w.recordNotification(ctx, *payload, deliveryFailed)
 	w.dlq.Write(ctx, w.cfg.EventType, w.cfg.AggregationType, payload, err, attemptsCount)
@@ -219,9 +261,9 @@ func (w *EmailWorker[T]) moveToDLQ(ctx context.Context, payload *T, key string, 
 	}
 }
 
-// emailEnabled reports whether the recipient opted in to this email; without NotificationKind it is always true.
+// emailEnabled reports whether the recipient opted in to this email; a mandatory email (no PrefField) is always on.
 func (w *EmailWorker[T]) emailEnabled(ctx context.Context, payload T) (bool, error) {
-	if w.cfg.NotificationKind == "" || w.cfg.PrefField == nil {
+	if w.cfg.PrefField == nil {
 		return true, nil
 	}
 
@@ -233,13 +275,28 @@ func (w *EmailWorker[T]) emailEnabled(ctx context.Context, payload T) (bool, err
 	return w.cfg.PrefField(preferences), nil
 }
 
+// notificationDataProvider is implemented by payloads that say what notifications.payload_json may keep of them.
+type notificationDataProvider interface {
+	NotificationData() map[string]any
+}
+
+// notificationData is the minimal projection stored with a notification: never the whole payload, which holds the
+// recipient's address, names and free text.
+func notificationData(payload any) map[string]any {
+	if p, ok := payload.(notificationDataProvider); ok {
+		return p.NotificationData()
+	}
+
+	return map[string]any{}
+}
+
 // recordNotification writes the email outcome to notifications; a failure is only logged, the email decision is already made.
 func (w *EmailWorker[T]) recordNotification(ctx context.Context, payload T, status string) {
 	if w.cfg.NotificationKind == "" {
 		return
 	}
 
-	data, err := json.Marshal(payload)
+	data, err := json.Marshal(notificationData(payload))
 	if err != nil {
 		w.logger.Error(fmt.Errorf("%s: record notification: marshal: %w", w.cfg.EventType, err), nil)
 		return
@@ -251,7 +308,7 @@ func (w *EmailWorker[T]) recordNotification(ctx context.Context, payload T, stat
 		sentAt = &now
 	}
 
-	if _, err = w.queryRunner.Exec(ctx, insertEmailNotificationSQL,
+	if _, err = w.queryRunner.Exec(ctx, queryInsertEmailNotification,
 		w.cfg.RecipientID(payload), w.cfg.NotificationKind, status, string(data), sentAt); err != nil {
 		w.logger.Error(fmt.Errorf("%s: record notification: %w", w.cfg.EventType, err), nil)
 	}
@@ -260,16 +317,16 @@ func (w *EmailWorker[T]) recordNotification(ctx context.Context, payload T, stat
 func (w *EmailWorker[T]) handleMessage(ctx context.Context, message string) (result *T, idempotencyKey string, _ error) {
 	var payload T
 	if err := json.Unmarshal([]byte(message), &payload); err != nil {
-		return nil, "", fmt.Errorf("%s: unmarshal: %w", w.cfg.EventType, err)
+		return nil, "", invalidPayloadError{fmt.Errorf("%s: unmarshal: %w", w.cfg.EventType, err)}
 	}
 	if err := ValidatePayload(w.cfg.Name, payload); err != nil {
-		return nil, "", err
+		return nil, "", invalidPayloadError{err}
 	}
 
 	// SetNX: dedupe against the same payload reappearing later (e.g. DLQ requeue) — not
 	// concurrent workers, BLPop already hands each element to exactly one caller.
 	key := GenerateIdempotencyKey(w.cfg.Name, payload)
-	ok, err := w.redisClient.SetNX(ctx, key, 1, 24*time.Hour).Result()
+	ok, err := w.redisClient.SetNX(ctx, key, 1, idempotencyProcessingTTL).Result()
 	if err != nil {
 		return nil, "", fmt.Errorf("%s: idempotency check: %w", w.cfg.EventType, err)
 	}
@@ -277,6 +334,23 @@ func (w *EmailWorker[T]) handleMessage(ctx context.Context, message string) (res
 		return nil, "", errAlreadyProcessed
 	}
 	return &payload, key, nil
+}
+
+// nextMessage blocks for the next message on eventType; skip means try again, stop means the context is done.
+func nextMessage(ctx context.Context, client *redis.Client, eventType string, jsonLogger *logger.Logger) (message string, skip, stop bool) {
+	result, err := client.BLPop(ctx, 5*time.Second, eventType).Result()
+	skip, stop = handleRunBLPopErrors(err, eventType, jsonLogger)
+	if skip || stop {
+		return "", skip, stop
+	}
+
+	// Defensive: a successful BLPOP returns exactly [key, value]; this trips only if the client library breaks that.
+	if len(result) < 2 {
+		jsonLogger.Error(fmt.Errorf("%s: BLPop: unexpected result length %d, want 2", eventType, len(result)), nil)
+		return "", true, false
+	}
+
+	return result[1], false, false
 }
 
 func handleRunBLPopErrors(err error, eventType string, jsonLogger *logger.Logger) (shouldContinue, shouldReturn bool) {

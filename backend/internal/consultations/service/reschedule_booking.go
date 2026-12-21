@@ -1,4 +1,4 @@
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -29,9 +29,9 @@ func checkReschedulable(booking *consultationsdomain.Booking, newSlotID string) 
 }
 
 // RescheduleBooking moves the user's own booking to another free slot, at least RescheduleMinNotice before it starts.
-func (srv *Service) RescheduleBooking(ctx context.Context, req consultationsdomain.RescheduleBookingRequest) error {
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		booking, err := srv.bookingRepo.GetBookingByIDByUser(ctx, req.BookingID, req.UserID)
+func (s *Service) RescheduleBooking(ctx context.Context, req consultationsdomain.RescheduleBookingRequest) error {
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		booking, err := s.bookingRepo.GetBookingByIDByUser(ctx, req.BookingID, req.UserID)
 		if err != nil {
 			return fmt.Errorf("service.RescheduleBooking: %w", err)
 		}
@@ -41,44 +41,45 @@ func (srv *Service) RescheduleBooking(ctx context.Context, req consultationsdoma
 			return err
 		}
 
-		slot, startsAt, err := srv.bookableSlot(ctx, req.SlotID)
+		slot, consultant, startsAt, err := s.bookableSlot(ctx, req.SlotID)
 		if err != nil {
 			return fmt.Errorf("service.RescheduleBooking: %w", err)
 		}
 
-		freeSlot, err := srv.moveBooking(ctx, booking, slot, startsAt)
+		freeSlot, err := s.moveBooking(ctx, booking, slot, startsAt)
 		if err != nil {
 			return fmt.Errorf("service.RescheduleBooking: %w", err)
 		}
 
-		err = srv.recordActivity(ctx, booking.UserID, activitydomain.EventTypeUpdate, booking.ID)
+		if err = s.notifyRescheduled(ctx, booking, freeSlot, slot, consultant); err != nil {
+			return fmt.Errorf("service.RescheduleBooking: %w", err)
+		}
+
+		err = s.recordActivity(ctx, booking.UserID, activitydomain.EventTypeUpdate, booking.ID)
 		if err != nil {
 			return fmt.Errorf("service.RescheduleBooking: activity log: %w", err)
-		}
-
-		if err = srv.notifyRescheduled(ctx, booking, freeSlot, slot); err != nil {
-			return fmt.Errorf("service.RescheduleBooking: %w", err)
 		}
 
 		return nil
 	})
 }
 
-// moveBooking books the new slot, moves the brief and the booking onto it and frees the old slot, which it returns.
-func (srv *Service) moveBooking(ctx context.Context, booking *consultationsdomain.Booking, slot *consultationsdomain.Slot, startsAt time.Time) (*consultationsdomain.Slot, error) {
-	if err := srv.slotRepo.ScheduleBookSlot(ctx, slot.ID, booking.UserID); err != nil {
+// moveBooking moves the brief and the booking onto the new slot, books it and frees the old slot, which it returns.
+// Rows are locked in the project-wide order booking → brief → slot (the booking was locked when it was loaded).
+func (s *Service) moveBooking(ctx context.Context, booking *consultationsdomain.Booking, slot *consultationsdomain.Slot, startsAt time.Time) (*consultationsdomain.Slot, error) {
+	if err := s.briefRepo.UpdateSlotBrief(ctx, booking.BriefID, booking.UserID, slot.ID); err != nil {
 		return nil, fmt.Errorf("service.moveBooking: %w", err)
 	}
 
-	if err := srv.briefRepo.UpdateSlotBrief(ctx, booking.BriefID, booking.UserID, slot.ID); err != nil {
+	if err := s.slotRepo.ScheduleBookSlot(ctx, slot.ID, booking.UserID); err != nil {
 		return nil, fmt.Errorf("service.moveBooking: %w", err)
 	}
 
-	if err := srv.bookingRepo.UpdateBookingSlot(ctx, booking.ID, slot.ID, startsAt); err != nil {
+	if err := s.bookingRepo.UpdateBookingSlot(ctx, booking.ID, slot.ID, startsAt); err != nil {
 		return nil, fmt.Errorf("service.moveBooking: %w", err)
 	}
 
-	freeSlot, err := srv.freeBookedSlot(ctx, booking.SlotID, booking.UserID)
+	freeSlot, err := s.freeBookedSlot(ctx, booking.SlotID, booking.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("service.moveBooking: %w", err)
 	}
@@ -88,33 +89,38 @@ func (srv *Service) moveBooking(ctx context.Context, booking *consultationsdomai
 
 // notifyRescheduled emits the consultant and client notifications, plus one to the previous consultant when it changed.
 // An inactive (blocked or deleted) recipient is skipped, so a notification never blocks the move itself.
-func (srv *Service) notifyRescheduled(ctx context.Context, booking *consultationsdomain.Booking, freeSlot, slot *consultationsdomain.Slot) error {
-	client, err := srv.slotRepo.GetUserByID(ctx, booking.UserID)
+func (s *Service) notifyRescheduled(ctx context.Context, booking *consultationsdomain.Booking, freeSlot, slot *consultationsdomain.Slot, admin *consultationsdomain.User) error {
+	client, err := s.slotRepo.GetUserByID(ctx, booking.UserID)
 	if err != nil {
 		return fmt.Errorf("service.notifyRescheduled: %w", err)
 	}
 
-	admin, err := srv.slotRepo.GetUserByID(ctx, slot.ConsultantID)
+	adminPayload, clientPayload, err := s.generatePayloads(client, admin, booking.ID, freeSlot, slot)
 	if err != nil {
 		return fmt.Errorf("service.notifyRescheduled: %w", err)
 	}
+	adminPayload.RescheduledAt = time.Now().UTC().Format(time.RFC3339Nano)
+	clientPayload.RescheduledAt = adminPayload.RescheduledAt
 
-	adminPayload, clientPayload, err := srv.generatePayloads(client, admin, booking.ID, freeSlot, slot)
-	if err != nil {
-		return fmt.Errorf("service.notifyRescheduled: %w", err)
-	}
-
-	if err = srv.emitTo(ctx, admin, booking.ID, events.EventBookingAdminRescheduled, adminPayload); err != nil {
+	if err = s.emitTo(ctx, admin, booking.ID, events.EventBookingAdminRescheduled, adminPayload); err != nil {
 		return fmt.Errorf("service.notifyRescheduled: %w", err)
 	}
 
 	if slot.ConsultantID != freeSlot.ConsultantID {
-		if err = srv.informPrevConsultant(ctx, freeSlot.ConsultantID, adminPayload.ClientName, adminPayload.OldStart, adminPayload.Duration, booking.ID); err != nil {
+		previous := events.BookingRescheduleChangedPayload{
+			RecipientID:   freeSlot.ConsultantID,
+			BookingID:     booking.ID,
+			ClientName:    adminPayload.ClientName,
+			OldStart:      adminPayload.OldStart,
+			Duration:      adminPayload.Duration,
+			RescheduledAt: adminPayload.RescheduledAt,
+		}
+		if err = s.informPrevConsultant(ctx, previous); err != nil {
 			return fmt.Errorf("service.notifyRescheduled: %w", err)
 		}
 	}
 
-	if err = srv.emitTo(ctx, client, booking.ID, events.EventBookingUserRescheduled, clientPayload); err != nil {
+	if err = s.emitTo(ctx, client, booking.ID, events.EventBookingUserRescheduled, clientPayload); err != nil {
 		return fmt.Errorf("service.notifyRescheduled: %w", err)
 	}
 
@@ -122,30 +128,30 @@ func (srv *Service) notifyRescheduled(ctx context.Context, booking *consultation
 }
 
 // emitTo writes a booking notification for recipient, or nothing when the recipient's account is inactive.
-func (srv *Service) emitTo(ctx context.Context, recipient *consultationsdomain.User, bookingID string, eventType events.EventType, payload any) error {
+func (s *Service) emitTo(ctx context.Context, recipient *consultationsdomain.User, bookingID string, eventType events.EventType, payload any) error {
 	if !recipient.Active {
 		return nil
 	}
 
-	if err := srv.outbox.Emit(ctx, events.AggregationTypeBooking, bookingID, eventType, payload); err != nil {
+	if err := s.outbox.Emit(ctx, events.AggregationTypeBooking, bookingID, eventType, payload); err != nil {
 		return fmt.Errorf("service.emitTo: %w", err)
 	}
 
 	return nil
 }
 
-func (srv *Service) generatePayloads(client, admin *consultationsdomain.User, bookingID string, freeSlot, newSlot *consultationsdomain.Slot) (*events.BookingRescheduleAdminPayload, *events.BookingRescheduleUserPayload, error) {
+func (s *Service) generatePayloads(client, admin *consultationsdomain.User, bookingID string, freeSlot, newSlot *consultationsdomain.Slot) (*events.BookingRescheduleAdminPayload, *events.BookingRescheduleUserPayload, error) {
 	duration, err := loctime.FormatDurationMinutes(freeSlot.DurationMinutes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("service.generatePayloads: %w", err)
 	}
 
-	oldStart, err := srv.formatSlotStart(freeSlot)
+	oldStart, err := s.formatSlotStart(freeSlot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("service.generatePayloads: %w", err)
 	}
 
-	newStart, err := srv.formatSlotStart(newSlot)
+	newStart, err := s.formatSlotStart(newSlot)
 	if err != nil {
 		return nil, nil, fmt.Errorf("service.generatePayloads: %w", err)
 	}
@@ -172,31 +178,26 @@ func (srv *Service) generatePayloads(client, admin *consultationsdomain.User, bo
 }
 
 // formatSlotStart renders the slot start in the schedule's time zone, e.g. "2031-05-01 09:00 (Europe/Warsaw)".
-func (srv *Service) formatSlotStart(slot *consultationsdomain.Slot) (string, error) {
-	startsAt, err := slot.StartsAt(srv.schedule.Location)
+func (s *Service) formatSlotStart(slot *consultationsdomain.Slot) (string, error) {
+	startsAt, err := slot.StartsAt(s.schedule.Location)
 	if err != nil {
 		return "", fmt.Errorf("service.formatSlotStart: %w", err)
 	}
 
-	return loctime.FormatForEmail(startsAt, srv.schedule.Location), nil
+	return loctime.FormatForEmail(startsAt, s.schedule.Location), nil
 }
 
-func (srv *Service) informPrevConsultant(ctx context.Context, consultantID, clientName, oldStart, duration, bookingID string) error {
-	freedConsultant, err := srv.slotRepo.GetUserByID(ctx, consultantID)
+// informPrevConsultant tells the consultant whose slot was freed; payload carries everything but the recipient's name and email.
+func (s *Service) informPrevConsultant(ctx context.Context, payload events.BookingRescheduleChangedPayload) error {
+	freedConsultant, err := s.slotRepo.GetUserByID(ctx, payload.RecipientID)
 	if err != nil {
 		return fmt.Errorf("service.informPrevConsultant: %w", err)
 	}
 
-	if err = srv.emitTo(ctx, freedConsultant, bookingID, events.EventBookingChangedRescheduled, events.BookingRescheduleChangedPayload{
-		RecipientID:    freedConsultant.ID,
-		BookingID:      bookingID,
-		ConsultantName: freedConsultant.FirstName,
-		ClientName:     clientName,
-		OldStart:       oldStart,
-		Duration:       duration,
-		Email:          freedConsultant.Email,
-	}); err != nil {
+	payload.ConsultantName, payload.Email = freedConsultant.FirstName, freedConsultant.Email
+	if err = s.emitTo(ctx, freedConsultant, payload.BookingID, events.EventBookingChangedRescheduled, payload); err != nil {
 		return fmt.Errorf("service.informPrevConsultant: %w", err)
 	}
+
 	return nil
 }

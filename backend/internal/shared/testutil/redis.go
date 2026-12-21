@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"testing"
 	"time"
 
 	redisinfra "learnflow_backend/internal/infrastructure/redis"
@@ -16,4 +17,14 @@ func UnreachableRedis() *redis.Client {
 // UnreachableRedisInstance is UnreachableRedis wrapped in the Instance the app and services are wired with.
 func UnreachableRedisInstance() *redisinfra.Instance {
 	return redisinfra.NewInstance(UnreachableRedis())
+}
+
+// NewTestRedisClient returns a client for the docker-compose Redis (localhost:6379), closed when the test ends.
+func NewTestRedisClient(t *testing.T) *redis.Client {
+	t.Helper()
+
+	client := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
+	CleanupClose(t, client)
+
+	return client
 }

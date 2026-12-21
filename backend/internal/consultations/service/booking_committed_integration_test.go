@@ -1,6 +1,6 @@
 //go:build integration
 
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -59,14 +59,27 @@ func (f *committedFixture) newUser(t *testing.T) string {
 	return id
 }
 
+func (f *committedFixture) slotStatus(slotID string) string {
+	var status string
+	So(f.pool.QueryRow(context.Background(), `SELECT status FROM consultation_slots WHERE id = $1`, slotID).Scan(&status), ShouldBeNil)
+
+	return status
+}
+
 func (f *committedFixture) cleanup(t *testing.T) {
 	ctx := context.Background()
+	exec := func(query string, args ...any) {
+		if _, err := f.pool.Exec(ctx, query, args...); err != nil {
+			t.Logf("cleanup: %v", err)
+		}
+	}
 	for _, query := range []string{
 		`SELECT id FROM consultation_briefs WHERE user_id = ANY($1)`,
 		`SELECT id FROM consultation_bookings WHERE user_id = ANY($1)`,
 	} {
 		rows, err := f.pool.Query(ctx, query, f.userIDs)
 		if err != nil {
+			t.Logf("cleanup: %v", err)
 			continue
 		}
 		var ids []string
@@ -89,10 +102,10 @@ func (f *committedFixture) cleanup(t *testing.T) {
 		`DELETE FROM consultation_bookings WHERE user_id = ANY($1)`,
 		`DELETE FROM consultation_briefs WHERE user_id = ANY($1)`,
 	} {
-		f.pool.Exec(ctx, q, f.userIDs) //nolint:errcheck,gosec // best-effort cleanup of throwaway test data
+		exec(q, f.userIDs)
 	}
-	f.pool.Exec(ctx, `DELETE FROM consultation_slots WHERE consultant_id = $1`, f.consultantID) //nolint:errcheck,gosec // best-effort cleanup
-	f.pool.Exec(ctx, `DELETE FROM users WHERE id = ANY($1)`, append(f.userIDs, f.consultantID)) //nolint:errcheck,gosec // best-effort cleanup
+	exec(`DELETE FROM consultation_slots WHERE consultant_id = $1`, f.consultantID)
+	exec(`DELETE FROM users WHERE id = ANY($1)`, append(f.userIDs, f.consultantID))
 }
 
 func TestCreateBookingTransaction_Integration(t *testing.T) {

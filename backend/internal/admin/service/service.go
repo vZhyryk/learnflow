@@ -44,7 +44,7 @@ func New(
 	repos Repos,
 	utils Utils,
 ) *Service {
-	srv := &Service{
+	s := &Service{
 		announRepo:      repos.AnnounRepo,
 		userRepo:        repos.UserRepo,
 		actionRepo:      repos.ActionRepo,
@@ -55,14 +55,14 @@ func New(
 		outbox:          utils.Outbox,
 		blocklist:       utils.Blocklist,
 	}
-	srv.operations = map[admindomain.UserAdminOperation]userOperation{
-		admindomain.RevokeUserRole: {srv.userRepo.RevokeUserRole, auditdomain.ActionRevokeSubadmin},
-		admindomain.AssignUserRole: {srv.userRepo.AssignUserRole, auditdomain.ActionAssignSubadmin},
-		admindomain.DeleteUser:     {srv.userRepo.DeleteUser, auditdomain.ActionDeleteUser},
-		admindomain.RestoreUser:    {srv.userRepo.RestoreUser, auditdomain.ActionRestoreUser},
-		admindomain.BlockUser:      {srv.userRepo.BlockUser, auditdomain.ActionBlockUser},
-		admindomain.UnBlockUser:    {srv.userRepo.UnBlockUser, auditdomain.ActionUnblockUser},
+	s.operations = map[admindomain.UserAdminOperation]userOperation{
+		admindomain.RevokeUserRole: {s.userRepo.RevokeUserRole, auditdomain.ActionRevokeSubadmin},
+		admindomain.AssignUserRole: {s.userRepo.AssignUserRole, auditdomain.ActionAssignSubadmin},
+		admindomain.DeleteUser:     {s.userRepo.DeleteUser, auditdomain.ActionDeleteUser},
+		admindomain.RestoreUser:    {s.userRepo.RestoreUser, auditdomain.ActionRestoreUser},
+		admindomain.BlockUser:      {s.userRepo.BlockUser, auditdomain.ActionBlockUser},
+		admindomain.UnBlockUser:    {s.userRepo.UnBlockUser, auditdomain.ActionUnblockUser},
 	}
 
-	return srv
+	return s
 }

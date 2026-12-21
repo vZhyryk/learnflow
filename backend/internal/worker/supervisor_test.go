@@ -16,10 +16,8 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-// panicNTimesWorker panics on its first n calls to Run, then blocks until ctx is
-// done — simulating a real worker whose internal loop (e.g. Redis BLPop) runs
-// forever once it stops erroring. Every call is reported non-blockingly on
-// calledCh so tests can synchronize on "Run was invoked" without polling.
+// panicNTimesWorker panics on its first n Run calls, then blocks until ctx is done like a real worker loop;
+// every call is reported on calledCh so tests can wait for it without polling.
 type panicNTimesWorker struct {
 	n        int32
 	calls    atomic.Int32
@@ -49,9 +47,8 @@ func (w *ctxAwareWorker) Run(ctx context.Context) {
 	<-ctx.Done()
 }
 
-// signalingWriter is an io.Writer that notifies sig (non-blockingly) after every
-// Write, so a test can wait for "a log line arrived" via a channel instead of
-// polling the buffer on a timer.
+// signalingWriter is an io.Writer that notifies sig after every Write, so a test can wait for a log line
+// on a channel instead of polling the buffer.
 type signalingWriter struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -182,11 +179,8 @@ func TestRunWithRecoveryLogsPanicWithStackTrace(t *testing.T) {
 	})
 }
 
-// TestRunWithRecoveryProtectsOutboxPollerFromNilDBPanic wraps a real production
-// worker (OutboxPoller) instead of a fake Worker stub. Wiring it with a nil
-// db.QueryRunner makes its first poll() tick dereference a nil interface and
-// panic — proving the supervisor actually shields this package's workers, not
-// just the Worker interface contract in the abstract.
+// TestRunWithRecoveryProtectsOutboxPollerFromNilDBPanic wraps a real OutboxPoller with a nil db.QueryRunner,
+// so its first poll panics: the supervisor shields the package's real workers, not just a stub.
 func TestRunWithRecoveryProtectsOutboxPollerFromNilDBPanic(t *testing.T) {
 	Convey("Given an OutboxPoller wired with a nil db.QueryRunner", t, func() {
 		sw := newSignalingWriter()

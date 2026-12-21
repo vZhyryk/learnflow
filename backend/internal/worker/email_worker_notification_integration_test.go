@@ -6,7 +6,6 @@ import (
 	"context"
 	"testing"
 
-	"learnflow_backend/internal/shared/mailer"
 	"learnflow_backend/internal/shared/testutil"
 
 	"github.com/jackc/pgx/v5"
@@ -21,21 +20,13 @@ func TestEmailWorkerNotificationFlow_Integration(t *testing.T) {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				optedOut := testutil.InsertRandomTestUser(t, tx)
 				noRow := testutil.InsertRandomTestUser(t, tx)
-				_, err := tx.Exec(ctx, `INSERT INTO notification_preferences (user_id, email_on_support_message) VALUES ($1, false)`, optedOut)
-				So(err, ShouldBeNil)
+				insertNotificationPreferences(ctx, t, tx, optedOut, true, false)
 
 				sent := 0
-				w := newTestEmailWorker()
-				w.queryRunner = tx
-				w.dlq = NewDLQ(tx, w.logger)
-				w.redisClient = testutil.UnreachableRedis()
-				w.mailer = &mockMailer{send: func(string, any, mailer.CCUser, []string) error {
+				w := newNotificationWorker(tx, func() error {
 					sent++
 					return nil
-				}}
-				w.cfg.NotificationKind = "support_message_admin"
-				w.cfg.RecipientID = func(p testPayload) string { return p.Value }
-				w.cfg.PrefField = func(p *notificationPreferences) bool { return p.EmailOnSupportMessage }
+				})
 
 				w.processAndHandleFailure(ctx, &testPayload{Value: optedOut}, "key-1")
 				w.processAndHandleFailure(ctx, &testPayload{Value: noRow}, "key-2")
@@ -65,14 +56,7 @@ func TestEmailWorkerNotificationFailedSend_Integration(t *testing.T) {
 		Convey("The email is recorded as failed without sent_at and the payload lands in failed_jobs", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				userID := testutil.InsertRandomTestUser(t, tx)
-				w := newTestEmailWorker()
-				w.queryRunner = tx
-				w.dlq = NewDLQ(tx, w.logger)
-				w.redisClient = testutil.UnreachableRedis()
-				w.mailer = &mockMailer{send: func(string, any, mailer.CCUser, []string) error { return testutil.ErrDBUnexpected }}
-				w.cfg.NotificationKind = "support_message_admin"
-				w.cfg.RecipientID = func(p testPayload) string { return p.Value }
-				w.cfg.PrefField = func(p *notificationPreferences) bool { return p.EmailOnSupportMessage }
+				w := newNotificationWorker(tx, func() error { return testutil.ErrDBUnexpected })
 				// A cancelled ctx stops retry.Do after one attempt; moveToDLQ then writes on a fresh context.
 				sendCtx, cancel := context.WithCancel(ctx)
 				cancel()

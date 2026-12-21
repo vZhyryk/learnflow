@@ -1,6 +1,6 @@
 Project LearnFlowDatabase {
   database_type: "PostgreSQL"
-  Note: 'Synchronized with backend/migrations through migration 000021. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
+  Note: 'Synchronized with backend/migrations through migration 000022. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
 }
 
 Table users {
@@ -546,9 +546,9 @@ Table notifications {
   created_at timestamptz [not null, default: `now()`]
 
   indexes {
-    (user_id, created_at) [name: 'idx_notifications_user_id_created_at', note: 'DESC on created_at in SQL']
+    (user_id, created_at) [name: 'idx_notifications_user_id_created_at_in_app', note: 'Partial index WHERE channel = in_app; DESC on created_at in SQL']
     scheduled_for [name: 'idx_notifications_scheduled_for_pending', note: 'Partial index WHERE delivery_status = pending AND scheduled_for IS NOT NULL']
-    user_id [name: 'idx_notifications_user_id_unread', note: 'Partial index WHERE read_at IS NULL']
+    user_id [name: 'idx_notifications_user_id_unread_in_app', note: 'Partial index WHERE channel = in_app AND read_at IS NULL']
   }
 }
 

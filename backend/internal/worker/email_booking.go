@@ -2,21 +2,11 @@ package worker
 
 import (
 	"learnflow_backend/internal/events"
-	"learnflow_backend/internal/infrastructure/db"
-	"learnflow_backend/internal/infrastructure/logger"
-
-	"github.com/redis/go-redis/v9"
 )
 
 // NewBookingCreatedAdmin returns an EmailWorker that tells the consultant a client booked a consultation with them.
-func NewBookingCreatedAdmin(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.BookingCreatedPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.BookingCreatedPayload]{
+func NewBookingCreatedAdmin(deps EmailDeps) *EmailWorker[events.BookingCreatedPayload] {
+	return NewEmailWorker(deps, Config[events.BookingCreatedPayload]{
 		EventType:        string(events.EventBookingAdminCreated),
 		AggregationType:  string(events.AggregationTypeBooking),
 		Name:             "email_booking_created_admin",
@@ -35,14 +25,8 @@ func NewBookingCreatedAdmin(
 }
 
 // NewBookingCreatedUser returns an EmailWorker that confirms a new booking to the client.
-func NewBookingCreatedUser(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.BookingCreatedPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.BookingCreatedPayload]{
+func NewBookingCreatedUser(deps EmailDeps) *EmailWorker[events.BookingCreatedPayload] {
+	return NewEmailWorker(deps, Config[events.BookingCreatedPayload]{
 		EventType:        string(events.EventBookingUserCreated),
 		AggregationType:  string(events.AggregationTypeBooking),
 		Name:             "email_booking_created_user",
@@ -60,14 +44,8 @@ func NewBookingCreatedUser(
 }
 
 // NewBookingCancelAdmin returns an EmailWorker that tells the consultant a client cancelled their booking.
-func NewBookingCancelAdmin(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.BookingCancelPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.BookingCancelPayload]{
+func NewBookingCancelAdmin(deps EmailDeps) *EmailWorker[events.BookingCancelPayload] {
+	return NewEmailWorker(deps, Config[events.BookingCancelPayload]{
 		EventType:        string(events.EventBookingAdminCancelled),
 		AggregationType:  string(events.AggregationTypeBooking),
 		Name:             "email_booking_cancelled_admin",
@@ -84,14 +62,8 @@ func NewBookingCancelAdmin(
 }
 
 // NewBookingCancelUser returns an EmailWorker that tells the client the consultant cancelled their booking.
-func NewBookingCancelUser(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.BookingCancelPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.BookingCancelPayload]{
+func NewBookingCancelUser(deps EmailDeps) *EmailWorker[events.BookingCancelPayload] {
+	return NewEmailWorker(deps, Config[events.BookingCancelPayload]{
 		EventType:        string(events.EventBookingUserCancelled),
 		AggregationType:  string(events.AggregationTypeBooking),
 		Name:             "email_booking_cancelled_user",
@@ -108,14 +80,8 @@ func NewBookingCancelUser(
 }
 
 // NewBookingConsultantChanged returns an EmailWorker that tells the previous consultant their slot was freed by a reschedule.
-func NewBookingConsultantChanged(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.BookingRescheduleChangedPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.BookingRescheduleChangedPayload]{
+func NewBookingConsultantChanged(deps EmailDeps) *EmailWorker[events.BookingRescheduleChangedPayload] {
+	return NewEmailWorker(deps, Config[events.BookingRescheduleChangedPayload]{
 		EventType:        string(events.EventBookingChangedRescheduled),
 		AggregationType:  string(events.AggregationTypeBooking),
 		Name:             "email_booking_consultant_changed",
@@ -132,14 +98,8 @@ func NewBookingConsultantChanged(
 }
 
 // NewBookingRescheduleAdmin returns an EmailWorker that tells the consultant a booking was rescheduled into their calendar.
-func NewBookingRescheduleAdmin(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.BookingRescheduleAdminPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.BookingRescheduleAdminPayload]{
+func NewBookingRescheduleAdmin(deps EmailDeps) *EmailWorker[events.BookingRescheduleAdminPayload] {
+	return NewEmailWorker(deps, Config[events.BookingRescheduleAdminPayload]{
 		EventType:        string(events.EventBookingAdminRescheduled),
 		AggregationType:  string(events.AggregationTypeBooking),
 		Name:             "email_booking_rescheduled_admin",
@@ -157,14 +117,8 @@ func NewBookingRescheduleAdmin(
 }
 
 // NewBookingRescheduleUser returns an EmailWorker that tells the client their booking was rescheduled.
-func NewBookingRescheduleUser(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[events.BookingRescheduleUserPayload] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[events.BookingRescheduleUserPayload]{
+func NewBookingRescheduleUser(deps EmailDeps) *EmailWorker[events.BookingRescheduleUserPayload] {
+	return NewEmailWorker(deps, Config[events.BookingRescheduleUserPayload]{
 		EventType:        string(events.EventBookingUserRescheduled),
 		AggregationType:  string(events.AggregationTypeBooking),
 		Name:             "email_booking_rescheduled_user",

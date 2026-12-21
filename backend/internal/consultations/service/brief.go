@@ -1,4 +1,4 @@
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -9,12 +9,12 @@ import (
 )
 
 // UpdateContextBrief changes the goal type, goal and context of the user's own brief.
-func (srv *Service) UpdateContextBrief(ctx context.Context, req consultationsdomain.UpdateBriefContextRequest) error {
+func (s *Service) UpdateContextBrief(ctx context.Context, req consultationsdomain.UpdateBriefContextRequest) error {
 	req.Normalize()
 	brief := &consultationsdomain.Brief{ID: req.BriefID, UserID: req.UserID}
 	req.Apply(brief)
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		getBooking, err := srv.bookingRepo.GetBookingByBriefID(ctx, req.BriefID)
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		getBooking, err := s.bookingRepo.GetBookingByBriefID(ctx, req.BriefID)
 		if errors.Is(err, consultationsdomain.ErrBookingNotFound) {
 			return consultationsdomain.ErrBriefNotFound
 		}
@@ -22,7 +22,7 @@ func (srv *Service) UpdateContextBrief(ctx context.Context, req consultationsdom
 			return fmt.Errorf("service.UpdateContextBrief: %w", err)
 		}
 
-		getBrief, err := srv.briefRepo.GetBriefByID(ctx, req.BriefID)
+		getBrief, err := s.briefRepo.GetBriefByID(ctx, req.BriefID)
 		if err != nil {
 			return fmt.Errorf("service.UpdateContextBrief: %w", err)
 		}
@@ -38,7 +38,7 @@ func (srv *Service) UpdateContextBrief(ctx context.Context, req consultationsdom
 			return consultationsdomain.ErrBookingNotEditable
 		}
 
-		err = srv.briefRepo.UpdateContextBrief(ctx, *brief)
+		err = s.briefRepo.UpdateContextBrief(ctx, *brief)
 		if err != nil {
 			return fmt.Errorf("service.UpdateContextBrief: %w", err)
 		}
@@ -47,15 +47,15 @@ func (srv *Service) UpdateContextBrief(ctx context.Context, req consultationsdom
 }
 
 // AddNotesToBrief sets the admin's review notes on a brief and audits it.
-func (srv *Service) AddNotesToBrief(ctx context.Context, req consultationsdomain.AddBriefNotesRequest) error {
+func (s *Service) AddNotesToBrief(ctx context.Context, req consultationsdomain.AddBriefNotesRequest) error {
 	req.Normalize()
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		err := srv.briefRepo.AddNotesToBrief(ctx, req.ReviewNotes, req.BriefID, req.AdminUserID)
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		err := s.briefRepo.AddNotesToBrief(ctx, req.ReviewNotes, req.BriefID, req.AdminUserID)
 		if err != nil {
 			return fmt.Errorf("service.AddNotesToBrief: %w", err)
 		}
 
-		err = srv.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
+		err = s.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
 			AdminUserID: req.AdminUserID,
 			ActionType:  auditdomain.ActionAddNotes,
 			TargetType:  auditdomain.TargetBrief,

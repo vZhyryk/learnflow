@@ -2,7 +2,6 @@ package activityrepository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"testing"
 
@@ -68,32 +67,17 @@ func TestInsertLog(t *testing.T) {
 	})
 }
 
+// Validate's own rules are tested in the domain package; this only checks that InsertLog applies it before the database.
 func TestInsertLogValidation(t *testing.T) {
 	Convey("Given an activity repository whose database must not be reached", t, func() {
 		repo := newTestRepo(&testutil.MockQueryRunner{})
 
-		cases := []struct {
-			name   string
-			mutate func(*activitydomain.ActivityLog)
-			want   error
-		}{
-			{"an unknown event type", func(e *activitydomain.ActivityLog) { e.EventType = "explode" }, activitydomain.ErrInvalidEventType},
-			{"an unknown resource type", func(e *activitydomain.ActivityLog) { e.ResourceType = "spaceship" }, activitydomain.ErrInvalidResourceType},
-			{"an empty resource id", func(e *activitydomain.ActivityLog) { e.ResourceID = "" }, activitydomain.ErrResourceIDRequired},
-			{"metadata that is not JSON", func(e *activitydomain.ActivityLog) { e.MetadataJSON = json.RawMessage(`{broken`) }, activitydomain.ErrInvalidMetadata},
-		}
+		Convey("When the entry is invalid, InsertLog returns the domain error with the method name and writes nothing", func() {
+			err := repo.InsertLog(context.Background(), nil, "explode", string(activitydomain.ResourceTypeBooking), "res-1", nil)
 
-		for _, tc := range cases {
-			Convey("When the entry has "+tc.name, func() {
-				entry := fakeActivity(1)
-				tc.mutate(entry)
-
-				err := repo.InsertLog(context.Background(), entry.UserID, string(entry.EventType), string(entry.ResourceType), entry.ResourceID, entry.MetadataJSON)
-
-				So(errors.Is(err, tc.want), ShouldBeTrue)
-				So(err.Error(), ShouldContainSubstring, "repository.InsertLog")
-			})
-		}
+			So(errors.Is(err, activitydomain.ErrInvalidEventType), ShouldBeTrue)
+			So(err.Error(), ShouldContainSubstring, "repository.InsertLog")
+		})
 	})
 }
 

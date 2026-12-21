@@ -1,4 +1,4 @@
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -14,92 +14,91 @@ import (
 	"time"
 )
 
-// bookableSlot reads the slot and returns it with its start time when it is available, belongs to an active
-// consultant and starts at least BookingMinNotice from now; otherwise it returns ErrSlotNotAvailable.
-func (srv *Service) bookableSlot(ctx context.Context, slotID string) (*consultationsdomain.Slot, time.Time, error) {
-	slot, err := srv.slotRepo.GetSlotByID(ctx, slotID)
+// bookableSlot reads the slot and returns it with its consultant and start time when it is available, belongs to an
+// active consultant and starts at least BookingMinNotice from now; otherwise it returns ErrSlotNotAvailable.
+func (s *Service) bookableSlot(ctx context.Context, slotID string) (*consultationsdomain.Slot, *consultationsdomain.User, time.Time, error) {
+	slot, err := s.slotRepo.GetSlotByID(ctx, slotID)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, nil, time.Time{}, err
 	}
 
 	if slot.Status != consultationsdomain.SlotStatusAvailable {
-		return nil, time.Time{}, consultationsdomain.ErrSlotNotAvailable
+		return nil, nil, time.Time{}, consultationsdomain.ErrSlotNotAvailable
 	}
 
-	consultant, err := srv.slotRepo.GetUserByID(ctx, slot.ConsultantID)
+	consultant, err := s.slotRepo.GetUserByID(ctx, slot.ConsultantID)
 	if errors.Is(err, consultationsdomain.ErrUserNotFound) {
-		return nil, time.Time{}, consultationsdomain.ErrSlotNotAvailable
+		return nil, nil, time.Time{}, consultationsdomain.ErrSlotNotAvailable
 	}
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("service.bookableSlot: %w", err)
+		return nil, nil, time.Time{}, fmt.Errorf("service.bookableSlot: %w", err)
 	}
 	if !consultant.Active {
-		return nil, time.Time{}, consultationsdomain.ErrSlotNotAvailable
+		return nil, nil, time.Time{}, consultationsdomain.ErrSlotNotAvailable
 	}
 
-	startsAt, err := slot.StartsAt(srv.schedule.Location)
+	startsAt, err := slot.StartsAt(s.schedule.Location)
 	if err != nil {
-		return nil, time.Time{}, err
+		return nil, nil, time.Time{}, err
 	}
 
 	if startsAt.Before(time.Now().Add(consultationsdomain.BookingMinNotice)) {
-		return nil, time.Time{}, consultationsdomain.ErrSlotNotAvailable
+		return nil, nil, time.Time{}, consultationsdomain.ErrSlotNotAvailable
 	}
 
-	return slot, startsAt, nil
+	return slot, consultant, startsAt, nil
 }
 
 // CreateBooking books the slot, stores the brief and creates the booking in one transaction; it returns the booking ID.
-func (srv *Service) CreateBooking(ctx context.Context, req consultationsdomain.CreateBookingRequest) (string, error) {
+func (s *Service) CreateBooking(ctx context.Context, req consultationsdomain.CreateBookingRequest) (string, error) {
 	req.Normalize()
 
 	var id string
-	err := srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		slot, startsAt, err := srv.bookableSlot(ctx, req.SlotID)
+	err := s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		slot, consultant, startsAt, err := s.bookableSlot(ctx, req.SlotID)
 		if err != nil {
 			return fmt.Errorf("service.CreateBooking: %w", err)
 		}
 
-		err = srv.slotRepo.ScheduleBookSlot(ctx, slot.ID, req.UserID)
+		err = s.slotRepo.ScheduleBookSlot(ctx, slot.ID, req.UserID)
 		if err != nil {
 			return fmt.Errorf("service.CreateBooking: %w", err)
 		}
 
-		brief, err := srv.briefRepo.CreateBrief(ctx, req.GetBrief(slot.ID))
+		brief, err := s.briefRepo.CreateBrief(ctx, req.GetBrief(slot.ID))
 		if err != nil {
 			return fmt.Errorf("service.CreateBooking: %w", err)
 		}
 
-		booking, err := srv.bookingRepo.CreateBooking(ctx, req.GetBooking(brief.ID, startsAt))
+		booking, err := s.bookingRepo.CreateBooking(ctx, req.GetBooking(brief.ID, startsAt))
 		if err != nil {
 			return fmt.Errorf("service.CreateBooking: %w", err)
 		}
 
 		id = booking.ID
 
-		if err = srv.notifyCreated(ctx, booking.ID, slot, &req); err != nil {
+		if err = s.notifyCreated(ctx, booking.ID, slot, consultant, &req); err != nil {
 			return fmt.Errorf("service.CreateBooking: %w", err)
 		}
 
-		err = srv.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCreate, booking.ID)
+		err = s.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCreate, booking.ID)
 		if err != nil {
 			return fmt.Errorf("service.CreateBooking: activity log: %w", err)
 		}
 
 		return nil
 	})
-
-	return id, err
-}
-
-// notifyCreated emails the consultant about the new booking and confirms it to the client; inactive recipients are skipped.
-func (srv *Service) notifyCreated(ctx context.Context, bookingID string, slot *consultationsdomain.Slot, req *consultationsdomain.CreateBookingRequest) error {
-	client, err := srv.slotRepo.GetUserByID(ctx, req.UserID)
 	if err != nil {
-		return fmt.Errorf("service.notifyCreated: %w", err)
+		return "", err
 	}
 
-	consultant, err := srv.slotRepo.GetUserByID(ctx, slot.ConsultantID)
+	return id, nil
+}
+
+// notifyCreated emails the consultant (already loaded with the slot) about the new booking and confirms it to the client;
+// inactive recipients are skipped.
+func (s *Service) notifyCreated(ctx context.Context, bookingID string, slot *consultationsdomain.Slot, consultant *consultationsdomain.User, req *consultationsdomain.CreateBookingRequest) error {
+	client, err := s.slotRepo.GetUserByID(ctx, req.UserID)
 	if err != nil {
 		return fmt.Errorf("service.notifyCreated: %w", err)
 	}
@@ -109,7 +108,7 @@ func (srv *Service) notifyCreated(ctx context.Context, bookingID string, slot *c
 		return fmt.Errorf("service.notifyCreated: %w", err)
 	}
 
-	start, err := srv.formatSlotStart(slot)
+	start, err := s.formatSlotStart(slot)
 	if err != nil {
 		return fmt.Errorf("service.notifyCreated: %w", err)
 	}
@@ -125,7 +124,7 @@ func (srv *Service) notifyCreated(ctx context.Context, bookingID string, slot *c
 		Goal:           req.Goal,
 		Email:          consultant.Email,
 	}
-	if err = srv.emitTo(ctx, consultant, bookingID, events.EventBookingAdminCreated, toConsultant); err != nil {
+	if err = s.emitTo(ctx, consultant, bookingID, events.EventBookingAdminCreated, toConsultant); err != nil {
 		return fmt.Errorf("service.notifyCreated: %w", err)
 	}
 
@@ -139,7 +138,7 @@ func (srv *Service) notifyCreated(ctx context.Context, bookingID string, slot *c
 		GoalType:       req.GoalType.Label(),
 		Email:          client.Email,
 	}
-	if err = srv.emitTo(ctx, client, bookingID, events.EventBookingUserCreated, toClient); err != nil {
+	if err = s.emitTo(ctx, client, bookingID, events.EventBookingUserCreated, toClient); err != nil {
 		return fmt.Errorf("service.notifyCreated: %w", err)
 	}
 
@@ -147,25 +146,25 @@ func (srv *Service) notifyCreated(ctx context.Context, bookingID string, slot *c
 }
 
 // ConfirmBooking confirms a created booking and audits the admin action.
-func (srv *Service) ConfirmBooking(ctx context.Context, id, adminID string) error {
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		_, err := srv.bookingRepo.GetBookingByIDByAdmin(ctx, id, adminID)
+func (s *Service) ConfirmBooking(ctx context.Context, id, adminID string) error {
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		_, err := s.bookingRepo.GetBookingByIDByAdmin(ctx, id, adminID)
 		if err != nil {
 			return fmt.Errorf("service.ConfirmBooking: %w", err)
 		}
 
-		err = srv.bookingRepo.ConfirmBooking(ctx, id, adminID)
+		err = s.bookingRepo.ConfirmBooking(ctx, id, adminID)
 		if err != nil {
 			return fmt.Errorf("service.ConfirmBooking: %w", err)
 		}
-		return srv.auditBooking(ctx, "ConfirmBooking", auditdomain.ActionConfirmBooking, id, adminID, nil)
+		return s.auditBooking(ctx, "ConfirmBooking", auditdomain.ActionConfirmBooking, id, adminID, nil)
 	})
 }
 
 // CancelBookingByUser cancels the user's own booking and frees its slot.
-func (srv *Service) CancelBookingByUser(ctx context.Context, id, userID string) error {
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		booking, err := srv.bookingRepo.GetBookingByIDByUser(ctx, id, userID)
+func (s *Service) CancelBookingByUser(ctx context.Context, id, userID string) error {
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		booking, err := s.bookingRepo.GetBookingByIDByUser(ctx, id, userID)
 		if err != nil {
 			return fmt.Errorf("service.CancelBookingByUser: %w", err)
 		}
@@ -174,21 +173,21 @@ func (srv *Service) CancelBookingByUser(ctx context.Context, id, userID string) 
 			return consultationsdomain.ErrCancelTooLate
 		}
 
-		err = srv.bookingRepo.CancelBookingByUser(ctx, id, userID)
+		err = s.bookingRepo.CancelBookingByUser(ctx, id, userID)
 		if err != nil {
 			return fmt.Errorf("service.CancelBookingByUser: %w", err)
 		}
 
-		slot, err := srv.freeBookedSlot(ctx, booking.SlotID, userID)
+		slot, err := s.freeBookedSlot(ctx, booking.SlotID, userID)
 		if err != nil {
 			return fmt.Errorf("service.CancelBookingByUser: %w", err)
 		}
 
-		if err = srv.notifyCancelled(ctx, booking, slot, cancelledByClient); err != nil {
+		if err = s.notifyCancelled(ctx, booking, slot, cancelledByClient); err != nil {
 			return fmt.Errorf("service.CancelBookingByUser: %w", err)
 		}
 
-		err = srv.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCancel, booking.ID)
+		err = s.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCancel, booking.ID)
 		if err != nil {
 			return fmt.Errorf("service.CancelBookingByUser: activity log: %w", err)
 		}
@@ -198,27 +197,27 @@ func (srv *Service) CancelBookingByUser(ctx context.Context, id, userID string) 
 }
 
 // CancelBookingByAdmin cancels a booking for an admin, frees its slot and audits the action.
-func (srv *Service) CancelBookingByAdmin(ctx context.Context, id, adminID string) error {
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		booking, err := srv.bookingRepo.GetBookingByIDByAdmin(ctx, id, adminID)
+func (s *Service) CancelBookingByAdmin(ctx context.Context, id, adminID string) error {
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		booking, err := s.bookingRepo.GetBookingByIDByAdmin(ctx, id, adminID)
 		if err != nil {
 			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
 		}
 
-		err = srv.bookingRepo.CancelBookingByAdmin(ctx, id, adminID)
+		err = s.bookingRepo.CancelBookingByAdmin(ctx, id, adminID)
 		if err != nil {
 			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
 		}
 
-		slot, err := srv.freeBookedSlot(ctx, booking.SlotID, adminID)
+		slot, err := s.freeBookedSlot(ctx, booking.SlotID, adminID)
 		if err != nil {
 			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
 		}
 
-		if err = srv.notifyCancelled(ctx, booking, slot, cancelledByConsultant); err != nil {
+		if err = s.notifyCancelled(ctx, booking, slot, cancelledByConsultant); err != nil {
 			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
 		}
-		return srv.auditBooking(ctx, "CancelBookingByAdmin", auditdomain.ActionCancelBooking, id, adminID, map[string]any{"slotID": slot.ID})
+		return s.auditBooking(ctx, "CancelBookingByAdmin", auditdomain.ActionCancelBooking, id, adminID, map[string]any{"slotID": slot.ID})
 	})
 }
 
@@ -231,8 +230,8 @@ const (
 )
 
 // freeBookedSlot frees the slot of a live booking; a slot that is not booked means broken data, reported as ErrBookedSlotNotBooked.
-func (srv *Service) freeBookedSlot(ctx context.Context, slotID, updatedBy string) (*consultationsdomain.Slot, error) {
-	slot, err := srv.slotRepo.FreeSlot(ctx, slotID, updatedBy)
+func (s *Service) freeBookedSlot(ctx context.Context, slotID, updatedBy string) (*consultationsdomain.Slot, error) {
+	slot, err := s.slotRepo.FreeSlot(ctx, slotID, updatedBy)
 	if errors.Is(err, consultationsdomain.ErrSlotNotAvailable) {
 		return nil, fmt.Errorf("service.freeBookedSlot: slot %s: %w", slotID, consultationsdomain.ErrBookedSlotNotBooked)
 	}
@@ -245,13 +244,13 @@ func (srv *Service) freeBookedSlot(ctx context.Context, slotID, updatedBy string
 
 // notifyCancelled emails the party who did not cancel (the consultant when the client cancelled, the client otherwise),
 // unless that party's account is inactive: a missing email must not block the cancel.
-func (srv *Service) notifyCancelled(ctx context.Context, booking *consultationsdomain.Booking, slot *consultationsdomain.Slot, by cancelledBy) error {
-	client, err := srv.slotRepo.GetUserByID(ctx, booking.UserID)
+func (s *Service) notifyCancelled(ctx context.Context, booking *consultationsdomain.Booking, slot *consultationsdomain.Slot, by cancelledBy) error {
+	client, err := s.slotRepo.GetUserByID(ctx, booking.UserID)
 	if err != nil {
 		return fmt.Errorf("service.notifyCancelled: %w", err)
 	}
 
-	consultant, err := srv.slotRepo.GetUserByID(ctx, slot.ConsultantID)
+	consultant, err := s.slotRepo.GetUserByID(ctx, slot.ConsultantID)
 	if err != nil {
 		return fmt.Errorf("service.notifyCancelled: %w", err)
 	}
@@ -261,30 +260,21 @@ func (srv *Service) notifyCancelled(ctx context.Context, booking *consultationsd
 		return fmt.Errorf("service.notifyCancelled: %w", err)
 	}
 
-	start, err := srv.formatSlotStart(slot)
+	start, err := s.formatSlotStart(slot)
 	if err != nil {
 		return fmt.Errorf("service.notifyCancelled: %w", err)
 	}
 
+	payload := events.BookingCancelPayload{BookingID: booking.ID, Start: start, Duration: duration}
 	recipient, eventType := consultant, events.EventBookingAdminCancelled
-	payload := events.BookingCancelPayload{
-		RecipientID:    consultant.ID,
-		BookingID:      booking.ID,
-		ConsultantName: consultant.FirstName,
-		ClientName:     stringsx.FullName(client.FirstName, client.LastName),
-		Start:          start,
-		Duration:       duration,
-		Email:          consultant.Email,
-	}
+	payload.ConsultantName, payload.ClientName = consultant.FirstName, stringsx.FullName(client.FirstName, client.LastName)
 	if by == cancelledByConsultant {
 		recipient, eventType = client, events.EventBookingUserCancelled
-		payload.ConsultantName = stringsx.FullName(consultant.FirstName, consultant.LastName)
-		payload.ClientName = client.FirstName
-		payload.Email = client.Email
-		payload.RecipientID = client.ID
+		payload.ConsultantName, payload.ClientName = stringsx.FullName(consultant.FirstName, consultant.LastName), client.FirstName
 	}
+	payload.RecipientID, payload.Email = recipient.ID, recipient.Email
 
-	if err = srv.emitTo(ctx, recipient, booking.ID, eventType, payload); err != nil {
+	if err = s.emitTo(ctx, recipient, booking.ID, eventType, payload); err != nil {
 		return fmt.Errorf("service.notifyCancelled: %w", err)
 	}
 
@@ -292,27 +282,37 @@ func (srv *Service) notifyCancelled(ctx context.Context, booking *consultationsd
 }
 
 // CompleteBooking completes a confirmed booking and audits the admin action.
-func (srv *Service) CompleteBooking(ctx context.Context, id, adminID string) error {
-	return srv.finishBooking(ctx, "CompleteBooking", auditdomain.ActionCompleteBooking, id, adminID, srv.bookingRepo.CompleteBooking)
+func (s *Service) CompleteBooking(ctx context.Context, id, adminID string) error {
+	return s.finishBooking(ctx, finishAction{method: "CompleteBooking", audit: auditdomain.ActionCompleteBooking, activity: &completedEvent, finish: s.bookingRepo.CompleteBooking}, id, adminID)
 }
 
 // SetNoShowBooking marks a confirmed booking as a no-show and audits the admin action.
-func (srv *Service) SetNoShowBooking(ctx context.Context, id, adminID string) error {
-	return srv.finishBooking(ctx, "SetNoShowBooking", auditdomain.ActionSetNoShowBooking, id, adminID, srv.bookingRepo.SetNoShowBooking)
+func (s *Service) SetNoShowBooking(ctx context.Context, id, adminID string) error {
+	return s.finishBooking(ctx, finishAction{method: "SetNoShowBooking", audit: auditdomain.ActionSetNoShowBooking, finish: s.bookingRepo.SetNoShowBooking}, id, adminID)
 }
 
-// finishBooking closes a booking whose consultation is over with finish, then audits the admin action.
-func (srv *Service) finishBooking(
-	ctx context.Context, method string, actionType auditdomain.AdminActionType, id, adminID string,
-	finish func(ctx context.Context, id, adminID string) error,
-) error {
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		booking, err := srv.bookingRepo.GetBookingByIDByAdmin(ctx, id, adminID)
+var completedEvent = activitydomain.EventTypeComplete
+
+// finishAction describes how a booking whose consultation is over gets closed.
+type finishAction struct {
+	method   string
+	audit    auditdomain.AdminActionType
+	activity *activitydomain.EventType // nil: the action is not part of the user's history
+	finish   func(ctx context.Context, id, adminID string) error
+}
+
+// finishBooking closes a booking whose consultation is over with action.finish, records the activity event when the
+// action has one, then audits the admin action.
+func (s *Service) finishBooking(ctx context.Context, action finishAction, id, adminID string) error {
+	method := action.method
+
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		booking, err := s.bookingRepo.GetBookingByIDByAdmin(ctx, id, adminID)
 		if err != nil {
 			return fmt.Errorf("service.%s: %w", method, err)
 		}
 
-		slot, err := srv.slotRepo.GetSlotByID(ctx, booking.SlotID)
+		slot, err := s.slotRepo.GetSlotByID(ctx, booking.SlotID)
 		if err != nil {
 			return fmt.Errorf("service.%s: %w", method, err)
 		}
@@ -322,36 +322,33 @@ func (srv *Service) finishBooking(
 			return consultationsdomain.ErrConsultationNotFinished
 		}
 
-		err = finish(ctx, id, adminID)
+		err = action.finish(ctx, id, adminID)
 		if err != nil {
 			return fmt.Errorf("service.%s: %w", method, err)
 		}
 
-		if actionType == auditdomain.ActionCompleteBooking {
-			err = srv.recordActivity(ctx, booking.UserID, activitydomain.EventTypeComplete, booking.ID)
+		if action.activity != nil {
+			err = s.recordActivity(ctx, booking.UserID, *action.activity, booking.ID)
 			if err != nil {
 				return fmt.Errorf("service.%s: activity log: %w", method, err)
 			}
 		}
 
-		return srv.auditBooking(ctx, method, actionType, id, adminID, nil)
+		return s.auditBooking(ctx, method, action.audit, id, adminID, nil)
 	})
 }
 
 // auditBooking records an admin action on a booking, wrapping a failure with the calling method.
-func (srv *Service) auditBooking(ctx context.Context, method string, actionType auditdomain.AdminActionType, id, adminID string, details map[string]any) error {
+func (s *Service) auditBooking(ctx context.Context, method string, actionType auditdomain.AdminActionType, id, adminID string, details map[string]any) error {
 	action := &auditdomain.AdminAction{
 		AdminUserID: adminID,
 		ActionType:  actionType,
 		TargetType:  auditdomain.TargetBooking,
 		TargetID:    id,
+		Details:     details,
 	}
 
-	if details != nil {
-		action.Details = details
-	}
-
-	err := srv.actionRepo.CreateAdminAction(ctx, action)
+	err := s.actionRepo.CreateAdminAction(ctx, action)
 	if err != nil {
 		return fmt.Errorf("service.%s: audit: %w", method, err)
 	}
@@ -360,8 +357,8 @@ func (srv *Service) auditBooking(ctx context.Context, method string, actionType 
 }
 
 // GetUserBookings returns a page of the user's bookings and their total.
-func (srv *Service) GetUserBookings(ctx context.Context, userID string, params pagination.Params) ([]*consultationsdomain.UserBooking, int, error) {
-	bookings, count, err := srv.bookingRepo.GetUserBookings(ctx, userID, params)
+func (s *Service) GetUserBookings(ctx context.Context, userID string, params pagination.Params) ([]*consultationsdomain.UserBooking, int, error) {
+	bookings, count, err := s.bookingRepo.GetUserBookings(ctx, userID, params)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetUserBookings: %w", err)
 	}
@@ -370,8 +367,8 @@ func (srv *Service) GetUserBookings(ctx context.Context, userID string, params p
 }
 
 // GetAdminBookings returns a page of bookings for admins, narrowed by the filters, and their total.
-func (srv *Service) GetAdminBookings(ctx context.Context, filters consultationsdomain.GetAdminBookingFilters, params pagination.Params) ([]*consultationsdomain.AdminBooking, int, error) {
-	bookings, count, err := srv.bookingRepo.GetAdminBookings(ctx, filters, params)
+func (s *Service) GetAdminBookings(ctx context.Context, filters consultationsdomain.GetAdminBookingFilters, params pagination.Params) ([]*consultationsdomain.AdminBooking, int, error) {
+	bookings, count, err := s.bookingRepo.GetAdminBookings(ctx, filters, params)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetAdminBookings: %w", err)
 	}
@@ -380,24 +377,24 @@ func (srv *Service) GetAdminBookings(ctx context.Context, filters consultationsd
 }
 
 // AddNotesToBooking sets the admin's notes on a booking and audits the action.
-func (srv *Service) AddNotesToBooking(ctx context.Context, req consultationsdomain.AddBookingNotesRequest) error {
+func (s *Service) AddNotesToBooking(ctx context.Context, req consultationsdomain.AddBookingNotesRequest) error {
 	req.Normalize()
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		_, err := srv.bookingRepo.GetBookingByIDByAdmin(ctx, req.BookingID, req.AdminUserID)
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		_, err := s.bookingRepo.GetBookingByIDByAdmin(ctx, req.BookingID, req.AdminUserID)
 		if err != nil {
 			return fmt.Errorf("service.AddNotesToBooking: %w", err)
 		}
 
-		err = srv.bookingRepo.AddNotesToBooking(ctx, req.Notes, req.BookingID)
+		err = s.bookingRepo.AddNotesToBooking(ctx, req.Notes, req.BookingID)
 		if err != nil {
 			return fmt.Errorf("service.AddNotesToBooking: %w", err)
 		}
 
-		return srv.auditBooking(ctx, "AddNotesToBooking", auditdomain.ActionAddNotes, req.BookingID, req.AdminUserID, nil)
+		return s.auditBooking(ctx, "AddNotesToBooking", auditdomain.ActionAddNotes, req.BookingID, req.AdminUserID, nil)
 	})
 }
 
 // recordActivity writes a booking event to the user's activity log in the current transaction.
-func (srv *Service) recordActivity(ctx context.Context, userID string, event activitydomain.EventType, bookingID string) error {
-	return srv.activityLog.InsertLog(ctx, &userID, string(event), string(activitydomain.ResourceTypeBooking), bookingID, nil)
+func (s *Service) recordActivity(ctx context.Context, userID string, event activitydomain.EventType, bookingID string) error {
+	return s.activityLog.InsertLog(ctx, &userID, string(event), string(activitydomain.ResourceTypeBooking), bookingID, nil)
 }

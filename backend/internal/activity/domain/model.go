@@ -3,6 +3,7 @@ package activitydomain
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 )
 
@@ -17,18 +18,13 @@ const (
 	EventTypeUpdate   EventType = "update"
 )
 
-var eventTypeRegister = map[EventType]struct{}{
-	EventTypeCreate:   {},
-	EventTypeCancel:   {},
-	EventTypeComplete: {},
-	EventTypeUpdate:   {},
-}
+var eventTypes = []EventType{EventTypeCreate, EventTypeCancel, EventTypeComplete, EventTypeUpdate}
+
+// EventTypes returns every allowed event type.
+func EventTypes() []EventType { return slices.Clone(eventTypes) }
 
 // IsValid reports whether the event type is in the allowed list.
-func (e EventType) IsValid() bool {
-	_, exists := eventTypeRegister[e]
-	return exists
-}
+func (e EventType) IsValid() bool { return slices.Contains(eventTypes, e) }
 
 // ResourceType is the kind of resource an activity entry refers to.
 type ResourceType string
@@ -42,19 +38,13 @@ const (
 	ResourceTypeCourse  ResourceType = "course"
 )
 
-var resourceTypeRegister = map[ResourceType]struct{}{
-	ResourceTypeBooking: {},
-	ResourceTypePayment: {},
-	ResourceTypeArticle: {},
-	ResourceTypeContent: {},
-	ResourceTypeCourse:  {},
-}
+var resourceTypes = []ResourceType{ResourceTypeBooking, ResourceTypePayment, ResourceTypeArticle, ResourceTypeContent, ResourceTypeCourse}
+
+// ResourceTypes returns every allowed resource type.
+func ResourceTypes() []ResourceType { return slices.Clone(resourceTypes) }
 
 // IsValid reports whether the resource type is in the allowed list.
-func (r ResourceType) IsValid() bool {
-	_, exists := resourceTypeRegister[r]
-	return exists
-}
+func (r ResourceType) IsValid() bool { return slices.Contains(resourceTypes, r) }
 
 // ActivityLog is one row of the activity_log table.
 type ActivityLog struct {

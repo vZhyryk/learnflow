@@ -14,14 +14,27 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-func announcementDeliveryRowExists(t *testing.T, q db.QueryRunner, id string) bool {
+var rowExistsQueries = map[string]string{
+	"announcement_email_deliveries": "SELECT EXISTS(SELECT 1 FROM announcement_email_deliveries WHERE id = $1)",
+	"email_verification_tokens":     "SELECT EXISTS(SELECT 1 FROM email_verification_tokens WHERE id = $1)",
+	"event_outbox":                  "SELECT EXISTS(SELECT 1 FROM event_outbox WHERE id = $1)",
+	"notifications":                 "SELECT EXISTS(SELECT 1 FROM notifications WHERE id = $1)",
+	"user_sessions":                 "SELECT EXISTS(SELECT 1 FROM user_sessions WHERE id = $1)",
+}
+
+func rowExists(t *testing.T, q db.QueryRunner, table, id string) bool {
 	t.Helper()
 
-	var exists bool
-	if err := q.QueryRow(context.Background(),
-		`SELECT EXISTS(SELECT 1 FROM announcement_email_deliveries WHERE id = $1)`, id).Scan(&exists); err != nil {
-		t.Fatalf("announcementDeliveryRowExists: %v", err)
+	query, ok := rowExistsQueries[table]
+	if !ok {
+		t.Fatalf("rowExists: no query for table %q", table)
 	}
+
+	var exists bool
+	if err := q.QueryRow(context.Background(), query, id).Scan(&exists); err != nil {
+		t.Fatalf("rowExists %s: %v", table, err)
+	}
+
 	return exists
 }
 
@@ -32,6 +45,31 @@ func seedAnnouncementDelivery(t *testing.T, tx pgx.Tx, status string, age time.D
 	announcementID := insertTestAnnouncement(t, tx, userID)
 	updatedAt := time.Now().Add(-age)
 	return insertAnnouncementDelivery(t, tx, announcementID, userID, status, &updatedAt)
+}
+
+func TestAnnouncementCleanUpWorkerPendingRows_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given pending deliveries that the poller can no longer pick up", t, func() {
+		Convey("A stale one whose recipient was deleted is removed, a recent one and a stale deliverable one are kept", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				w := NewAnnouncementCleanUpWorker(tx, testutil.NewTestLogger(), 24*time.Hour)
+				staleOrphan := seedAnnouncementDelivery(t, tx, "pending", 8*24*time.Hour)
+				recentOrphan := seedAnnouncementDelivery(t, tx, "pending", time.Hour)
+				staleDeliverable := seedAnnouncementDelivery(t, tx, "pending", 8*24*time.Hour)
+				for _, id := range []string{staleOrphan, recentOrphan} {
+					_, err := tx.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = (SELECT user_id FROM announcement_email_deliveries WHERE id = $1)`, id)
+					So(err, ShouldBeNil)
+				}
+
+				w.poll(ctx)
+
+				So(rowExists(t, tx, "announcement_email_deliveries", staleOrphan), ShouldBeFalse)
+				So(rowExists(t, tx, "announcement_email_deliveries", recentOrphan), ShouldBeTrue)
+				So(rowExists(t, tx, "announcement_email_deliveries", staleDeliverable), ShouldBeTrue)
+			})
+		})
+	})
 }
 
 func TestAnnouncementCleanUpWorkerPoll_Integration(t *testing.T) {
@@ -45,7 +83,7 @@ func TestAnnouncementCleanUpWorkerPoll_Integration(t *testing.T) {
 
 				w.poll(ctx)
 
-				So(announcementDeliveryRowExists(t, tx, id), ShouldBeFalse)
+				So(rowExists(t, tx, "announcement_email_deliveries", id), ShouldBeFalse)
 			})
 		})
 
@@ -56,7 +94,7 @@ func TestAnnouncementCleanUpWorkerPoll_Integration(t *testing.T) {
 
 				w.poll(ctx)
 
-				So(announcementDeliveryRowExists(t, tx, id), ShouldBeFalse)
+				So(rowExists(t, tx, "announcement_email_deliveries", id), ShouldBeFalse)
 			})
 		})
 
@@ -67,7 +105,7 @@ func TestAnnouncementCleanUpWorkerPoll_Integration(t *testing.T) {
 
 				w.poll(ctx)
 
-				So(announcementDeliveryRowExists(t, tx, id), ShouldBeTrue)
+				So(rowExists(t, tx, "announcement_email_deliveries", id), ShouldBeTrue)
 			})
 		})
 
@@ -78,65 +116,90 @@ func TestAnnouncementCleanUpWorkerPoll_Integration(t *testing.T) {
 
 				w.poll(ctx)
 
-				So(announcementDeliveryRowExists(t, tx, id), ShouldBeTrue)
+				So(rowExists(t, tx, "announcement_email_deliveries", id), ShouldBeTrue)
 			})
 		})
 	})
 }
 
-func TestAuthCleanupWorkers_Integration(t *testing.T) {
+type authCleanupFixture struct {
+	ctx     context.Context
+	tx      pgx.Tx
+	userID  string
+	past    time.Time
+	expired time.Time
+	live    time.Time
+}
+
+func newAuthCleanupFixture(ctx context.Context, t *testing.T, tx pgx.Tx) *authCleanupFixture {
+	return &authCleanupFixture{
+		ctx:     ctx,
+		tx:      tx,
+		userID:  testutil.InsertRandomTestUser(t, tx),
+		past:    time.Now().Add(-48 * time.Hour),
+		expired: time.Now().Add(-24 * time.Hour),
+		live:    time.Now().Add(24 * time.Hour),
+	}
+}
+
+func (f *authCleanupFixture) insertToken(hash string, expiresAt time.Time) string {
+	var id string
+	err := f.tx.QueryRow(f.ctx,
+		`INSERT INTO email_verification_tokens (user_id, token_hash, expires_at, created_at)
+		 VALUES ($1, $2, $3, $4) RETURNING id`, f.userID, hash, expiresAt, f.past).Scan(&id)
+	So(err, ShouldBeNil)
+
+	return id
+}
+
+func (f *authCleanupFixture) insertSession(hash string, createdAt, expiresAt time.Time) string {
+	var id string
+	err := f.tx.QueryRow(f.ctx,
+		`INSERT INTO user_sessions (user_id, refresh_hash, expires_at, created_at)
+		 VALUES ($1, $2, $3, $4) RETURNING id`, f.userID, hash, expiresAt, createdAt).Scan(&id)
+	So(err, ShouldBeNil)
+
+	return id
+}
+
+func TestTokenCleanupWorkers_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 
-	Convey("Given expired and live token and session rows", t, func() {
+	Convey("Given expired and live token rows", t, func() {
 		testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-			userID := testutil.InsertRandomTestUser(t, tx)
-			past := time.Now().Add(-48 * time.Hour)
-			expired := time.Now().Add(-24 * time.Hour)
-			live := time.Now().Add(24 * time.Hour)
-
-			insertToken := func(hash string, expiresAt time.Time) string {
-				var id string
-				err := tx.QueryRow(ctx,
-					`INSERT INTO email_verification_tokens (user_id, token_hash, expires_at, created_at)
-					 VALUES ($1, $2, $3, $4) RETURNING id`, userID, hash, expiresAt, past).Scan(&id)
-				So(err, ShouldBeNil)
-				return id
-			}
-			exists := func(table, id string) bool {
-				var n int
-				So(tx.QueryRow(ctx, "SELECT count(*) FROM "+table+" WHERE id = $1", id).Scan(&n), ShouldBeNil)
-				return n == 1
-			}
-
-			expiredTokenID := insertToken("expired-token-hash", expired)
-			liveTokenID := insertToken("live-token-hash", live)
+			f := newAuthCleanupFixture(ctx, t, tx)
+			expiredTokenID := f.insertToken("expired-token-hash", f.expired)
+			liveTokenID := f.insertToken("live-token-hash", f.live)
 
 			Convey("the token cleanup removes only expired tokens", func() {
 				for _, w := range NewTokenCleanupWorkers(tx, testutil.NewTestLogger(), time.Hour) {
-					w.(*CleanupWorker[TokenCleanupWorker]).poll(ctx)
+					cleanup, ok := w.(*CleanupWorker[TokenCleanupWorker])
+					So(ok, ShouldBeTrue)
+					cleanup.poll(ctx)
 				}
 
-				So(exists("email_verification_tokens", expiredTokenID), ShouldBeFalse)
-				So(exists("email_verification_tokens", liveTokenID), ShouldBeTrue)
+				So(rowExists(t, f.tx, "email_verification_tokens", expiredTokenID), ShouldBeFalse)
+				So(rowExists(t, f.tx, "email_verification_tokens", liveTokenID), ShouldBeTrue)
 			})
+		})
+	})
+}
+
+func TestSessionCleanupWorker_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given old and recently expired session rows", t, func() {
+		testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			f := newAuthCleanupFixture(ctx, t, tx)
+			longAgo := time.Now().Add(-90 * 24 * time.Hour)
+			oldID := f.insertSession("old-session-hash", longAgo, longAgo.Add(time.Hour))
+			recentID := f.insertSession("recent-session-hash", f.past, f.expired)
 
 			Convey("the session cleanup keeps recently expired sessions and removes old ones", func() {
-				insertSession := func(hash string, createdAt, expiresAt time.Time) string {
-					var id string
-					err := tx.QueryRow(ctx,
-						`INSERT INTO user_sessions (user_id, refresh_hash, expires_at, created_at)
-						 VALUES ($1, $2, $3, $4) RETURNING id`, userID, hash, expiresAt, createdAt).Scan(&id)
-					So(err, ShouldBeNil)
-					return id
-				}
-				longAgo := time.Now().Add(-90 * 24 * time.Hour)
-				oldID := insertSession("old-session-hash", longAgo, longAgo.Add(time.Hour))
-				recentID := insertSession("recent-session-hash", past, expired)
-
 				NewSessionCleanupWorker(tx, testutil.NewTestLogger(), time.Hour).poll(ctx)
 
-				So(exists("user_sessions", oldID), ShouldBeFalse)
-				So(exists("user_sessions", recentID), ShouldBeTrue)
+				So(rowExists(t, f.tx, "user_sessions", oldID), ShouldBeFalse)
+				So(rowExists(t, f.tx, "user_sessions", recentID), ShouldBeTrue)
 			})
 		})
 	})
@@ -159,56 +222,74 @@ func insertOutboxRowWithStatus(t *testing.T, pool db.QueryRunner, eventType even
 	return id
 }
 
-func outboxRowExists(t *testing.T, pool db.QueryRunner, id string) bool {
-	t.Helper()
-
-	var exists bool
-	if err := pool.QueryRow(context.Background(),
-		`SELECT EXISTS(SELECT 1 FROM event_outbox WHERE id = $1)`, id).Scan(&exists); err != nil {
-		t.Fatalf("outboxRowExists: %v", err)
-	}
-
-	return exists
-}
-
 func TestOutboxCleanupWorkerPoll_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
-	w := NewOutboxCleanupWorker(pool, testutil.NewTestLogger(), 24*time.Hour)
 
 	Convey("Given event_outbox rows backed by real Postgres", t, func() {
 		Convey("When a published row is older than the 7-day retention window", func() {
-			old := time.Now().Add(-8 * 24 * time.Hour)
-			id := insertOutboxRowWithStatus(t, pool, events.EventUserRegistered, "published", &old)
-			t.Cleanup(func() {
-				pool.Exec(context.Background(), `DELETE FROM event_outbox WHERE id = $1`, id) //nolint:errcheck // best-effort cleanup
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				w := NewOutboxCleanupWorker(tx, testutil.NewTestLogger(), 24*time.Hour)
+				old := time.Now().Add(-8 * 24 * time.Hour)
+				id := insertOutboxRowWithStatus(t, tx, events.EventUserRegistered, "published", &old)
+
+				w.poll(ctx)
+
+				So(rowExists(t, tx, "event_outbox", id), ShouldBeFalse)
 			})
-
-			w.poll(context.Background())
-
-			So(outboxRowExists(t, pool, id), ShouldBeFalse)
 		})
 
 		Convey("When a published row is within the 7-day retention window", func() {
-			recent := time.Now().Add(-1 * 24 * time.Hour)
-			id := insertOutboxRowWithStatus(t, pool, events.EventUserRegistered, "published", &recent)
-			t.Cleanup(func() {
-				pool.Exec(context.Background(), `DELETE FROM event_outbox WHERE id = $1`, id) //nolint:errcheck // best-effort cleanup
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				w := NewOutboxCleanupWorker(tx, testutil.NewTestLogger(), 24*time.Hour)
+				recent := time.Now().Add(-1 * 24 * time.Hour)
+				id := insertOutboxRowWithStatus(t, tx, events.EventUserRegistered, "published", &recent)
+
+				w.poll(ctx)
+
+				So(rowExists(t, tx, "event_outbox", id), ShouldBeTrue)
 			})
-
-			w.poll(context.Background())
-
-			So(outboxRowExists(t, pool, id), ShouldBeTrue)
 		})
 
 		Convey("When a pending row has no published_at, poll leaves it untouched", func() {
-			id := insertOutboxRowWithStatus(t, pool, events.EventUserRegistered, "pending", nil)
-			t.Cleanup(func() {
-				pool.Exec(context.Background(), `DELETE FROM event_outbox WHERE id = $1`, id) //nolint:errcheck // best-effort cleanup
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				w := NewOutboxCleanupWorker(tx, testutil.NewTestLogger(), 24*time.Hour)
+				id := insertOutboxRowWithStatus(t, tx, events.EventUserRegistered, "pending", nil)
+
+				w.poll(ctx)
+
+				So(rowExists(t, tx, "event_outbox", id), ShouldBeTrue)
 			})
+		})
+	})
+}
 
-			w.poll(context.Background())
+func TestNotificationCleanupWorkerPoll_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
 
-			So(outboxRowExists(t, pool, id), ShouldBeTrue)
+	insert := func(ctx context.Context, tx pgx.Tx, userID, channel string, age time.Duration) string {
+		var id string
+		So(tx.QueryRow(ctx,
+			`INSERT INTO notifications (user_id, kind, channel, delivery_status, created_at) VALUES ($1, 'reminder', $2, 'sent', $3) RETURNING id`,
+			userID, channel, time.Now().Add(-age)).Scan(&id), ShouldBeNil)
+
+		return id
+	}
+
+	Convey("Given email and in-app notifications of different ages", t, func() {
+		testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			w := NewNotificationCleanupWorker(tx, testutil.NewTestLogger(), 24*time.Hour)
+			userID := testutil.InsertRandomTestUser(t, tx)
+			oldEmail := insert(ctx, tx, userID, "email", 91*24*time.Hour)
+			recentEmail := insert(ctx, tx, userID, "email", 24*time.Hour)
+			oldInApp := insert(ctx, tx, userID, "in_app", 91*24*time.Hour)
+
+			w.poll(ctx)
+
+			Convey("Only the email record past the 90-day retention is removed", func() {
+				So(rowExists(t, tx, "notifications", oldEmail), ShouldBeFalse)
+				So(rowExists(t, tx, "notifications", recentEmail), ShouldBeTrue)
+				So(rowExists(t, tx, "notifications", oldInApp), ShouldBeTrue)
+			})
 		})
 	})
 }

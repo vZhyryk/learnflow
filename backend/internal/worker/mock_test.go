@@ -45,15 +45,6 @@ func (m *mockPublisher) Publish(ctx context.Context, eventType events.EventType,
 	return m.publish(ctx, eventType, payload)
 }
 
-// castEventType safely type-asserts a scan destination to *events.EventType.
-func castEventType(v any, idx int) *events.EventType {
-	s, ok := v.(*events.EventType)
-	if !ok {
-		panic(fmt.Sprintf("dest[%d]: expected *events.EventType, got %T", idx, v))
-	}
-	return s
-}
-
 func capturingExecFn(query *string, args *[]any) func(context.Context, string, ...any) (pgconn.CommandTag, error) {
 	return func(_ context.Context, sql string, a ...any) (pgconn.CommandTag, error) {
 		*query, *args = sql, a

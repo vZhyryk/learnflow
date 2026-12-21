@@ -1,4 +1,4 @@
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -22,6 +22,18 @@ func wantActivity(event activitydomain.EventType) activityCall {
 	}
 }
 
+// conveyRecordingFailure registers the shared scenario: when the activity recorder fails, the action fails with that cause.
+func conveyRecordingFailure(title string, activity *mockActivity, run func() error, wantPrefix string) {
+	Convey(title, func() {
+		activity.err = testutil.ErrDBUnexpected
+
+		err := run()
+
+		So(err, ShouldWrap, testutil.ErrDBUnexpected)
+		So(err.Error(), ShouldContainSubstring, wantPrefix)
+	})
+}
+
 func TestCreateBookingRecordsActivity(t *testing.T) {
 	Convey("Given a free slot", t, func() {
 		f := newBookingFixture()
@@ -35,14 +47,10 @@ func TestCreateBookingRecordsActivity(t *testing.T) {
 			So(activity.calls, ShouldResemble, []activityCall{wantActivity(activitydomain.EventTypeCreate)})
 		})
 
-		Convey("When recording fails, the booking fails with the cause", func() {
-			activity.err = testutil.ErrDBUnexpected
-
+		conveyRecordingFailure("When recording fails, the booking fails with the cause", activity, func() error {
 			_, err := f.svc.CreateBooking(context.Background(), bookingRequest())
-
-			So(err, ShouldWrap, testutil.ErrDBUnexpected)
-			So(err.Error(), ShouldContainSubstring, "service.CreateBooking: activity log")
-		})
+			return err
+		}, "service.CreateBooking: activity log")
 
 		Convey("When the booking is not created, nothing is recorded", func() {
 			f.createBookErr = testutil.ErrDBUnexpected
@@ -68,21 +76,16 @@ func TestCancelBookingByUserRecordsActivity(t *testing.T) {
 			So(activity.calls, ShouldResemble, []activityCall{wantActivity(activitydomain.EventTypeCancel)})
 		})
 
-		Convey("When the cancel is refused, nothing is recorded", func() {
+		Convey("When loading the booking fails, the cancel fails and nothing is recorded", func() {
 			f.getBookingErr = testutil.ErrDBUnexpected
 
 			So(f.svc.CancelBookingByUser(context.Background(), bookingID, userID), ShouldNotBeNil)
 			So(activity.calls, ShouldBeEmpty)
 		})
 
-		Convey("When recording fails, the cancel fails with the cause", func() {
-			activity.err = testutil.ErrDBUnexpected
-
-			err := f.svc.CancelBookingByUser(context.Background(), bookingID, userID)
-
-			So(err, ShouldWrap, testutil.ErrDBUnexpected)
-			So(err.Error(), ShouldContainSubstring, "service.CancelBookingByUser: activity log")
-		})
+		conveyRecordingFailure("When recording fails, the cancel fails with the cause", activity, func() error {
+			return f.svc.CancelBookingByUser(context.Background(), bookingID, userID)
+		}, "service.CancelBookingByUser: activity log")
 	})
 }
 
@@ -99,14 +102,9 @@ func TestRescheduleBookingRecordsActivity(t *testing.T) {
 			So(activity.calls, ShouldResemble, []activityCall{wantActivity(activitydomain.EventTypeUpdate)})
 		})
 
-		Convey("When recording fails, the reschedule fails with the cause", func() {
-			activity.err = testutil.ErrDBUnexpected
-
-			err := f.svc.RescheduleBooking(context.Background(), req)
-
-			So(err, ShouldWrap, testutil.ErrDBUnexpected)
-			So(err.Error(), ShouldContainSubstring, "service.RescheduleBooking: activity log")
-		})
+		conveyRecordingFailure("When recording fails, the reschedule fails with the cause", activity, func() error {
+			return f.svc.RescheduleBooking(context.Background(), req)
+		}, "service.RescheduleBooking: activity log")
 	})
 }
 
@@ -122,14 +120,9 @@ func TestFinishedBookingActivity(t *testing.T) {
 			So(activity.calls, ShouldResemble, []activityCall{wantActivity(activitydomain.EventTypeComplete)})
 		})
 
-		Convey("When recording the completion fails, it fails with the cause", func() {
-			activity.err = testutil.ErrDBUnexpected
-
-			err := f.svc.CompleteBooking(context.Background(), bookingID, admin)
-
-			So(err, ShouldWrap, testutil.ErrDBUnexpected)
-			So(err.Error(), ShouldContainSubstring, "service.CompleteBooking: activity log")
-		})
+		conveyRecordingFailure("When recording the completion fails, it fails with the cause", activity, func() error {
+			return f.svc.CompleteBooking(context.Background(), bookingID, admin)
+		}, "service.CompleteBooking: activity log")
 
 		Convey("When it is marked no-show, nothing is recorded", func() {
 			So(f.svc.SetNoShowBooking(context.Background(), bookingID, admin), ShouldBeNil)

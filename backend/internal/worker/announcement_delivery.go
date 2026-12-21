@@ -8,20 +8,12 @@ import (
 	"learnflow_backend/internal/infrastructure/logger"
 	"learnflow_backend/internal/shared/repository"
 	"time"
-
-	"github.com/redis/go-redis/v9"
 )
 
 // NewAnnouncementDeliveryWorker returns an EmailWorker configured to handle announcement
 // delivery events — Worker Б (step 5) of the announcement notification flow.
-func NewAnnouncementDeliveryWorker(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) *EmailWorker[AnnouncementDeliver] {
-	return NewEmailWorker(queryRunner, redisClient, jsonLogger, m, baseURL, Config[AnnouncementDeliver]{
+func NewAnnouncementDeliveryWorker(deps EmailDeps) *EmailWorker[AnnouncementDeliver] {
+	return NewEmailWorker(deps, Config[AnnouncementDeliver]{
 		EventType:       string(events.EventAnnouncementDeliver),
 		AggregationType: string(events.AggregationTypeEmail),
 		Name:            "announcement_delivery",
@@ -34,12 +26,12 @@ func NewAnnouncementDeliveryWorker(
 	})
 }
 
-// AnnouncementDeliveryPoller is a phantom type parameterizing Poller[T] for
-// announcement_email_deliveries — step 4 of the announcement notification flow. It reads
-// pending delivery rows (joined with announcements/users/user_profiles) and publishes a
-// self-contained AnnouncementDeliver payload to Redis for Worker Б (AnnouncementDeliveryWorker).
+// AnnouncementDeliveryPoller parameterizes Poller[T] for announcement_email_deliveries: it reads pending rows
+// and publishes a self-contained AnnouncementDeliver payload for AnnouncementDeliveryWorker.
 type AnnouncementDeliveryPoller struct{}
 
+// querySelectAnnouncements publishes only deliveries that are still allowed: the recipient is active and, unless the
+// announcement is about a course or content item they have (mandatory), has not opted out since the fan-out.
 const (
 	querySelectAnnouncements = `
     	SELECT
@@ -51,16 +43,18 @@ const (
 			an.body,
 			u.email
     	FROM announcement_email_deliveries aed
+		JOIN users u ON u.id = aed.user_id AND u.deleted_at IS NULL AND u.status = 'active'
+		JOIN announcements an ON an.id = aed.announcement_id
 		LEFT JOIN user_profiles up ON up.user_id = aed.user_id
-		LEFT JOIN announcements an ON an.id = aed.announcement_id
-		LEFT JOIN users u ON u.id = aed.user_id
+		LEFT JOIN notification_preferences np ON np.user_id = aed.user_id
 		WHERE aed.status = 'pending'
+			AND (an.entity_type IN ('course', 'content_item') OR COALESCE(np.email_on_announcement, true))
     	ORDER BY aed.created_at
 		LIMIT 100
     	FOR UPDATE OF aed SKIP LOCKED
 	`
 
-	queryMarkAnnouncementSend = `
+	queryMarkAnnouncementSent = `
     	UPDATE announcement_email_deliveries
     	SET status = 'sent',
 		updated_at = now()
@@ -77,9 +71,8 @@ const (
 	`
 )
 
-// AnnouncementDeliver is the self-contained, denormalized payload the delivery poller
-// publishes to Redis — it also doubles as the send-time payload for
-// AnnouncementDeliveryWorker (an EmailWorker[AnnouncementDeliver] instantiation).
+// AnnouncementDeliver is the self-contained payload the delivery poller publishes to Redis;
+// AnnouncementDeliveryWorker (an EmailWorker[AnnouncementDeliver]) sends from it.
 type AnnouncementDeliver struct {
 	ID             string `json:"id"`
 	UserID         string `json:"user_id"`
@@ -133,13 +126,12 @@ func scanAnnouncementDeliveryPoller(row repository.RowScanner) (PollerEntry[Anno
 	return pollerEntry, nil
 }
 
-// NewAnnouncementDeliveryPoller returns a Poller that reads pending
-// announcement_email_deliveries rows and publishes them to Redis, polling on a ticker
-// until ctx is cancelled.
+// NewAnnouncementDeliveryPoller returns a Poller that publishes pending announcement_email_deliveries rows
+// to Redis until ctx is cancelled.
 func NewAnnouncementDeliveryPoller(queryRunner db.QueryRunner, publisher events.Publisher, jsonLogger *logger.Logger, transactor Transactor) *Poller[AnnouncementDeliveryPoller] {
 	return NewPoller[AnnouncementDeliveryPoller](queryRunner, publisher, jsonLogger, transactor, "announcementDeliveryPoller", 5*time.Second, 3, SQLList[AnnouncementDeliveryPoller]{
 		selectSQL:      querySelectAnnouncements,
-		markSuccessSQL: queryMarkAnnouncementSend,
+		markSuccessSQL: queryMarkAnnouncementSent,
 		markFailedSQL:  queryMarkAnnouncementFailed,
 		scanEntry:      scanAnnouncementDeliveryPoller,
 	})

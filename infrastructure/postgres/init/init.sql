@@ -11,7 +11,7 @@
 --         notifications, announcements, activity_log, event_outbox, failed_jobs,
 --         admin_actions, support_chats, support_messages,
 --         account_recovery_tokens, articles, gift_coupons, user_sessions
--- Synced through: migration 000020
+-- Synced through: migration 000022
 
 -- Index naming convention: idx_{table}_{col1}_{col2}[_{qualifier}]
 --   qualifier = domain condition key: active, available, booked, pending, open, unread, unresolved, unused
@@ -662,12 +662,13 @@ CREATE TABLE notifications (
     created_at      timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_notifications_user_id_created_at ON notifications(user_id, created_at DESC);
+CREATE INDEX idx_notifications_user_id_created_at_in_app
+    ON notifications(user_id, created_at DESC) WHERE channel = 'in_app';
 CREATE INDEX idx_notifications_scheduled_for_pending
     ON notifications(scheduled_for) WHERE delivery_status = 'pending' AND scheduled_for IS NOT NULL;
--- Unread count query: SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL
-CREATE INDEX idx_notifications_user_id_unread
-    ON notifications(user_id) WHERE read_at IS NULL;
+-- Unread count query: SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND channel = 'in_app' AND read_at IS NULL
+CREATE INDEX idx_notifications_user_id_unread_in_app
+    ON notifications(user_id) WHERE channel = 'in_app' AND read_at IS NULL;
 
 -- ---------------------------------------------------------------------------
 -- 19. ANNOUNCEMENTS

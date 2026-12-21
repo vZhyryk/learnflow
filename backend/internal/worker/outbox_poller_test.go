@@ -22,7 +22,7 @@ func newTestOutboxPoller(runner *testutil.MockQueryRunner, publisher *mockPublis
 func fakeOutboxEntryScan(entry PollerEntry[OutboxPoller]) func(dest ...any) error {
 	return func(dest ...any) error {
 		*testutil.CastStr(dest[0], 0) = entry.ID
-		*castEventType(dest[1], 1) = entry.EventType
+		*testutil.CastEnum[events.EventType](dest[1], 1) = entry.EventType
 		*testutil.CastStr(dest[2], 2) = entry.PayloadJSON
 		return nil
 	}

@@ -1,6 +1,6 @@
 -- LearnFlow database initialization — annotated version
 -- PostgreSQL 17+; run once on empty volume via /docker-entrypoint-initdb.d/
--- Synced through: migration 000020
+-- Synced through: migration 000022
 --
 -- GLOBAL DESIGN DECISIONS
 -- ───────────────────────
@@ -1278,7 +1278,10 @@ CREATE TABLE notifications (
     created_at      timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_notifications_user_id_created_at ON notifications(user_id, created_at DESC);
+-- [Partial on channel = 'in_app']: replaced the unfiltered (user_id, created_at DESC) index in migration 000022 -
+-- the bell feed reads only in-app rows, email rows (the bulk of the table) stay out of the index.
+CREATE INDEX idx_notifications_user_id_created_at_in_app
+    ON notifications(user_id, created_at DESC) WHERE channel = 'in_app';
 
 -- [Partial index for scheduled+pending]: Workers query:
 --   SELECT * FROM notifications WHERE delivery_status='pending' AND scheduled_for <= now()
@@ -1287,9 +1290,10 @@ CREATE INDEX idx_notifications_user_id_created_at ON notifications(user_id, crea
 CREATE INDEX idx_notifications_scheduled_for_pending
     ON notifications(scheduled_for) WHERE delivery_status = 'pending' AND scheduled_for IS NOT NULL;
 
--- [Unread count query]: SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND read_at IS NULL
-CREATE INDEX idx_notifications_user_id_unread
-    ON notifications(user_id) WHERE read_at IS NULL;
+-- [Unread count query]: SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND channel = 'in_app' AND read_at IS NULL
+-- Replaced the index without the channel filter in migration 000022, for the same reason as above.
+CREATE INDEX idx_notifications_user_id_unread_in_app
+    ON notifications(user_id) WHERE channel = 'in_app' AND read_at IS NULL;
 
 -- ---------------------------------------------------------------------------
 -- 19. ANNOUNCEMENTS

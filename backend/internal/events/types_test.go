@@ -1,11 +1,13 @@
 package events
 
 import (
+	"encoding/json"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"strconv"
 	"testing"
+	"time"
 
 	. "github.com/smartystreets/goconvey/convey"
 )
@@ -109,5 +111,45 @@ func TestTokenPayloadIdempotencyKeyHidesRawToken(t *testing.T) {
 		So(key[1], ShouldNotContainSubstring, "super-secret-token")
 		So(TokenPayload{UserID: "user-123", RawToken: "super-secret-token"}.GetIdempotencyKey(), ShouldResemble, key)
 		So(TokenPayload{UserID: "user-123", RawToken: "another-token"}.GetIdempotencyKey(), ShouldNotResemble, key)
+	})
+}
+
+func TestRescheduleIdempotencyKeys(t *testing.T) {
+	Convey("Given the three reschedule payloads", t, func() {
+		keys := func(rescheduledAt string) map[string][]string {
+			return map[string][]string{
+				"admin":   BookingRescheduleAdminPayload{BookingID: "b-1", RescheduledAt: rescheduledAt}.GetIdempotencyKey(),
+				"user":    BookingRescheduleUserPayload{BookingID: "b-1", RescheduledAt: rescheduledAt}.GetIdempotencyKey(),
+				"changed": BookingRescheduleChangedPayload{BookingID: "b-1", RescheduledAt: rescheduledAt}.GetIdempotencyKey(),
+			}
+		}
+		first, second := keys("2031-05-01T10:00:00Z"), keys("2031-05-01T11:00:00Z")
+
+		Convey("Two reschedules of the same booking get different keys, so the second one is not skipped as a duplicate", func() {
+			for kind := range first {
+				So(first[kind], ShouldNotResemble, second[kind])
+			}
+		})
+
+		Convey("The same reschedule keeps the same key, so a replay is still deduplicated", func() {
+			So(keys("2031-05-01T10:00:00Z"), ShouldResemble, first)
+		})
+	})
+}
+
+func TestTokenPayloadRedacted(t *testing.T) {
+	Convey("Given a token payload", t, func() {
+		p := TokenPayload{UserID: "user-1", Email: "u@example.com", RawToken: "super-secret-token", UserName: "John", ExpiresAt: time.Date(2031, 5, 1, 10, 0, 0, 0, time.UTC)}
+
+		Convey("The redacted form keeps the user and the token hash but not the token, the email or the name", func() {
+			data, err := json.Marshal(p.Redacted())
+
+			So(err, ShouldBeNil)
+			So(string(data), ShouldContainSubstring, `"user_id":"user-1"`)
+			So(string(data), ShouldContainSubstring, `"token_sha256"`)
+			So(string(data), ShouldNotContainSubstring, "super-secret-token")
+			So(string(data), ShouldNotContainSubstring, "u@example.com")
+			So(string(data), ShouldNotContainSubstring, "John")
+		})
 	})
 }

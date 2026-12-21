@@ -1,6 +1,6 @@
 //go:build integration
 
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
@@ -32,13 +32,6 @@ func newBookedFixture(t *testing.T) *bookedFixture {
 	So(err, ShouldBeNil)
 
 	return &bookedFixture{committedFixture: f, owner: owner, slotID: slotID, bookingID: bookingID}
-}
-
-func (f *bookedFixture) slotStatus(slotID string) string {
-	var status string
-	So(f.pool.QueryRow(context.Background(), `SELECT status FROM consultation_slots WHERE id = $1`, slotID).Scan(&status), ShouldBeNil)
-
-	return status
 }
 
 func (f *bookedFixture) bookingState() (status string, handledBy *string) {

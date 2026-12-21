@@ -26,11 +26,18 @@ const (
 	bookingC = "22222222-2222-2222-2222-222222222223"
 )
 
-func newIntegrationRepo(tx pgx.Tx) *Repository {
+func newTestTxRepo(tx pgx.Tx) *Repository {
 	return &Repository{repository.BaseRepository{DB: tx}}
 }
 
 // insertAt stores an entry with an explicit created_at, since now() is constant inside one test transaction.
+// seedThreeEntries inserts A (oldest), C and B (newest) so the newest-first order is B, C, A.
+func seedThreeEntries(ctx context.Context, tx pgx.Tx, userID string) {
+	insertAt(ctx, tx, userID, bookingA, activityBase)
+	insertAt(ctx, tx, userID, bookingB, activityBase.Add(2*time.Hour))
+	insertAt(ctx, tx, userID, bookingC, activityBase.Add(time.Hour))
+}
+
 func insertAt(ctx context.Context, tx pgx.Tx, userID, resourceID string, at time.Time) {
 	_, err := tx.Exec(ctx,
 		`INSERT INTO activity_log (user_id, event_type, resource_type, resource_id, created_at) VALUES ($1, 'create', 'booking', $2, $3)`,
@@ -44,7 +51,7 @@ func TestInsertLog_Integration(t *testing.T) {
 	Convey("Given an activity repository backed by real Postgres", t, func() {
 		Convey("An entry is stored with every column and a generated id and timestamp", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				repo := newIntegrationRepo(tx)
+				repo := newTestTxRepo(tx)
 				userID := testutil.InsertRandomTestUser(t, tx)
 
 				err := repo.InsertLog(ctx, &userID, "complete", "booking", bookingA, json.RawMessage(`{"note":"ok"}`))
@@ -67,7 +74,7 @@ func TestInsertLog_Integration(t *testing.T) {
 
 		Convey("An entry without metadata stores SQL NULL", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				repo := newIntegrationRepo(tx)
+				repo := newTestTxRepo(tx)
 				userID := testutil.InsertRandomTestUser(t, tx)
 
 				So(repo.InsertLog(ctx, &userID, "create", "booking", bookingA, nil), ShouldBeNil)
@@ -80,7 +87,7 @@ func TestInsertLog_Integration(t *testing.T) {
 
 		Convey("An anonymous entry (nil user) is stored with a NULL user_id", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				repo := newIntegrationRepo(tx)
+				repo := newTestTxRepo(tx)
 
 				So(repo.InsertLog(ctx, nil, "create", "booking", bookingA, nil), ShouldBeNil)
 
@@ -92,7 +99,7 @@ func TestInsertLog_Integration(t *testing.T) {
 
 		Convey("An unknown user id violates the foreign key", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				repo := newIntegrationRepo(tx)
+				repo := newTestTxRepo(tx)
 				unknown := "00000000-0000-4000-8000-000000000000"
 
 				err := repo.InsertLog(ctx, &unknown, "create", "booking", bookingA, nil)
@@ -105,12 +112,15 @@ func TestInsertLog_Integration(t *testing.T) {
 
 		Convey("A value outside the allowed lists never reaches the database", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				repo := newIntegrationRepo(tx)
+				repo := newTestTxRepo(tx)
 				userID := testutil.InsertRandomTestUser(t, tx)
 
 				err := repo.InsertLog(ctx, &userID, "explode", "booking", bookingA, nil)
 
 				So(errors.Is(err, activitydomain.ErrInvalidEventType), ShouldBeTrue)
+				var rows int
+				So(tx.QueryRow(ctx, `SELECT COUNT(*) FROM activity_log WHERE user_id = $1`, userID).Scan(&rows), ShouldBeNil)
+				So(rows, ShouldEqual, 0)
 			})
 		})
 	})
@@ -155,7 +165,7 @@ func TestActivityLogChecksAccept_Integration(t *testing.T) {
 	Convey("Given the activity_log CHECK constraints from migration 000021", t, func() {
 		Convey("Every event type the domain allows is accepted by the database", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				for _, event := range []activitydomain.EventType{activitydomain.EventTypeCreate, activitydomain.EventTypeCancel, activitydomain.EventTypeComplete, activitydomain.EventTypeUpdate} {
+				for _, event := range activitydomain.EventTypes() {
 					So(insertRaw(ctx, tx, string(event), "booking"), ShouldBeNil)
 				}
 			})
@@ -163,8 +173,7 @@ func TestActivityLogChecksAccept_Integration(t *testing.T) {
 
 		Convey("Every resource type the domain allows is accepted by the database", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				all := []activitydomain.ResourceType{activitydomain.ResourceTypeBooking, activitydomain.ResourceTypePayment, activitydomain.ResourceTypeArticle, activitydomain.ResourceTypeContent, activitydomain.ResourceTypeCourse}
-				for _, resource := range all {
+				for _, resource := range activitydomain.ResourceTypes() {
 					So(insertRaw(ctx, tx, "create", string(resource)), ShouldBeNil)
 				}
 			})
@@ -179,7 +188,7 @@ func TestGetUserActivityEmpty_Integration(t *testing.T) {
 
 	Convey("Given a user with no activity", t, func() {
 		testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-			repo := newIntegrationRepo(tx)
+			repo := newTestTxRepo(tx)
 			userID := testutil.InsertRandomTestUser(t, tx)
 
 			got, total, err := repo.GetUserActivity(ctx, userID, pagination.NewParams(1, 20))
@@ -195,14 +204,12 @@ func TestGetUserActivityEmpty_Integration(t *testing.T) {
 func TestGetUserActivityOrder_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 
-	Convey("Given a user with three entries", t, func() {
+	Convey("Given a user's activity entries", t, func() {
 		Convey("Entries come newest first", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				repo := newIntegrationRepo(tx)
+				repo := newTestTxRepo(tx)
 				userID := testutil.InsertRandomTestUser(t, tx)
-				insertAt(ctx, tx, userID, bookingA, activityBase)
-				insertAt(ctx, tx, userID, bookingB, activityBase.Add(2*time.Hour))
-				insertAt(ctx, tx, userID, bookingC, activityBase.Add(time.Hour))
+				seedThreeEntries(ctx, tx, userID)
 
 				got, total, err := repo.GetUserActivity(ctx, userID, pagination.NewParams(1, 20))
 
@@ -214,7 +221,7 @@ func TestGetUserActivityOrder_Integration(t *testing.T) {
 
 		Convey("Entries with the same timestamp keep a stable order across pages", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				repo := newIntegrationRepo(tx)
+				repo := newTestTxRepo(tx)
 				userID := testutil.InsertRandomTestUser(t, tx)
 				for _, resource := range []string{bookingA, bookingB, bookingC} {
 					insertAt(ctx, tx, userID, resource, activityBase)
@@ -239,11 +246,9 @@ func TestGetUserActivityScope_Integration(t *testing.T) {
 	Convey("Given a user with three entries", t, func() {
 		Convey("Pagination slices the list and keeps the full total", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				repo := newIntegrationRepo(tx)
+				repo := newTestTxRepo(tx)
 				userID := testutil.InsertRandomTestUser(t, tx)
-				insertAt(ctx, tx, userID, bookingA, activityBase)
-				insertAt(ctx, tx, userID, bookingB, activityBase.Add(2*time.Hour))
-				insertAt(ctx, tx, userID, bookingC, activityBase.Add(time.Hour))
+				seedThreeEntries(ctx, tx, userID)
 
 				first, total, err := repo.GetUserActivity(ctx, userID, pagination.NewParams(1, 2))
 				So(err, ShouldBeNil)
@@ -260,7 +265,7 @@ func TestGetUserActivityScope_Integration(t *testing.T) {
 
 		Convey("A user sees only their own entries, never another user's or anonymous ones", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
-				repo := newIntegrationRepo(tx)
+				repo := newTestTxRepo(tx)
 				me := testutil.InsertRandomTestUser(t, tx)
 				other := testutil.InsertRandomTestUser(t, tx)
 				insertAt(ctx, tx, me, bookingA, activityBase)

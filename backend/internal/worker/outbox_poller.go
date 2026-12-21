@@ -8,9 +8,7 @@ import (
 	"time"
 )
 
-// OutboxPoller is a phantom type parameterizing Poller[T] for event_outbox — it carries
-// no fields of its own, it only keeps Poller[OutboxPoller] distinct from Poller[FailedJob]
-// at the type level.
+// OutboxPoller is a field-less phantom type that parameterizes Poller[T] for event_outbox.
 type OutboxPoller struct{}
 
 const (

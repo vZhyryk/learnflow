@@ -12,9 +12,9 @@ import (
 )
 
 // CreateAnnouncement creates a new announcement and returns its ID.
-func (srv *Service) CreateAnnouncement(ctx context.Context, req admindomain.CreateAnnouncementRequest) (announcementID string, err error) {
-	err = srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		announcement, createErr := srv.announRepo.CreateAnnouncement(ctx, &admindomain.Announcement{
+func (s *Service) CreateAnnouncement(ctx context.Context, req admindomain.CreateAnnouncementRequest) (announcementID string, err error) {
+	err = s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		announcement, createErr := s.announRepo.CreateAnnouncement(ctx, &admindomain.Announcement{
 			Title:           req.Title,
 			Body:            req.Body,
 			EntityID:        req.EntityID,
@@ -30,7 +30,7 @@ func (srv *Service) CreateAnnouncement(ctx context.Context, req admindomain.Crea
 
 		announcementID = announcement.ID
 
-		return srv.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
+		return s.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
 			AdminUserID: req.CreatedByUserID,
 			ActionType:  auditdomain.ActionCreateItem,
 			TargetType:  auditdomain.TargetAnnouncement,
@@ -42,9 +42,9 @@ func (srv *Service) CreateAnnouncement(ctx context.Context, req admindomain.Crea
 }
 
 // UpdateAnnouncement applies req to an existing announcement.
-func (srv *Service) UpdateAnnouncement(ctx context.Context, req admindomain.UpdateAnnouncementRequest) error {
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		announcement, err := srv.announRepo.GetAnnouncementByID(ctx, req.ID)
+func (s *Service) UpdateAnnouncement(ctx context.Context, req admindomain.UpdateAnnouncementRequest) error {
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		announcement, err := s.announRepo.GetAnnouncementByID(ctx, req.ID)
 		if err != nil {
 			return fmt.Errorf("service.UpdateAnnouncement: %w", err)
 		}
@@ -59,7 +59,7 @@ func (srv *Service) UpdateAnnouncement(ctx context.Context, req admindomain.Upda
 			return admindomain.ErrEntityDataMisMatch
 		}
 
-		if err := srv.announRepo.UpdateAnnouncement(ctx, announcement); err != nil {
+		if err := s.announRepo.UpdateAnnouncement(ctx, announcement); err != nil {
 			// The row was read above, so "not found" here means a concurrent approve won the race.
 			if errors.Is(err, admindomain.ErrAnnouncementNotFound) {
 				return admindomain.ErrAnnouncementApproved
@@ -67,7 +67,7 @@ func (srv *Service) UpdateAnnouncement(ctx context.Context, req admindomain.Upda
 			return fmt.Errorf("service.UpdateAnnouncement: %w", err)
 		}
 
-		return srv.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
+		return s.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
 			AdminUserID: req.UpdatedByUserID,
 			ActionType:  auditdomain.ActionUpdateItem,
 			TargetType:  auditdomain.TargetAnnouncement,
@@ -77,13 +77,13 @@ func (srv *Service) UpdateAnnouncement(ctx context.Context, req admindomain.Upda
 }
 
 // ApproveAnnouncement marks an announcement as approved by the given user.
-func (srv *Service) ApproveAnnouncement(ctx context.Context, announcementID, userID string) error {
+func (s *Service) ApproveAnnouncement(ctx context.Context, announcementID, userID string) error {
 	if !validator.IsValidUUID(announcementID) {
 		return admindomain.ErrInvalidID
 	}
 
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		err := srv.announRepo.ApproveAnnouncement(ctx, announcementID, userID)
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		err := s.announRepo.ApproveAnnouncement(ctx, announcementID, userID)
 		if err != nil {
 			return fmt.Errorf("service.ApproveAnnouncement: %w", err)
 		}
@@ -92,7 +92,7 @@ func (srv *Service) ApproveAnnouncement(ctx context.Context, announcementID, use
 			AnnouncementID: announcementID,
 		}
 
-		err = srv.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
+		err = s.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
 			AdminUserID: userID,
 			ActionType:  auditdomain.ActionApproveItem,
 			TargetType:  auditdomain.TargetAnnouncement,
@@ -103,13 +103,13 @@ func (srv *Service) ApproveAnnouncement(ctx context.Context, announcementID, use
 			return fmt.Errorf("service.ApproveAnnouncement: %w", err)
 		}
 
-		return srv.outbox.Emit(ctx, events.AggregationTypeAnnouncement, announcementID, events.EventAnnouncementApprove, payload)
+		return s.outbox.Emit(ctx, events.AggregationTypeAnnouncement, announcementID, events.EventAnnouncementApprove, payload)
 	})
 }
 
 // GetAnnouncements returns a paginated list of all announcements.
-func (srv *Service) GetAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
-	list, total, err := srv.announRepo.GetAnnouncements(ctx, params)
+func (s *Service) GetAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
+	list, total, err := s.announRepo.GetAnnouncements(ctx, params)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetAnnouncements: %w", err)
 	}
@@ -118,8 +118,8 @@ func (srv *Service) GetAnnouncements(ctx context.Context, params pagination.Para
 }
 
 // GetUnApprovedAnnouncements returns a paginated list of announcements pending approval.
-func (srv *Service) GetUnApprovedAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
-	list, total, err := srv.announRepo.GetUnApprovedAnnouncements(ctx, params)
+func (s *Service) GetUnApprovedAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
+	list, total, err := s.announRepo.GetUnApprovedAnnouncements(ctx, params)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetUnApprovedAnnouncements: %w", err)
 	}
@@ -128,8 +128,8 @@ func (srv *Service) GetUnApprovedAnnouncements(ctx context.Context, params pagin
 }
 
 // GetApprovedAnnouncements returns a paginated list of approved announcements.
-func (srv *Service) GetApprovedAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
-	list, total, err := srv.announRepo.GetApprovedAnnouncements(ctx, params)
+func (s *Service) GetApprovedAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
+	list, total, err := s.announRepo.GetApprovedAnnouncements(ctx, params)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetApprovedAnnouncements: %w", err)
 	}
@@ -138,8 +138,8 @@ func (srv *Service) GetApprovedAnnouncements(ctx context.Context, params paginat
 }
 
 // GetPublicAnnouncements returns a paginated list of approved banner announcements visible to userID.
-func (srv *Service) GetPublicAnnouncements(ctx context.Context, params pagination.Params, userID string) ([]*admindomain.AnnouncementPublic, int, error) {
-	list, total, err := srv.announRepo.GetPublicAnnouncements(ctx, params, userID)
+func (s *Service) GetPublicAnnouncements(ctx context.Context, params pagination.Params, userID string) ([]*admindomain.AnnouncementPublic, int, error) {
+	list, total, err := s.announRepo.GetPublicAnnouncements(ctx, params, userID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetPublicAnnouncements: %w", err)
 	}
@@ -148,8 +148,8 @@ func (srv *Service) GetPublicAnnouncements(ctx context.Context, params paginatio
 }
 
 // GetExpiredAnnouncements returns a paginated list of expired announcements.
-func (srv *Service) GetExpiredAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
-	list, total, err := srv.announRepo.GetExpiredAnnouncements(ctx, params)
+func (s *Service) GetExpiredAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
+	list, total, err := s.announRepo.GetExpiredAnnouncements(ctx, params)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetExpiredAnnouncements: %w", err)
 	}
@@ -158,18 +158,18 @@ func (srv *Service) GetExpiredAnnouncements(ctx context.Context, params paginati
 }
 
 // SetExpiredNowAnnouncement ends an announcement early by setting expires_at to now and audits it as an update.
-func (srv *Service) SetExpiredNowAnnouncement(ctx context.Context, announcementID, userID string) error {
+func (s *Service) SetExpiredNowAnnouncement(ctx context.Context, announcementID, userID string) error {
 	if !validator.IsValidUUID(announcementID) {
 		return admindomain.ErrInvalidID
 	}
 
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		err := srv.announRepo.SetExpiredNowAnnouncement(ctx, announcementID)
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		err := s.announRepo.SetExpiredNowAnnouncement(ctx, announcementID)
 		if err != nil {
 			return fmt.Errorf("service.SetExpiredNowAnnouncement: %w", err)
 		}
 
-		err = srv.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
+		err = s.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
 			AdminUserID: userID,
 			ActionType:  auditdomain.ActionUpdateItem,
 			TargetType:  auditdomain.TargetAnnouncement,

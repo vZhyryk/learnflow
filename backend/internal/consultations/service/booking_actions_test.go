@@ -1,7 +1,8 @@
-package consultationservice
+package consultationsservice
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -31,6 +32,7 @@ type actionFixture struct {
 
 	getBookingErr, bookingActionErr, freeErr, auditErr error
 	scheduleErr, updateBriefErr, updateBookingErr      error
+	getSlotErr                                         error
 }
 
 func newActionFixture() *actionFixture {
@@ -125,6 +127,9 @@ func (f *actionFixture) slotRepo() *mockSlotRepo {
 		},
 		getSlotByID: func(context.Context, string) (*consultationsdomain.Slot, error) {
 			f.calls = append(f.calls, "get_slot")
+			if f.getSlotErr != nil {
+				return nil, f.getSlotErr
+			}
 			return f.slot, nil
 		},
 		scheduleBookSlot: func(context.Context, string, string) error {
@@ -235,6 +240,15 @@ func runFinishBookingScenarios(t *testing.T, spec finishSpec) {
 			So(f.calls, ShouldResemble, []string{"get_booking"})
 		})
 
+		Convey("When the slot cannot be loaded, nothing is updated", func() {
+			f.getSlotErr = testutil.ErrDBUnexpected
+			err := spec.run(context.Background(), f.svc, bookingID, admin)
+
+			So(err, ShouldWrap, testutil.ErrDBUnexpected)
+			So(err.Error(), ShouldContainSubstring, "service."+spec.method)
+			So(f.calls, ShouldResemble, []string{"get_booking", "get_slot"})
+		})
+
 		Convey("When the booking state does not allow it, nothing is audited", func() {
 			f.bookingActionErr = consultationsdomain.ErrBookingInvalidState
 			err := spec.run(context.Background(), f.svc, bookingID, admin)
@@ -287,6 +301,14 @@ func TestCancelBookingByUser(t *testing.T) {
 			So(f.calls, ShouldResemble, []string{"get_booking", "cancel_user", "free_slot"})
 			So(f.freed, ShouldEqual, slotA)
 			So(f.freedBy, ShouldEqual, userID)
+		})
+
+		Convey("When the freed slot has a negative duration, the cancel fails with the cause", func() {
+			f.oldSlot.DurationMinutes = -30
+			err := f.svc.CancelBookingByUser(context.Background(), bookingID, userID)
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "negative duration")
 		})
 
 		Convey("When the booking starts in less than the minimum notice, nothing is cancelled", func() {
@@ -376,8 +398,17 @@ func TestRescheduleBooking(t *testing.T) {
 			err := f.svc.RescheduleBooking(context.Background(), req)
 
 			So(err, ShouldBeNil)
-			So(f.calls, ShouldResemble, []string{"get_booking", "get_slot", "book_slot", "update_brief", "update_booking", "free_slot"})
+			So(f.calls, ShouldResemble, []string{"get_booking", "get_slot", "update_brief", "book_slot", "update_booking", "free_slot"})
 			So(f.freed, ShouldEqual, slotA)
+		})
+
+		Convey("Every notification carries when the reschedule happened, so a later move is not a duplicate", func() {
+			So(f.svc.RescheduleBooking(context.Background(), req), ShouldBeNil)
+
+			So(f.emits, ShouldNotBeEmpty)
+			for _, emit := range f.emits {
+				So(fmt.Sprint(emit), ShouldContainSubstring, `"rescheduled_at":"20`)
+			}
 		})
 
 		Convey("The brief is moved by its own id, so other briefs on the old slot stay put", func() {
@@ -429,6 +460,37 @@ func TestRescheduleBooking(t *testing.T) {
 	})
 }
 
+func TestRescheduleBookingNotificationFailures(t *testing.T) {
+	Convey("Given a booking the user moves to another slot", t, func() {
+		f := newActionFixture()
+		req := consultationsdomain.RescheduleBookingRequest{BookingID: bookingID, UserID: userID, SlotID: slotB}
+
+		Convey("When the freed slot has a negative duration, the reschedule fails with the cause", func() {
+			f.oldSlot.DurationMinutes = -30
+			err := f.svc.RescheduleBooking(context.Background(), req)
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "negative duration")
+		})
+
+		Convey("When a notification cannot be written, the reschedule fails with the cause", func() {
+			So(f.svc.RescheduleBooking(context.Background(), req), ShouldBeNil)
+			emitted := len(f.emits)
+			So(emitted, ShouldBeGreaterThan, 1)
+
+			for ok := 0; ok < emitted; ok++ {
+				failing := newActionFixture()
+				failing.svc.outbox = testutil.NewFailingOutboxAfter(ok, testutil.ErrDBUnexpected)
+
+				err := failing.svc.RescheduleBooking(context.Background(), req)
+
+				So(err, ShouldWrap, testutil.ErrDBUnexpected)
+				So(err.Error(), ShouldContainSubstring, "service.notifyRescheduled")
+			}
+		})
+	})
+}
+
 func TestRescheduleBookingTargetSlot(t *testing.T) {
 	Convey("Given a booking the user wants to move to a slot that may not fit", t, func() {
 		f := newActionFixture()
@@ -457,16 +519,16 @@ func TestRescheduleBookingTargetSlot(t *testing.T) {
 			err := f.svc.RescheduleBooking(context.Background(), req)
 
 			So(err, ShouldWrap, consultationsdomain.ErrSlotNotAvailable)
-			So(f.calls, ShouldResemble, []string{"get_booking", "get_slot", "book_slot"})
+			So(f.calls, ShouldResemble, []string{"get_booking", "get_slot", "update_brief", "book_slot"})
 		})
 
-		Convey("When moving the brief fails, the booking and the old slot are left alone", func() {
+		Convey("When moving the brief fails, the slot, the booking and the old slot are left alone", func() {
 			f.updateBriefErr = testutil.ErrDBUnexpected
 			err := f.svc.RescheduleBooking(context.Background(), req)
 
 			So(err, ShouldWrap, testutil.ErrDBUnexpected)
 			So(err.Error(), ShouldContainSubstring, "service.RescheduleBooking")
-			So(f.calls, ShouldResemble, []string{"get_booking", "get_slot", "book_slot", "update_brief"})
+			So(f.calls, ShouldResemble, []string{"get_booking", "get_slot", "update_brief"})
 		})
 
 		Convey("When moving the booking fails, the old slot is left alone", func() {
@@ -475,7 +537,7 @@ func TestRescheduleBookingTargetSlot(t *testing.T) {
 
 			So(err, ShouldWrap, testutil.ErrDBUnexpected)
 			So(err.Error(), ShouldContainSubstring, "service.RescheduleBooking")
-			So(f.calls, ShouldResemble, []string{"get_booking", "get_slot", "book_slot", "update_brief", "update_booking"})
+			So(f.calls, ShouldResemble, []string{"get_booking", "get_slot", "update_brief", "book_slot", "update_booking"})
 		})
 
 		Convey("When freeing the old slot fails", func() {
