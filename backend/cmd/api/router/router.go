@@ -12,6 +12,9 @@ import (
 	"io"
 	"learnflow_backend/cmd/api/app"
 	"learnflow_backend/internal/access"
+	"learnflow_backend/internal/activity"
+	activityrepository "learnflow_backend/internal/activity/repository"
+	activityservice "learnflow_backend/internal/activity/service"
 	"learnflow_backend/internal/admin"
 	adminrepository "learnflow_backend/internal/admin/repository"
 	adminservice "learnflow_backend/internal/admin/service"
@@ -73,6 +76,7 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 	}
 
 	adminAction := auditrepository.New(a.DB)
+	activityRepo := activityrepository.NewRepository(a.DB)
 
 	transactor := db.NewTransactor(a.DB)
 	outbox := events.NewOutboxWriter(a.DB)
@@ -121,6 +125,10 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 	notesSvc := notesservice.New(notesRepo, courseRepo, contentRepo, transactor)
 	notes.RegisterNotesRoutes(router, notesSvc, chains.StaticWithAuth, a.Logger)
 
+	// Activity Routes
+	activitySvc := activityservice.New(activityRepo)
+	activity.RegisterActivityRoutes(router, activitySvc, chains.StaticWithAuth, a.Logger)
+
 	// Admin Routes
 	adminRepo := adminrepository.NewRepository(a.DB)
 	adminSvc := adminservice.New(
@@ -138,7 +146,7 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 		})
 	admin.RegisterAdminRoutes(router, adminSvc, adminStaticWithAuth, chains.StaticWithAuth, a.Logger)
 
-	if err = route.registerConsultationRoutes(router, adminAction, transactor, outbox, chains.StaticWithAuth, adminStaticWithAuth, onlyAdminStaticWithAuth); err != nil {
+	if err = route.registerConsultationRoutes(router, adminAction, activityRepo, transactor, outbox, chains.StaticWithAuth, adminStaticWithAuth, onlyAdminStaticWithAuth); err != nil {
 		return nil, fmt.Errorf("router: NewRouter: %w", err)
 	}
 
@@ -165,7 +173,7 @@ func (route *RouteHandler) registerCatalogRoutes(router *http.ServeMux, chains a
 }
 
 // registerConsultationRoutes wires the consultations module: userChain for clients, adminChain for admins and subadmins, onlyAdminChain for admin-only actions.
-func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adminAction consultationsdomain.AdminActionRepository, transactor consultationsdomain.Transactor, outbox *events.OutboxWriter, userChain, adminChain, onlyAdminChain alice.Chain) error {
+func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adminAction consultationsdomain.AdminActionRepository, activityRecorder consultationsdomain.ActivityRecorder, transactor consultationsdomain.Transactor, outbox *events.OutboxWriter, userChain, adminChain, onlyAdminChain alice.Chain) error {
 	slotSchedule, err := consultations.LoadSlotSchedule()
 	if err != nil {
 		return fmt.Errorf("registerConsultationRoutes: %w", err)
@@ -178,6 +186,7 @@ func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adm
 			BriefRepo:   repo,
 			BookingRepo: repo,
 			ActionRepo:  adminAction,
+			ActivityLog: activityRecorder,
 		},
 		transactor, slotSchedule, outbox)
 	consultations.RegisterConsultationsRoutes(router, svc, userChain, adminChain, onlyAdminChain, route.App.Logger)

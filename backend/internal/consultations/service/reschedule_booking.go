@@ -3,6 +3,7 @@ package consultationservice
 import (
 	"context"
 	"fmt"
+	activitydomain "learnflow_backend/internal/activity/domain"
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/stringsx"
@@ -48,6 +49,11 @@ func (srv *Service) RescheduleBooking(ctx context.Context, req consultationsdoma
 		freeSlot, err := srv.moveBooking(ctx, booking, slot, startsAt)
 		if err != nil {
 			return fmt.Errorf("service.RescheduleBooking: %w", err)
+		}
+
+		err = srv.recordActivity(ctx, booking.UserID, activitydomain.EventTypeUpdate, booking.ID)
+		if err != nil {
+			return fmt.Errorf("service.RescheduleBooking: activity log: %w", err)
 		}
 
 		if err = srv.notifyRescheduled(ctx, booking, freeSlot, slot); err != nil {

@@ -1217,34 +1217,22 @@ CREATE INDEX idx_expenses_content_item_id ON expenses(content_item_id) WHERE con
 -- notifications. They can opt out explicitly in settings.
 CREATE TABLE notification_preferences (
     user_id                      uuid        PRIMARY KEY REFERENCES users(id) ON DELETE RESTRICT,
-    email_on_booking_confirmed   boolean     NOT NULL DEFAULT true,
-    email_on_reminder            boolean     NOT NULL DEFAULT true,
-    email_on_new_content         boolean     NOT NULL DEFAULT true,
 
-    -- [email_on_support_reply — user-facing]: Notifies the user when admin/subadmin
-    -- replies to their support message.
+    -- [only opt-out emails have a flag]: migration 000021 (email policy of 2026-12-21) dropped
+    -- email_on_booking_confirmed/_rescheduled/_cancelled, email_on_consultation_booked, email_on_reminder,
+    -- email_on_failed_job and email_on_new_content. Emails about a booking, reminders, failed-job alerts and
+    -- course/content announcements are mandatory, so a flag for them would be a switch that does nothing.
+
+    -- [email_on_support_reply — user-facing]: Notifies the user when admin/subadmin replies to their
+    -- support message; sent only if the message is still unread 3 h later (Phase 4.1).
     email_on_support_reply       boolean     NOT NULL DEFAULT true,
 
-    -- [email_on_consultation_booked + email_on_support_message — admin-facing]:
-    -- These two are admin-targeted notifications (when a user books a consultation,
-    -- or sends a support message, the admin/subadmin should be notified).
-    -- Separate columns allow admins to configure their own notification preferences
-    -- independently from user-facing notification preferences.
-    email_on_consultation_booked boolean     NOT NULL DEFAULT true,
+    -- [email_on_support_message — admin-facing]: Same 3 h rule for a new message in any chat.
     email_on_support_message     boolean     NOT NULL DEFAULT true,
 
-    -- [email_on_announcement — user-facing]: Platform-wide announcement sent to all users.
-    -- Opt-out available; defaults to true (users expect to hear about new features).
+    -- [email_on_announcement — user-facing]: Platform-wide and article announcements by email; course and
+    -- content announcements are mandatory. Announcements are always visible in the platform feed.
     email_on_announcement        boolean     NOT NULL DEFAULT true,
-
-    -- [email_on_failed_job — admin-facing]: Notifies admin when an event exhausts retries
-    -- and lands in the DLQ (failed_jobs). Critical operational signal — admin should
-    -- review failed_jobs dashboard. Default true because missed failures = silent data loss.
-    email_on_failed_job          boolean     NOT NULL DEFAULT true,
-    -- [email_on_booking_rescheduled / email_on_booking_cancelled]: added in migration 000020 — separate
-    -- opt-outs for the booking reschedule and cancel emails, checked by their email workers (DEFAULT true).
-    email_on_booking_rescheduled boolean     NOT NULL DEFAULT true,
-    email_on_booking_cancelled   boolean     NOT NULL DEFAULT true,
 
     created_at                   timestamptz NOT NULL DEFAULT now(),
     updated_at                   timestamptz NOT NULL DEFAULT now()
@@ -1263,12 +1251,10 @@ CREATE TABLE notifications (
     -- [kind CHECK]: Typed notification kinds let the frontend render kind-specific UI.
     -- e.g. booking_created → show "View your booking" CTA with booking_id from payload_json.
     -- 'consultation_booked_admin' and 'support_message_admin' are admin-targeted.
-    -- 're_engagement' is sent by the scheduled re-engagement worker when a user has
-    -- in_progress content/course with last_interacted_at older than 14 days.
     -- 'failed_job_alert' — DLQ alert to admin when an event exhausts retries.
-    -- 'announcement_sent' — platform-wide announcement broadcast to all active users.
-    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'booking_confirmed', 'payment_confirmed', 'refund_processed', 'reminder', 'admin_message', 'new_content', 'consultation_booked_admin', 'support_message_admin', 're_engagement', 'failed_job_alert', 'announcement_sent', 'booking_rescheduled', 'booking_cancelled')),
-    -- [booking_rescheduled, booking_cancelled kinds]: added in migration 000020 — records of the booking reschedule/cancel emails.
+    -- Migration 000021 dropped the kinds nothing writes: booking_confirmed, admin_message, new_content,
+    -- re_engagement (function removed) and announcement_sent (announcements have their own delivery table).
+    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'consultation_booked_admin', 'booking_rescheduled', 'booking_cancelled', 'reminder', 'failed_job_alert', 'support_message_admin', 'payment_confirmed', 'refund_processed')),
     channel         text        NOT NULL CONSTRAINT notifications_channel_check         CHECK (channel IN ('email', 'in_app')),
     title           text,
     body            text,
@@ -1422,8 +1408,10 @@ CREATE TABLE activity_log (
     -- [nullable user_id]: Anonymous events (unauthenticated page views, bot crawls)
     -- have no user. The FK is still enforced for non-NULL user_id values.
     user_id         uuid        REFERENCES users(id) ON DELETE RESTRICT,
-    event_type      text        NOT NULL,
-    resource_type   text        NOT NULL,
+    -- [CHECK event_type / resource_type]: added in migration 000021 — closed lists mirrored by
+    -- activitydomain.EventType / ResourceType, so a typo in a writer fails at the DB, not silently.
+    event_type      text        NOT NULL CONSTRAINT activity_log_event_type_check    CHECK (event_type IN ('create', 'cancel', 'complete', 'update')),
+    resource_type   text        NOT NULL CONSTRAINT activity_log_resource_type_check CHECK (resource_type IN ('booking', 'payment', 'article', 'content', 'course')),
     resource_id     uuid        NOT NULL,
     metadata_json   jsonb,
     created_at      timestamptz NOT NULL DEFAULT now()

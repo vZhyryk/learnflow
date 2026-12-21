@@ -22,20 +22,23 @@ import (
 )
 
 const (
-	// recipientBaseSelectSQL is the shared SELECT/FROM/JOIN shape every recipient query
-	// builds on — only the entity-access JOIN and the WHERE clause differ between them.
+	// recipientBaseSelectSQL is the shared SELECT/FROM shape every recipient query builds on — only the
+	// entity-access JOIN and the WHERE clause differ between them.
 	recipientBaseSelectSQL = `
 		SELECT u.id FROM users u
-		JOIN notification_preferences np ON np.user_id = u.id
 	`
 
+	// getAnnouncementUserListSQL (platform-wide and article announcements) honours email_on_announcement; a user
+	// without a preferences row counts as opted in, like the column default. Course and content announcements are
+	// mandatory, so their queries below do not read notification_preferences at all.
 	getAnnouncementUserListSQL = recipientBaseSelectSQL + `
-		WHERE np.email_on_announcement = true AND u.deleted_at IS NULL AND u.status = 'active'
+		LEFT JOIN notification_preferences np ON np.user_id = u.id
+		WHERE COALESCE(np.email_on_announcement, true) AND u.deleted_at IS NULL AND u.status = 'active'
 	`
 
 	getContentAnnouncementUserListSQL = recipientBaseSelectSQL + `
 		JOIN user_content_access uca ON uca.user_id = u.id
-		WHERE np.email_on_announcement = true AND uca.content_item_id = $1 AND uca.status = 'active'
+		WHERE uca.content_item_id = $1 AND uca.status = 'active'
 		AND (uca.expires_at IS NULL OR uca.expires_at > now()) AND u.deleted_at IS NULL AND u.status = 'active'
 
 		UNION
@@ -43,13 +46,13 @@ const (
 	` + recipientBaseSelectSQL + `
 		JOIN user_course_access uca ON uca.user_id = u.id
 		JOIN course_content_items cci ON cci.course_id = uca.course_id
-		WHERE np.email_on_announcement = true AND cci.content_item_id = $1 AND uca.status = 'active'
+		WHERE cci.content_item_id = $1 AND uca.status = 'active'
 		AND (uca.expires_at IS NULL OR uca.expires_at > now()) AND u.deleted_at IS NULL AND u.status = 'active'
 	`
 
 	getCourseAnnouncementUserListSQL = recipientBaseSelectSQL + `
 		JOIN user_course_access uca ON uca.user_id = u.id
-		WHERE np.email_on_announcement = true AND uca.course_id = $1 AND uca.status = 'active'
+		WHERE uca.course_id = $1 AND uca.status = 'active'
 		AND (uca.expires_at IS NULL OR uca.expires_at > now()) AND u.deleted_at IS NULL AND u.status = 'active'
 	`
 

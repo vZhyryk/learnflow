@@ -8,8 +8,32 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
+type emailWorkerOptOut interface {
+	optOut() bool
+}
+
 type emailWorkerMeta interface {
 	meta() (eventType, name string)
+}
+
+// Every email registered today is mandatory: the booking workers record notifications but never check a flag,
+// and the account emails record nothing. The first opt-out worker (support chat, Phase 4.1) must update this test.
+func TestNewEmailWorkersAreMandatory(t *testing.T) {
+	Convey("Given every email worker returned by NewEmailWorkers", t, func() {
+		workers := NewEmailWorkers(nil, nil, testutil.NewTestLogger(), nil, testBaseURL)
+
+		for _, w := range workers {
+			o, ok := w.(emailWorkerOptOut)
+			So(ok, ShouldBeTrue)
+
+			m, ok := w.(emailWorkerMeta)
+			So(ok, ShouldBeTrue)
+			_, name := m.meta()
+			Convey(name+" has no preference flag, so the recipient cannot turn it off", func() {
+				So(o.optOut(), ShouldBeFalse)
+			})
+		}
+	})
 }
 
 func TestNewEmailWorkersRegistration(t *testing.T) {

@@ -14,7 +14,7 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-func insertNotificationPreferences(t *testing.T, ctx context.Context, tx pgx.Tx, userID string, emailOnAnnouncement bool) {
+func insertNotificationPreferences(ctx context.Context, t *testing.T, tx pgx.Tx, userID string, emailOnAnnouncement bool) {
 	t.Helper()
 
 	_, err := tx.Exec(ctx,
@@ -34,17 +34,13 @@ func TestAnnouncementFanOutWorkerQueryRecipients_PlatformWide_Integration(t *tes
 			w := newTestAnnouncementFanOutWorker(tx, nil, &mockAnnouncementRepo{}, defaultTestEntityConfigs())
 
 			optedIn := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-opted-in"))
-			insertNotificationPreferences(t, ctx, tx, optedIn, true)
+			insertNotificationPreferences(ctx, t, tx, optedIn, true)
 
 			optedOut := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-opted-out"))
-			insertNotificationPreferences(t, ctx, tx, optedOut, false)
+			insertNotificationPreferences(ctx, t, tx, optedOut, false)
 
-			// Documents a real gap: nothing in the app inserts a notification_preferences
-			// row on registration (confirmed via grep — no writer of this table exists
-			// outside this test file). recipientBaseSelectSQL LEFT JOINs it and filters
-			// "np.email_on_announcement = true" — NULL = true is NULL in SQL, not true,
-			// so a user with no preferences row (i.e. every real user today) is silently
-			// excluded, even though the column's own DEFAULT is true.
+			// Registration always creates the preferences row, but a missing row must still count as opted in
+			// (the column default is true), so the platform-wide query LEFT JOINs it and uses COALESCE.
 			noPrefsRow := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-no-prefs-row"))
 
 			Convey("When querying platform-wide recipients", func() {
@@ -53,7 +49,7 @@ func TestAnnouncementFanOutWorkerQueryRecipients_PlatformWide_Integration(t *tes
 				So(err, ShouldBeNil)
 				So(recipients, ShouldContain, optedIn)
 				So(recipients, ShouldNotContain, optedOut)
-				So(recipients, ShouldNotContain, noPrefsRow)
+				So(recipients, ShouldContain, noPrefsRow)
 			})
 		})
 	})
@@ -68,25 +64,28 @@ func TestAnnouncementFanOutWorkerQueryRecipients_Course_Integration(t *testing.T
 			courseID := testutil.InsertTestCourse(t, tx)
 
 			activeUser := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-course-active"))
-			insertNotificationPreferences(t, ctx, tx, activeUser, true)
+			insertNotificationPreferences(ctx, t, tx, activeUser, true)
 			testutil.GrantCourseAccess(t, tx, activeUser, courseID, testutil.AccessGrant{})
 
 			revokedUser := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-course-revoked"))
-			insertNotificationPreferences(t, ctx, tx, revokedUser, true)
+			insertNotificationPreferences(ctx, t, tx, revokedUser, true)
 			testutil.GrantCourseAccess(t, tx, revokedUser, courseID, testutil.AccessGrant{Status: "revoked"})
 
 			created := time.Now().Add(-3 * time.Hour)
 			granted := time.Now().Add(-2 * time.Hour)
 			expired := time.Now().Add(-1 * time.Hour)
 			expiredUser := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-course-expired"))
-			insertNotificationPreferences(t, ctx, tx, expiredUser, true)
+			insertNotificationPreferences(ctx, t, tx, expiredUser, true)
 			testutil.GrantCourseAccess(t, tx, expiredUser, courseID, testutil.AccessGrant{
 				CreatedAt: &created, GrantedAt: &granted, ExpiresAt: &expired,
 			})
 
 			optedOutUser := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-course-opted-out"))
-			insertNotificationPreferences(t, ctx, tx, optedOutUser, false)
+			insertNotificationPreferences(ctx, t, tx, optedOutUser, false)
 			testutil.GrantCourseAccess(t, tx, optedOutUser, courseID, testutil.AccessGrant{})
+
+			noPrefsRowUser := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-course-no-prefs"))
+			testutil.GrantCourseAccess(t, tx, noPrefsRowUser, courseID, testutil.AccessGrant{})
 
 			Convey("When querying course recipients", func() {
 				recipients, err := w.queryRecipients(ctx, getCourseAnnouncementUserListSQL, []any{courseID})
@@ -95,7 +94,14 @@ func TestAnnouncementFanOutWorkerQueryRecipients_Course_Integration(t *testing.T
 				So(recipients, ShouldContain, activeUser)
 				So(recipients, ShouldNotContain, revokedUser)
 				So(recipients, ShouldNotContain, expiredUser)
-				So(recipients, ShouldNotContain, optedOutUser)
+			})
+
+			Convey("A course announcement is mandatory: a user who opted out of announcements still gets it", func() {
+				recipients, err := w.queryRecipients(ctx, getCourseAnnouncementUserListSQL, []any{courseID})
+
+				So(err, ShouldBeNil)
+				So(recipients, ShouldContain, optedOutUser)
+				So(recipients, ShouldContain, noPrefsRowUser)
 			})
 		})
 	})
@@ -113,11 +119,19 @@ func TestAnnouncementFanOutWorkerQueryRecipients_ContentViaCourse_Integration(t 
 			testutil.LinkContentItemToCourse(t, tx, courseID, contentItemID, 1, true)
 
 			viaCourse := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-content-via-course"))
-			insertNotificationPreferences(t, ctx, tx, viaCourse, true)
+			insertNotificationPreferences(ctx, t, tx, viaCourse, true)
 			testutil.GrantCourseAccess(t, tx, viaCourse, courseID, testutil.AccessGrant{})
 
 			noAccess := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-content-no-access"))
-			insertNotificationPreferences(t, ctx, tx, noAccess, true)
+			insertNotificationPreferences(ctx, t, tx, noAccess, true)
+
+			directOptedOut := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-content-direct-opted-out"))
+			insertNotificationPreferences(ctx, t, tx, directOptedOut, false)
+			testutil.GrantContentAccess(t, tx, directOptedOut, contentItemID, testutil.AccessGrant{})
+
+			viaCourseOptedOut := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-content-course-opted-out"))
+			insertNotificationPreferences(ctx, t, tx, viaCourseOptedOut, false)
+			testutil.GrantCourseAccess(t, tx, viaCourseOptedOut, courseID, testutil.AccessGrant{})
 
 			Convey("When querying content recipients", func() {
 				recipients, err := w.queryRecipients(ctx, getContentAnnouncementUserListSQL, []any{contentItemID})
@@ -125,6 +139,14 @@ func TestAnnouncementFanOutWorkerQueryRecipients_ContentViaCourse_Integration(t 
 				So(err, ShouldBeNil)
 				So(recipients, ShouldContain, viaCourse)
 				So(recipients, ShouldNotContain, noAccess)
+			})
+
+			Convey("A content announcement is mandatory: users who opted out of announcements still get it, by direct or course access", func() {
+				recipients, err := w.queryRecipients(ctx, getContentAnnouncementUserListSQL, []any{contentItemID})
+
+				So(err, ShouldBeNil)
+				So(recipients, ShouldContain, directOptedOut)
+				So(recipients, ShouldContain, viaCourseOptedOut)
 			})
 		})
 	})
@@ -138,7 +160,7 @@ func TestAnnouncementFanOutWorkerFanOut_Integration(t *testing.T) {
 			w := newTestAnnouncementFanOutWorker(tx, nil, &mockAnnouncementRepo{}, defaultTestEntityConfigs())
 
 			optedIn := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "fanout-e2e"))
-			insertNotificationPreferences(t, ctx, tx, optedIn, true)
+			insertNotificationPreferences(ctx, t, tx, optedIn, true)
 			announcementID := insertTestAnnouncement(t, tx, optedIn)
 
 			Convey("When fanOut runs, it bulk-inserts announcement_email_deliveries rows", func() {

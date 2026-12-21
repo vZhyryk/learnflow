@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	activitydomain "learnflow_backend/internal/activity/domain"
 	auditdomain "learnflow_backend/internal/audit/domain"
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	"learnflow_backend/internal/events"
@@ -78,6 +79,11 @@ func (srv *Service) CreateBooking(ctx context.Context, req consultationsdomain.C
 
 		if err = srv.notifyCreated(ctx, booking.ID, slot, &req); err != nil {
 			return fmt.Errorf("service.CreateBooking: %w", err)
+		}
+
+		err = srv.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCreate, booking.ID)
+		if err != nil {
+			return fmt.Errorf("service.CreateBooking: activity log: %w", err)
 		}
 
 		return nil
@@ -180,6 +186,11 @@ func (srv *Service) CancelBookingByUser(ctx context.Context, id, userID string) 
 
 		if err = srv.notifyCancelled(ctx, booking, slot, cancelledByClient); err != nil {
 			return fmt.Errorf("service.CancelBookingByUser: %w", err)
+		}
+
+		err = srv.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCancel, booking.ID)
+		if err != nil {
+			return fmt.Errorf("service.CancelBookingByUser: activity log: %w", err)
 		}
 
 		return nil
@@ -316,6 +327,13 @@ func (srv *Service) finishBooking(
 			return fmt.Errorf("service.%s: %w", method, err)
 		}
 
+		if actionType == auditdomain.ActionCompleteBooking {
+			err = srv.recordActivity(ctx, booking.UserID, activitydomain.EventTypeComplete, booking.ID)
+			if err != nil {
+				return fmt.Errorf("service.%s: activity log: %w", method, err)
+			}
+		}
+
 		return srv.auditBooking(ctx, method, actionType, id, adminID, nil)
 	})
 }
@@ -377,4 +395,9 @@ func (srv *Service) AddNotesToBooking(ctx context.Context, req consultationsdoma
 
 		return srv.auditBooking(ctx, "AddNotesToBooking", auditdomain.ActionAddNotes, req.BookingID, req.AdminUserID, nil)
 	})
+}
+
+// recordActivity writes a booking event to the user's activity log in the current transaction.
+func (srv *Service) recordActivity(ctx context.Context, userID string, event activitydomain.EventType, bookingID string) error {
+	return srv.activityLog.InsertLog(ctx, &userID, string(event), string(activitydomain.ResourceTypeBooking), bookingID, nil)
 }

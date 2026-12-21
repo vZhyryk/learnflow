@@ -56,9 +56,9 @@ func newNotificationFixture() *notificationFixture {
 		f.sent++
 		return f.sendErr
 	}}
-	w.cfg.NotificationKind = "booking_cancelled"
+	w.cfg.NotificationKind = "support_message_admin"
 	w.cfg.RecipientID = func(p testPayload) string { return p.Value }
-	w.cfg.PrefField = func(p *notificationPreferences) bool { return p.EmailOnBookingCancelled }
+	w.cfg.PrefField = func(p *notificationPreferences) bool { return p.EmailOnSupportMessage }
 	f.w = w
 
 	return f
@@ -87,7 +87,7 @@ func TestEmailWorkerNotificationFlow(t *testing.T) {
 			records := f.notificationRecords()
 			So(records, ShouldHaveLength, 1)
 			So(records[0][0], ShouldEqual, "user-1")
-			So(records[0][1], ShouldEqual, "booking_cancelled")
+			So(records[0][1], ShouldEqual, "support_message_admin")
 			So(records[0][2], ShouldEqual, deliverySent)
 			So(records[0][3], ShouldEqual, `{"value":"user-1"}`)
 			So(records[0][4], ShouldNotBeNil)
@@ -127,6 +127,36 @@ func TestEmailWorkerNotificationFlow(t *testing.T) {
 
 			So(f.sent, ShouldEqual, 0)
 			So(f.execs[len(f.execs)-1].sql, ShouldContainSubstring, "failed_jobs")
+		})
+	})
+}
+
+func TestEmailWorkerMandatoryNotification(t *testing.T) {
+	Convey("Given an EmailWorker that records notifications but has no PrefField", t, func() {
+		f := newNotificationFixture()
+		f.w.cfg.PrefField = nil
+		payload := testPayload{Value: "user-1"}
+
+		Convey("The email goes out and is recorded as sent without reading preferences", func() {
+			f.prefsErr = testutil.ErrDBUnexpected
+
+			f.w.processAndHandleFailure(context.Background(), &payload, "key")
+
+			So(f.sent, ShouldEqual, 1)
+			records := f.notificationRecords()
+			So(records, ShouldHaveLength, 1)
+			So(records[0][2], ShouldEqual, deliverySent)
+		})
+
+		Convey("A recipient who opted out of everything still gets the email, and no skipped record is written", func() {
+			f.optedIn = false
+
+			f.w.processAndHandleFailure(context.Background(), &payload, "key")
+
+			So(f.sent, ShouldEqual, 1)
+			for _, record := range f.notificationRecords() {
+				So(record[2], ShouldNotEqual, deliverySkipped)
+			}
 		})
 	})
 }

@@ -22,7 +22,6 @@ func NewBookingCreatedAdmin(
 		Name:             "email_booking_created_admin",
 		NotificationKind: "consultation_booked_admin",
 		RecipientID:      func(p events.BookingCreatedPayload) string { return p.RecipientID },
-		PrefField:        func(p *notificationPreferences) bool { return p.EmailOnConsultationBooked },
 		Schema:           "email_booking_created_admin.html",
 		SchemaFields: []SchemaField[events.BookingCreatedPayload]{
 			{Name: "name", Value: func(p events.BookingCreatedPayload, _ string) string { return p.ConsultantName }},
@@ -49,7 +48,6 @@ func NewBookingCreatedUser(
 		Name:             "email_booking_created_user",
 		NotificationKind: "booking_created",
 		RecipientID:      func(p events.BookingCreatedPayload) string { return p.RecipientID },
-		PrefField:        func(p *notificationPreferences) bool { return p.EmailOnBookingConfirmed },
 		Schema:           "email_booking_created_user.html",
 		SchemaFields: []SchemaField[events.BookingCreatedPayload]{
 			{Name: "name", Value: func(p events.BookingCreatedPayload, _ string) string { return p.ClientName }},

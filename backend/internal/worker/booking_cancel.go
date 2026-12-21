@@ -22,7 +22,6 @@ func NewBookingCancelAdmin(
 		Name:             "email_booking_cancelled_admin",
 		NotificationKind: "booking_cancelled",
 		RecipientID:      func(p events.BookingCancelPayload) string { return p.RecipientID },
-		PrefField:        func(p *notificationPreferences) bool { return p.EmailOnBookingCancelled },
 		Schema:           "email_booking_cancelled_admin.html",
 		SchemaFields: []SchemaField[events.BookingCancelPayload]{
 			{Name: "name", Value: func(p events.BookingCancelPayload, _ string) string { return p.ConsultantName }},
@@ -47,7 +46,6 @@ func NewBookingCancelUser(
 		Name:             "email_booking_cancelled_user",
 		NotificationKind: "booking_cancelled",
 		RecipientID:      func(p events.BookingCancelPayload) string { return p.RecipientID },
-		PrefField:        func(p *notificationPreferences) bool { return p.EmailOnBookingCancelled },
 		Schema:           "email_booking_cancelled_user.html",
 		SchemaFields: []SchemaField[events.BookingCancelPayload]{
 			{Name: "name", Value: func(p events.BookingCancelPayload, _ string) string { return p.ClientName }},

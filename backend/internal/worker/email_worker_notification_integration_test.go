@@ -21,7 +21,7 @@ func TestEmailWorkerNotificationFlow_Integration(t *testing.T) {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				optedOut := testutil.InsertRandomTestUser(t, tx)
 				noRow := testutil.InsertRandomTestUser(t, tx)
-				_, err := tx.Exec(ctx, `INSERT INTO notification_preferences (user_id, email_on_booking_cancelled) VALUES ($1, false)`, optedOut)
+				_, err := tx.Exec(ctx, `INSERT INTO notification_preferences (user_id, email_on_support_message) VALUES ($1, false)`, optedOut)
 				So(err, ShouldBeNil)
 
 				sent := 0
@@ -33,9 +33,9 @@ func TestEmailWorkerNotificationFlow_Integration(t *testing.T) {
 					sent++
 					return nil
 				}}
-				w.cfg.NotificationKind = "booking_cancelled"
+				w.cfg.NotificationKind = "support_message_admin"
 				w.cfg.RecipientID = func(p testPayload) string { return p.Value }
-				w.cfg.PrefField = func(p *notificationPreferences) bool { return p.EmailOnBookingCancelled }
+				w.cfg.PrefField = func(p *notificationPreferences) bool { return p.EmailOnSupportMessage }
 
 				w.processAndHandleFailure(ctx, &testPayload{Value: optedOut}, "key-1")
 				w.processAndHandleFailure(ctx, &testPayload{Value: noRow}, "key-2")
@@ -43,7 +43,7 @@ func TestEmailWorkerNotificationFlow_Integration(t *testing.T) {
 				So(sent, ShouldEqual, 1)
 				status := func(userID string) (deliveryStatus string, hasSentAt bool) {
 					So(tx.QueryRow(ctx,
-						`SELECT delivery_status, sent_at IS NOT NULL FROM notifications WHERE user_id = $1 AND kind = 'booking_cancelled' AND channel = 'email'`,
+						`SELECT delivery_status, sent_at IS NOT NULL FROM notifications WHERE user_id = $1 AND kind = 'support_message_admin' AND channel = 'email'`,
 						userID).Scan(&deliveryStatus, &hasSentAt), ShouldBeNil)
 					return deliveryStatus, hasSentAt
 				}
@@ -70,9 +70,9 @@ func TestEmailWorkerNotificationFailedSend_Integration(t *testing.T) {
 				w.dlq = NewDLQ(tx, w.logger)
 				w.redisClient = testutil.UnreachableRedis()
 				w.mailer = &mockMailer{send: func(string, any, mailer.CCUser, []string) error { return testutil.ErrDBUnexpected }}
-				w.cfg.NotificationKind = "booking_cancelled"
+				w.cfg.NotificationKind = "support_message_admin"
 				w.cfg.RecipientID = func(p testPayload) string { return p.Value }
-				w.cfg.PrefField = func(p *notificationPreferences) bool { return p.EmailOnBookingCancelled }
+				w.cfg.PrefField = func(p *notificationPreferences) bool { return p.EmailOnSupportMessage }
 				// A cancelled ctx stops retry.Do after one attempt; moveToDLQ then writes on a fresh context.
 				sendCtx, cancel := context.WithCancel(ctx)
 				cancel()
@@ -82,7 +82,7 @@ func TestEmailWorkerNotificationFailedSend_Integration(t *testing.T) {
 				var status string
 				var hasSentAt bool
 				So(tx.QueryRow(ctx,
-					`SELECT delivery_status, sent_at IS NOT NULL FROM notifications WHERE user_id = $1 AND kind = 'booking_cancelled'`,
+					`SELECT delivery_status, sent_at IS NOT NULL FROM notifications WHERE user_id = $1 AND kind = 'support_message_admin'`,
 					userID).Scan(&status, &hasSentAt), ShouldBeNil)
 				So(status, ShouldEqual, "failed")
 				So(hasSentAt, ShouldBeFalse)

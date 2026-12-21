@@ -2,6 +2,7 @@ package consultationsdomain
 
 import (
 	"context"
+	"encoding/json"
 	auditdomain "learnflow_backend/internal/audit/domain"
 	"learnflow_backend/internal/shared/pagination"
 	"time"
@@ -15,6 +16,11 @@ type Transactor interface {
 // AdminActionRepository persists the admin audit trail.
 type AdminActionRepository interface {
 	CreateAdminAction(ctx context.Context, action *auditdomain.AdminAction) error
+}
+
+// ActivityRecorder writes a user's action to the activity log; it joins the transaction carried by ctx.
+type ActivityRecorder interface {
+	InsertLog(ctx context.Context, userID *string, eventType, resourceType, resourceID string, metadata json.RawMessage) error
 }
 
 // SlotRepository persists consultation slots.

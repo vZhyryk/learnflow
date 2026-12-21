@@ -22,7 +22,6 @@ func NewBookingConsultantChanged(
 		Name:             "email_booking_consultant_changed",
 		NotificationKind: "booking_rescheduled",
 		RecipientID:      func(p events.BookingRescheduleChangedPayload) string { return p.RecipientID },
-		PrefField:        func(p *notificationPreferences) bool { return p.EmailOnBookingRescheduled },
 		Schema:           "email_booking_consultant_changed.html",
 		SchemaFields: []SchemaField[events.BookingRescheduleChangedPayload]{
 			{Name: "name", Value: func(p events.BookingRescheduleChangedPayload, _ string) string { return p.ConsultantName }},
@@ -47,7 +46,6 @@ func NewBookingRescheduleAdmin(
 		Name:             "email_booking_rescheduled_admin",
 		NotificationKind: "booking_rescheduled",
 		RecipientID:      func(p events.BookingRescheduleAdminPayload) string { return p.RecipientID },
-		PrefField:        func(p *notificationPreferences) bool { return p.EmailOnBookingRescheduled },
 		Schema:           "email_booking_rescheduled_admin.html",
 		SchemaFields: []SchemaField[events.BookingRescheduleAdminPayload]{
 			{Name: "name", Value: func(p events.BookingRescheduleAdminPayload, _ string) string { return p.ConsultantName }},
@@ -73,7 +71,6 @@ func NewBookingRescheduleUser(
 		Name:             "email_booking_rescheduled_user",
 		NotificationKind: "booking_rescheduled",
 		RecipientID:      func(p events.BookingRescheduleUserPayload) string { return p.RecipientID },
-		PrefField:        func(p *notificationPreferences) bool { return p.EmailOnBookingRescheduled },
 		Schema:           "email_booking_rescheduled_user.html",
 		SchemaFields: []SchemaField[events.BookingRescheduleUserPayload]{
 			{Name: "name", Value: func(p events.BookingRescheduleUserPayload, _ string) string { return p.ClientName }},

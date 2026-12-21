@@ -5,6 +5,7 @@ package consultationservice
 import (
 	"context"
 	"errors"
+	activityrepository "learnflow_backend/internal/activity/repository"
 	"strings"
 	"sync"
 	"testing"
@@ -39,7 +40,7 @@ func newCommittedFixture(t *testing.T) *committedFixture {
 	repo := consultationsrepository.NewRepository(pool)
 	f := &committedFixture{
 		pool: pool,
-		svc: New(Repos{SlotRepo: repo, BriefRepo: repo, BookingRepo: repo, ActionRepo: auditrepository.New(pool)},
+		svc: New(Repos{SlotRepo: repo, BriefRepo: repo, BookingRepo: repo, ActionRepo: auditrepository.New(pool), ActivityLog: activityrepository.NewRepository(pool)},
 			db.NewTransactor(pool), testSchedule(), events.NewOutboxWriter(pool)),
 		consultantID: testutil.InsertTestUser(t, pool, testutil.RandomTestEmail(t, "cons-consultant")),
 	}
@@ -84,6 +85,7 @@ func (f *committedFixture) cleanup(t *testing.T) {
 	for _, q := range []string{
 		`DELETE FROM event_outbox WHERE aggregate_type = 'booking'
 			AND aggregate_id::text IN (SELECT id::text FROM consultation_bookings WHERE user_id = ANY($1))`,
+		`DELETE FROM activity_log WHERE user_id = ANY($1)`,
 		`DELETE FROM consultation_bookings WHERE user_id = ANY($1)`,
 		`DELETE FROM consultation_briefs WHERE user_id = ANY($1)`,
 	} {

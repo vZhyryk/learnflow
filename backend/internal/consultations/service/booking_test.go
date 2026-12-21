@@ -81,7 +81,7 @@ func newBookingFixture() *bookingFixture {
 			if f.createBookErr != nil {
 				return nil, f.createBookErr
 			}
-			return &consultationsdomain.Booking{ID: bookingID}, nil
+			return &consultationsdomain.Booking{ID: bookingID, UserID: booking.UserID}, nil
 		},
 	}
 	f.svc = newTestBookingServiceWithOutbox(testRepos{slot: slots, brief: briefs, booking: bookings, action: &mockActionRepo{}}, testutil.NewRecordingOutbox(&f.emits))

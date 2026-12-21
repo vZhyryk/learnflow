@@ -8,6 +8,7 @@ import (
 	"syscall"
 	"time"
 
+	activityrepository "learnflow_backend/internal/activity/repository"
 	adminrepository "learnflow_backend/internal/admin/repository"
 	articlerepository "learnflow_backend/internal/article/repository"
 	auditrepository "learnflow_backend/internal/audit/repository"
@@ -66,6 +67,7 @@ func main() {
 			BriefRepo:   consultationRepo,
 			BookingRepo: consultationRepo,
 			ActionRepo:  auditrepository.New(dbInstance),
+			ActivityLog: activityrepository.NewRepository(dbInstance),
 		},
 		transactor, slotSchedule, app.Outbox)
 

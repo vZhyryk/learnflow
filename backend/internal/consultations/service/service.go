@@ -14,13 +14,14 @@ type Service struct {
 	actionRepo  consultationsdomain.AdminActionRepository
 	schedule    consultationsdomain.SlotSchedule
 	outbox      *events.OutboxWriter
+	activityLog consultationsdomain.ActivityRecorder
 }
 
 var _ consultationsdomain.Service = (*Service)(nil)
 
 // New returns a new Service wired to the given repositories and slot schedule.
 func New(repos Repos, transactor consultationsdomain.Transactor, schedule consultationsdomain.SlotSchedule, outbox *events.OutboxWriter) *Service {
-	return &Service{slotRepo: repos.SlotRepo, briefRepo: repos.BriefRepo, bookingRepo: repos.BookingRepo, actionRepo: repos.ActionRepo, transactor: transactor, schedule: schedule, outbox: outbox}
+	return &Service{slotRepo: repos.SlotRepo, briefRepo: repos.BriefRepo, bookingRepo: repos.BookingRepo, actionRepo: repos.ActionRepo, activityLog: repos.ActivityLog, transactor: transactor, schedule: schedule, outbox: outbox}
 }
 
 // Repos groups the repositories the consultations service depends on.
@@ -29,4 +30,5 @@ type Repos struct {
 	BriefRepo   consultationsdomain.BriefRepository
 	BookingRepo consultationsdomain.BookingRepository
 	ActionRepo  consultationsdomain.AdminActionRepository
+	ActivityLog consultationsdomain.ActivityRecorder
 }

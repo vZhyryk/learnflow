@@ -5,6 +5,7 @@ package consultationservice
 import (
 	"context"
 	"errors"
+	activityrepository "learnflow_backend/internal/activity/repository"
 	"testing"
 	"time"
 
@@ -24,7 +25,9 @@ const unknownUUID = "00000000-0000-4000-8000-000000000000"
 func newIntegrationService(tx pgx.Tx) *Service {
 	repo := &consultationsrepository.Repository{BaseRepository: repository.BaseRepository{DB: tx}}
 
-	return New(Repos{SlotRepo: repo, BriefRepo: repo, BookingRepo: repo, ActionRepo: &mockActionRepo{}},
+	activity := &activityrepository.Repository{BaseRepository: repository.BaseRepository{DB: tx}}
+
+	return New(Repos{SlotRepo: repo, BriefRepo: repo, BookingRepo: repo, ActionRepo: &mockActionRepo{}, ActivityLog: activity},
 		testutil.NoopTransactor{}, testSchedule(), events.NewOutboxWriterWithRunner(tx))
 }
 

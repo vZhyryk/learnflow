@@ -19,9 +19,7 @@ const (
 	attemptsCount = 3
 
 	getNotificationPreferencesSQL = `
-		SELECT email_on_booking_confirmed, email_on_reminder, email_on_new_content, email_on_support_reply,
-			email_on_consultation_booked, email_on_support_message, email_on_announcement, email_on_failed_job,
-			email_on_booking_rescheduled, email_on_booking_cancelled
+		SELECT email_on_support_reply, email_on_support_message, email_on_announcement
 		FROM notification_preferences
 		WHERE user_id = $1
 	`
@@ -36,49 +34,29 @@ const (
 	deliveryFailed  = "failed"
 )
 
-// notificationPreferences mirrors the email opt-in flags of a notification_preferences row.
+// notificationPreferences mirrors the opt-out email flags of a notification_preferences row; every other
+// email is mandatory and has no flag.
 type notificationPreferences struct {
-	EmailOnBookingConfirmed   bool
-	EmailOnReminder           bool
-	EmailOnNewContent         bool
-	EmailOnSupportReply       bool
-	EmailOnConsultationBooked bool
-	EmailOnSupportMessage     bool
-	EmailOnAnnouncement       bool
-	EmailOnFailedJob          bool
-	EmailOnBookingRescheduled bool
-	EmailOnBookingCancelled   bool
+	EmailOnSupportReply   bool
+	EmailOnSupportMessage bool
+	EmailOnAnnouncement   bool
 }
 
 // defaultNotificationPreferences matches the column defaults: every email is on.
 func defaultNotificationPreferences() *notificationPreferences {
 	return &notificationPreferences{
-		EmailOnBookingConfirmed:   true,
-		EmailOnReminder:           true,
-		EmailOnNewContent:         true,
-		EmailOnSupportReply:       true,
-		EmailOnConsultationBooked: true,
-		EmailOnSupportMessage:     true,
-		EmailOnAnnouncement:       true,
-		EmailOnFailedJob:          true,
-		EmailOnBookingRescheduled: true,
-		EmailOnBookingCancelled:   true,
+		EmailOnSupportReply:   true,
+		EmailOnSupportMessage: true,
+		EmailOnAnnouncement:   true,
 	}
 }
 
 func scanPreferences(row repository.RowScanner) (*notificationPreferences, error) {
 	preferences := &notificationPreferences{}
 	err := row.Scan(
-		&preferences.EmailOnBookingConfirmed,
-		&preferences.EmailOnReminder,
-		&preferences.EmailOnNewContent,
 		&preferences.EmailOnSupportReply,
-		&preferences.EmailOnConsultationBooked,
 		&preferences.EmailOnSupportMessage,
 		&preferences.EmailOnAnnouncement,
-		&preferences.EmailOnFailedJob,
-		&preferences.EmailOnBookingRescheduled,
-		&preferences.EmailOnBookingCancelled,
 	)
 	if err != nil {
 		return nil, err
@@ -95,8 +73,10 @@ type Config[T requiredFielder] struct {
 	Schema          string
 	SchemaFields    []SchemaField[T]
 
-	// NotificationKind turns on the notification flow: the recipient's PrefField opt-in is checked before
-	// sending and every outcome is recorded in notifications. Empty for account emails, which always go out.
+	// NotificationKind turns on the notification flow: every outcome is recorded in notifications. Empty for
+	// account emails, which are not recorded.
+	// PrefField is set only for opt-out emails: the recipient's flag is checked before sending and a refusal is
+	// recorded as skipped. Nil means the email is mandatory and always goes out.
 	NotificationKind string
 	RecipientID      func(p T) string
 	PrefField        func(*notificationPreferences) bool
@@ -153,6 +133,11 @@ func NewEmailWorker[T requiredFielder](
 // notificationKind returns the notifications.kind this worker records, or "" when it records nothing.
 func (w *EmailWorker[T]) notificationKind() string {
 	return w.cfg.NotificationKind
+}
+
+// optOut reports whether the recipient can turn this email off, i.e. whether a preference flag is checked before sending.
+func (w *EmailWorker[T]) optOut() bool {
+	return w.cfg.PrefField != nil
 }
 
 // meta returns the Redis list key the worker consumes and its unique config name.

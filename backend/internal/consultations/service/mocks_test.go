@@ -2,6 +2,7 @@ package consultationservice
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	auditdomain "learnflow_backend/internal/audit/domain"
@@ -114,6 +115,26 @@ func (m *mockActionRepo) CreateAdminAction(ctx context.Context, action *auditdom
 	}
 
 	return m.createAdminAction(ctx, action)
+}
+
+type activityCall struct {
+	userID       *string
+	eventType    string
+	resourceType string
+	resourceID   string
+	metadata     json.RawMessage
+}
+
+// mockActivity records every InsertLog call; err, when set, makes each call fail.
+type mockActivity struct {
+	calls []activityCall
+	err   error
+}
+
+func (m *mockActivity) InsertLog(_ context.Context, userID *string, eventType, resourceType, resourceID string, metadata json.RawMessage) error {
+	m.calls = append(m.calls, activityCall{userID, eventType, resourceType, resourceID, metadata})
+
+	return m.err
 }
 
 type mockBriefRepo struct {
@@ -281,14 +302,15 @@ func newTestBookingService(slotRepo *mockSlotRepo, briefRepo *mockBriefRepo, boo
 }
 
 type testRepos struct {
-	slot    *mockSlotRepo
-	brief   *mockBriefRepo
-	booking *mockBookingRepo
-	action  *mockActionRepo
+	slot     *mockSlotRepo
+	brief    *mockBriefRepo
+	booking  *mockBookingRepo
+	action   *mockActionRepo
+	activity *mockActivity
 }
 
 func newTestBookingServiceWithOutbox(repos testRepos, outbox *events.OutboxWriter) *Service {
-	slotRepo, briefRepo, bookingRepo, actionRepo := repos.slot, repos.brief, repos.booking, repos.action
+	slotRepo, briefRepo, bookingRepo, actionRepo, activity := repos.slot, repos.brief, repos.booking, repos.action, repos.activity
 	if slotRepo == nil {
 		slotRepo = &mockSlotRepo{}
 	}
@@ -301,8 +323,11 @@ func newTestBookingServiceWithOutbox(repos testRepos, outbox *events.OutboxWrite
 	if actionRepo == nil {
 		actionRepo = &mockActionRepo{}
 	}
+	if activity == nil {
+		activity = &mockActivity{}
+	}
 
-	return New(Repos{SlotRepo: slotRepo, BriefRepo: briefRepo, BookingRepo: bookingRepo, ActionRepo: actionRepo}, testutil.NoopTransactor{}, testSchedule(), outbox)
+	return New(Repos{SlotRepo: slotRepo, BriefRepo: briefRepo, BookingRepo: bookingRepo, ActionRepo: actionRepo, ActivityLog: activity}, testutil.NoopTransactor{}, testSchedule(), outbox)
 }
 
 func testSchedule() consultationsdomain.SlotSchedule {

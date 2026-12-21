@@ -636,16 +636,9 @@ CREATE INDEX idx_expenses_content_item_id ON expenses(content_item_id) WHERE con
 
 CREATE TABLE notification_preferences (
     user_id                      uuid        PRIMARY KEY REFERENCES users(id) ON DELETE RESTRICT,
-    email_on_booking_confirmed   boolean     NOT NULL DEFAULT true,
-    email_on_reminder            boolean     NOT NULL DEFAULT true,
-    email_on_new_content         boolean     NOT NULL DEFAULT true,
     email_on_support_reply       boolean     NOT NULL DEFAULT true,
-    email_on_consultation_booked boolean     NOT NULL DEFAULT true,
     email_on_support_message     boolean     NOT NULL DEFAULT true,
     email_on_announcement        boolean     NOT NULL DEFAULT true,
-    email_on_failed_job          boolean     NOT NULL DEFAULT true,
-    email_on_booking_rescheduled boolean     NOT NULL DEFAULT true,
-    email_on_booking_cancelled   boolean     NOT NULL DEFAULT true,
     created_at                   timestamptz NOT NULL DEFAULT now(),
     updated_at                   timestamptz NOT NULL DEFAULT now()
 );
@@ -657,7 +650,7 @@ CREATE TABLE notification_preferences (
 CREATE TABLE notifications (
     id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'booking_confirmed', 'payment_confirmed', 'refund_processed', 'reminder', 'admin_message', 'new_content', 'consultation_booked_admin', 'support_message_admin', 're_engagement', 'failed_job_alert', 'announcement_sent', 'booking_rescheduled', 'booking_cancelled')),
+    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'consultation_booked_admin', 'booking_rescheduled', 'booking_cancelled', 'reminder', 'failed_job_alert', 'support_message_admin', 'payment_confirmed', 'refund_processed')),
     channel         text        NOT NULL CONSTRAINT notifications_channel_check         CHECK (channel IN ('email', 'in_app')),
     title           text,
     body            text,
@@ -728,8 +721,8 @@ CREATE UNIQUE INDEX idx_announcement_email_deliveries_user_id_announcement_id_un
 CREATE TABLE activity_log (
     id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         uuid        REFERENCES users(id) ON DELETE RESTRICT,
-    event_type      text        NOT NULL,
-    resource_type   text        NOT NULL,
+    event_type      text        NOT NULL CONSTRAINT activity_log_event_type_check    CHECK (event_type IN ('create', 'cancel', 'complete', 'update')),
+    resource_type   text        NOT NULL CONSTRAINT activity_log_resource_type_check CHECK (resource_type IN ('booking', 'payment', 'article', 'content', 'course')),
     resource_id     uuid        NOT NULL,
     metadata_json   jsonb,
     created_at      timestamptz NOT NULL DEFAULT now()

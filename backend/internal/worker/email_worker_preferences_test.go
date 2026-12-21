@@ -40,16 +40,9 @@ func TestEmailWorkerGetPreferences(t *testing.T) {
 			So(err, ShouldBeNil)
 			So(gotArgs, ShouldResemble, []any{"user-1"})
 			So(got, ShouldResemble, &notificationPreferences{
-				EmailOnBookingConfirmed:   true,
-				EmailOnReminder:           false,
-				EmailOnNewContent:         true,
-				EmailOnSupportReply:       false,
-				EmailOnConsultationBooked: true,
-				EmailOnSupportMessage:     false,
-				EmailOnAnnouncement:       true,
-				EmailOnFailedJob:          false,
-				EmailOnBookingRescheduled: true,
-				EmailOnBookingCancelled:   false,
+				EmailOnSupportReply:   true,
+				EmailOnSupportMessage: false,
+				EmailOnAnnouncement:   true,
 			})
 		})
 
@@ -61,7 +54,7 @@ func TestEmailWorkerGetPreferences(t *testing.T) {
 
 			So(err, ShouldBeNil)
 			So(got, ShouldResemble, defaultNotificationPreferences())
-			So(got.EmailOnFailedJob, ShouldBeTrue)
+			So(got.EmailOnAnnouncement, ShouldBeTrue)
 		})
 
 		Convey("Any other database error is wrapped with the event type", func() {
