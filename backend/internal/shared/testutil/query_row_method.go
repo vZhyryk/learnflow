@@ -10,12 +10,9 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-// TestQueryRowMethod covers the shared shape of single-row repository methods (insert ... returning, get by id):
-// QueryRow, scan into *T, map pgx.ErrNoRows to notFoundErr, wrap any other error. It also asserts the SQL
-// receives wantArgs, which a mock cannot otherwise check. Pass a nil notFoundErr when the method has no
-// not-found case (inserts).
-//
-// scan returns the fake row scan that fills a *T; bind returns the bound method to exercise.
+// TestQueryRowMethod covers single-row repository methods (insert ... returning, get by id): QueryRow, scan into *T,
+// pgx.ErrNoRows mapped to notFoundErr (nil when there is no not-found case), other errors wrapped, and the SQL receiving
+// wantArgs. scan returns the fake row scan that fills a *T; bind returns the bound method to exercise.
 func TestQueryRowMethod[T any](
 	t *testing.T,
 	methodName string,

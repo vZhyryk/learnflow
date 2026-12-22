@@ -18,11 +18,8 @@ func getValidList(_ context.Context, _ pagination.Params) ([]*coursedomain.Cours
 	return []*coursedomain.Course{{ID: "1"}, {ID: "2"}, {ID: "3"}, {ID: "4"}}, 4, nil
 }
 
-// testGetAllCoursesByType covers the shared shape of GetAllCourses for a given status:
-// wire the one mock field the service dispatches to for that status, then assert the
-// error and success paths. Shared here instead of writing the same four Convey blocks
-// four times over (mirrors testExecCourseMethod/testCourseListMethod in the repository
-// layer's own test file).
+// testGetAllCoursesByType covers GetAllCourses for one status: wire the mock field the service dispatches to for it,
+// then assert the error and success paths (the same helper shape exists in the repository layer's tests).
 func testGetAllCoursesByType(t *testing.T, scenario string, status coursedomain.CourseStatus, wireMock func(*mockCourseRepoRepo, func(context.Context, pagination.Params) ([]*coursedomain.Course, int, error))) {
 	Convey("GetAllCourses Course", t, func() {
 		Convey(scenario+" - error", func() {

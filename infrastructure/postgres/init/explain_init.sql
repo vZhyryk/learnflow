@@ -1083,6 +1083,38 @@ CREATE INDEX idx_consultation_bookings_user_id_status ON consultation_bookings(u
 CREATE INDEX idx_consultation_bookings_scheduled_at
     ON consultation_bookings(scheduled_at) WHERE scheduled_at IS NOT NULL;
 
+-- [booking_reminders]: added in migration 000023 — the reminders of NOTI-05. A booking create or reschedule plans
+-- up to 2 reminders (24 h and 3 h before) for each of the 2 recipients; the reminder poller publishes the due ones.
+-- Pending rows of a booking are deleted on cancel and replaced on reschedule, sent/failed rows stay as history.
+CREATE TABLE booking_reminders (
+    id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
+    booking_id      uuid        NOT NULL REFERENCES consultation_bookings(id) ON DELETE RESTRICT,
+
+    -- [recipient_id + recipient_role]: planned with the row, so the poller needs no role lookup; the role picks the
+    -- event type and the template (client or consultant wording).
+    recipient_id    uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    recipient_role  text        NOT NULL CONSTRAINT booking_reminders_recipient_role_check CHECK (recipient_role IN ('client', 'consultant')),
+    hours_before    integer     NOT NULL CONSTRAINT booking_reminders_hours_before_check CHECK (hours_before > 0),
+
+    -- [remind_at / send_until]: the reminder is sent from remind_at on and dropped after send_until, so a worker that was
+    -- down still sends a late reminder, but not one that no longer makes sense.
+    remind_at       timestamptz NOT NULL,
+    send_until      timestamptz NOT NULL,
+    status          text        NOT NULL DEFAULT 'pending' CONSTRAINT booking_reminders_status_check CHECK (status IN ('pending', 'sent', 'failed')),
+    attempt_count   integer     NOT NULL DEFAULT 0 CONSTRAINT booking_reminders_attempt_count_check CHECK (attempt_count >= 0),
+    last_error      text,
+    created_at      timestamptz NOT NULL DEFAULT now(),
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+
+    -- [unique_reminder]: planning the same reminder twice (or back to an already sent time) is a no-op via ON CONFLICT.
+    CONSTRAINT booking_reminders_unique_reminder UNIQUE (booking_id, recipient_role, hours_before, remind_at),
+    CONSTRAINT booking_reminders_send_until_after_remind_at CHECK (send_until > remind_at)
+);
+
+-- [remind_at index]: the poller reads the due pending rows ordered by remind_at; the partial index skips sent/failed history.
+CREATE INDEX idx_booking_reminders_remind_at_pending
+    ON booking_reminders(remind_at) WHERE status = 'pending';
+
 -- ---------------------------------------------------------------------------
 -- 14. CONSULTATION OUTCOMES
 -- ---------------------------------------------------------------------------

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"learnflow_backend/internal/events"
+	"strconv"
 )
 
 // NewBookingCreatedAdmin returns an EmailWorker that tells the consultant a client booked a consultation with them.
@@ -131,6 +132,44 @@ func NewBookingRescheduleUser(deps EmailDeps) *EmailWorker[events.BookingResched
 			{Name: "old_start", Value: func(p events.BookingRescheduleUserPayload, _ string) string { return p.OldStart }},
 			{Name: "new_start", Value: func(p events.BookingRescheduleUserPayload, _ string) string { return p.NewStart }},
 			{Name: "duration", Value: func(p events.BookingRescheduleUserPayload, _ string) string { return p.Duration }},
+		},
+	})
+}
+
+// NewBookingReminderUser returns an EmailWorker that reminds the client of an upcoming consultation.
+func NewBookingReminderUser(deps EmailDeps) *EmailWorker[events.BookingReminderPayload] {
+	return NewEmailWorker(deps, Config[events.BookingReminderPayload]{
+		EventType:        string(events.EventBookingUserReminder),
+		AggregationType:  string(events.AggregationTypeBooking),
+		Name:             "email_booking_reminder_user",
+		NotificationKind: "reminder",
+		RecipientID:      func(p events.BookingReminderPayload) string { return p.RecipientID },
+		Schema:           "email_booking_reminder_user.html",
+		SchemaFields: []SchemaField[events.BookingReminderPayload]{
+			{Name: "name", Value: func(p events.BookingReminderPayload, _ string) string { return p.ClientName }},
+			{Name: "consultant_name", Value: func(p events.BookingReminderPayload, _ string) string { return p.ConsultantName }},
+			{Name: "start", Value: func(p events.BookingReminderPayload, _ string) string { return p.Start }},
+			{Name: "duration", Value: func(p events.BookingReminderPayload, _ string) string { return p.Duration }},
+			{Name: "hours", Value: func(p events.BookingReminderPayload, _ string) string { return strconv.Itoa(p.HoursBefore) }},
+		},
+	})
+}
+
+// NewBookingReminderAdmin returns an EmailWorker that reminds the consultant of an upcoming consultation.
+func NewBookingReminderAdmin(deps EmailDeps) *EmailWorker[events.BookingReminderPayload] {
+	return NewEmailWorker(deps, Config[events.BookingReminderPayload]{
+		EventType:        string(events.EventBookingAdminReminder),
+		AggregationType:  string(events.AggregationTypeBooking),
+		Name:             "email_booking_reminder_admin",
+		NotificationKind: "reminder",
+		RecipientID:      func(p events.BookingReminderPayload) string { return p.RecipientID },
+		Schema:           "email_booking_reminder_admin.html",
+		SchemaFields: []SchemaField[events.BookingReminderPayload]{
+			{Name: "name", Value: func(p events.BookingReminderPayload, _ string) string { return p.ConsultantName }},
+			{Name: "client_name", Value: func(p events.BookingReminderPayload, _ string) string { return p.ClientName }},
+			{Name: "start", Value: func(p events.BookingReminderPayload, _ string) string { return p.Start }},
+			{Name: "duration", Value: func(p events.BookingReminderPayload, _ string) string { return p.Duration }},
+			{Name: "hours", Value: func(p events.BookingReminderPayload, _ string) string { return strconv.Itoa(p.HoursBefore) }},
 		},
 	})
 }

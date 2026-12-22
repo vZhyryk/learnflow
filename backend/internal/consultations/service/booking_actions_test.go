@@ -29,10 +29,19 @@ type actionFixture struct {
 	users                        map[string]*consultationsdomain.User
 	emits                        [][]any
 	repos                        testRepos
+	replaced                     *reminderCall
+	cancelledReminders           []string
+	reminderErr                  error
 
 	getBookingErr, bookingActionErr, freeErr, auditErr error
 	scheduleErr, updateBriefErr, updateBookingErr      error
 	getSlotErr                                         error
+}
+
+// reminderCall is one recorded ReplaceReminders call.
+type reminderCall struct {
+	bookingID, clientID, consultantID string
+	plans                             []consultationsdomain.ReminderPlan
 }
 
 func newActionFixture() *actionFixture {
@@ -86,6 +95,14 @@ func newActionFixture() *actionFixture {
 		updateBookingSlot: func(context.Context, string, string, time.Time) error {
 			f.calls = append(f.calls, "update_booking")
 			return f.updateBookingErr
+		},
+		replaceReminders: func(_ context.Context, bookingID, clientID, consultantID string, plans []consultationsdomain.ReminderPlan) error {
+			f.replaced = &reminderCall{bookingID, clientID, consultantID, plans}
+			return f.reminderErr
+		},
+		cancelReminders: func(_ context.Context, bookingID string) error {
+			f.cancelledReminders = append(f.cancelledReminders, bookingID)
+			return f.reminderErr
 		},
 	}
 	slots := f.slotRepo()

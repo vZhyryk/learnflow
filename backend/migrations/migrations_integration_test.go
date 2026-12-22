@@ -24,11 +24,8 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-// newThrowawayDatabase creates a uniquely-named database on the same Postgres instance
-// as the shared integration test DB, and returns a DSN pointing at it plus a cleanup
-// func that drops it. Migrations up/down cycles run destructively (they create and drop
-// every table in the schema); running them against the shared learnflow_test database
-// would corrupt state for every other integration test in the suite.
+// newThrowawayDatabase creates a uniquely named database next to the shared test DB and returns its DSN plus a cleanup
+// that drops it. The up/down cycles create and drop every table, so they must not run on the shared database.
 func newThrowawayDatabase(t *testing.T) (dsn string, cleanup func()) {
 	t.Helper()
 

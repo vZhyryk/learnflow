@@ -114,6 +114,25 @@ func NewAnnouncementCleanUpWorker(queryRunner db.QueryRunner, jsonLogger *logger
 	return NewCleanupWorker[AnnouncementCleanUpWorker](queryRunner, jsonLogger, pollInterval, queryDeleteAnnouncementDeliveries, "AnnouncementCleanupWorker")
 }
 
+// queryDeleteBookingReminders drops reminders a week after their send_until: sent ones are history, pending ones belong
+// to a booking that was never confirmed in time.
+var queryDeleteBookingReminders = fmt.Sprintf(`
+	DELETE FROM booking_reminders
+	WHERE id IN (
+		SELECT id FROM booking_reminders
+		WHERE send_until < now() - interval '7 days'
+		LIMIT %d
+	)
+`, cleanupBatchSize)
+
+// BookingReminderCleanupWorker is a phantom type parameterizing CleanupWorker[T] for booking_reminders.
+type BookingReminderCleanupWorker string
+
+// NewBookingReminderCleanupWorker returns a CleanupWorker that deletes booking_reminders a week past their send_until.
+func NewBookingReminderCleanupWorker(queryRunner db.QueryRunner, jsonLogger *logger.Logger, pollInterval time.Duration) *CleanupWorker[BookingReminderCleanupWorker] {
+	return NewCleanupWorker[BookingReminderCleanupWorker](queryRunner, jsonLogger, pollInterval, queryDeleteBookingReminders, "BookingReminderCleanupWorker")
+}
+
 // sessionRetention keeps expired/revoked sessions long enough for refresh-token reuse detection
 // (previous_refresh_hash lookups) and support questions before they are deleted.
 const sessionRetention = "30 days"

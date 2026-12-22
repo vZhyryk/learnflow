@@ -229,6 +229,41 @@ func TestRenderEmailBookingCreatedTemplate(t *testing.T) {
 	})
 }
 
+func TestRenderEmailBookingReminderTemplates(t *testing.T) {
+	Convey("booking reminder email templates", t, func() {
+		data := map[string]any{
+			"name":            "Bob",
+			"client_name":     "Bob Kowalski",
+			"consultant_name": "Anna Nowak",
+			"start":           "2031-05-01 09:00 (Europe/Warsaw)",
+			"duration":        "01:00",
+			"hours":           "24",
+		}
+		cases := []struct {
+			file, subject, other string
+		}{
+			{"email_booking_reminder_user.html", "Reminder: your consultation starts in 24 hours", "Anna Nowak"},
+			{"email_booking_reminder_admin.html", "Reminder: consultation with Bob Kowalski in 24 hours", "Bob Kowalski"},
+		}
+
+		for _, c := range cases {
+			Convey(c.file+" renders the subject, the hours, the time, the duration and the other party", func() {
+				subject, plainBody, htmlBody, err := renderEmail(c.file, data)
+
+				So(err, ShouldBeNil)
+				So(subject, ShouldContainSubstring, c.subject)
+				for _, body := range []string{plainBody, htmlBody} {
+					So(body, ShouldContainSubstring, "starts in 24 hours")
+					So(body, ShouldContainSubstring, "2031-05-01 09:00 (Europe/Warsaw)")
+					So(body, ShouldContainSubstring, "01:00")
+					So(body, ShouldContainSubstring, c.other)
+					So(body, ShouldNotContainSubstring, "booked")
+				}
+			})
+		}
+	})
+}
+
 func TestRenderEmailBookingCreatedUserAndCancelledTemplates(t *testing.T) {
 	Convey("booking created (client) and cancelled email templates", t, func() {
 		data := map[string]any{

@@ -28,6 +28,8 @@ type bookingFixture struct {
 	createBookErr  error
 	users          map[string]*consultationsdomain.User
 	emits          [][]any
+	reminders      *reminderCall
+	reminderErr    error
 }
 
 func newBookingFixture() *bookingFixture {
@@ -82,6 +84,10 @@ func newBookingFixture() *bookingFixture {
 				return nil, f.createBookErr
 			}
 			return &consultationsdomain.Booking{ID: bookingID, UserID: booking.UserID}, nil
+		},
+		replaceReminders: func(_ context.Context, bookingID, clientID, consultantID string, plans []consultationsdomain.ReminderPlan) error {
+			f.reminders = &reminderCall{bookingID, clientID, consultantID, plans}
+			return f.reminderErr
 		},
 	}
 	f.svc = newTestBookingServiceWithOutbox(testRepos{slot: slots, brief: briefs, booking: bookings, action: &mockActionRepo{}}, testutil.NewRecordingOutbox(&f.emits))

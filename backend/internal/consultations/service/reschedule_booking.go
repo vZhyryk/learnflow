@@ -55,6 +55,10 @@ func (s *Service) RescheduleBooking(ctx context.Context, req consultationsdomain
 			return fmt.Errorf("service.RescheduleBooking: %w", err)
 		}
 
+		if err = s.planReminders(ctx, booking.ID, booking.UserID, consultant.ID, startsAt); err != nil {
+			return fmt.Errorf("service.RescheduleBooking: %w", err)
+		}
+
 		err = s.recordActivity(ctx, booking.UserID, activitydomain.EventTypeUpdate, booking.ID)
 		if err != nil {
 			return fmt.Errorf("service.RescheduleBooking: activity log: %w", err)

@@ -294,4 +294,17 @@ const (
 		updated_at = now()
 		WHERE id = $1
 	`
+
+	deletePendingRemindersSQL = `
+		DELETE FROM booking_reminders
+		WHERE booking_id = $1 AND status = 'pending'
+	`
+
+	insertRemindersSQL = `
+		INSERT INTO booking_reminders (booking_id, recipient_id, recipient_role, hours_before, remind_at, send_until)
+		SELECT $1, r.recipient_id, r.role, p.hours_before, p.remind_at, p.send_until
+		FROM unnest($2::uuid[], $3::text[]) AS r(recipient_id, role)
+		CROSS JOIN unnest($4::int[], $5::timestamptz[], $6::timestamptz[]) AS p(hours_before, remind_at, send_until)
+		ON CONFLICT ON CONSTRAINT booking_reminders_unique_reminder DO NOTHING
+	`
 )

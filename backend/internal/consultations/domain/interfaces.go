@@ -85,4 +85,8 @@ type BookingRepository interface {
 	GetBookingByIDByAdmin(ctx context.Context, id, adminID string) (*Booking, error)
 	GetBookingByBriefID(ctx context.Context, briefID string) (*Booking, error)
 	SetNoShowBooking(ctx context.Context, id, adminID string) error
+	// ReplaceReminders drops the booking's pending reminders and plans the given ones for the client and the consultant.
+	ReplaceReminders(ctx context.Context, bookingID, clientID, consultantID string, plans []ReminderPlan) error
+	// CancelReminders drops the booking's pending reminders.
+	CancelReminders(ctx context.Context, bookingID string) error
 }

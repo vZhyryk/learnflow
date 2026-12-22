@@ -78,10 +78,12 @@ func main() {
 		worker.NewOutboxPoller(dbInstance, app.Publisher, app.Logger, transactor),
 		worker.NewDLQRetryWorker(dbInstance, app.Publisher, app.Logger, transactor),
 		worker.NewAnnouncementDeliveryPoller(dbInstance, app.Publisher, app.Logger, transactor),
+		worker.NewBookingReminderPoller(dbInstance, app.Publisher, app.Logger, transactor, slotSchedule.Location),
 		worker.NewOutboxCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewAnnouncementCleanUpWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewSessionCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewNotificationCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
+		worker.NewBookingReminderCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewAnnouncementFanOutWorker(dbInstance, redisClient.Raw(), app.Logger, adminRepo, contentRepo, courseRepo, articleRepo),
 		worker.NewGenerateSlotsWorker(app.Logger, slotGenerationInterval, consultationSvc),
 	}, worker.NewEmailWorkers(worker.EmailDeps{QueryRunner: dbInstance, Redis: redisClient.Raw(), Logger: app.Logger, Mailer: app.Mailer, BaseURL: baseURL})...)

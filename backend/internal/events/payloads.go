@@ -3,6 +3,7 @@ package events
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"time"
 )
 
@@ -316,6 +317,49 @@ func (p BookingRescheduleUserPayload) RequiredFields() []Field {
 		{Name: "OldStart", IsValid: func() bool { return p.OldStart != "" }},
 		{Name: "NewStart", IsValid: func() bool { return p.NewStart != "" }},
 		{Name: "Duration", IsValid: func() bool { return p.Duration != "" }},
+	}
+}
+
+// BookingReminderPayload reminds one party of a confirmed consultation HoursBefore hours ahead.
+// The recipient's own name is the first name; the other party's is the full name.
+type BookingReminderPayload struct {
+	RecipientID    string `json:"recipient_id"`
+	BookingID      string `json:"booking_id"`
+	ConsultantName string `json:"consultant_name"`
+	ClientName     string `json:"client_name"`
+	Start          string `json:"start"`
+	Duration       string `json:"duration"`
+	HoursBefore    int    `json:"hours_before"`
+	Email          string `json:"email"`
+}
+
+// GetIdempotencyKey returns the fields that identify a unique reminder: Start changes when the booking is moved, so the
+// reminders of the new time are not dropped as duplicates of the old ones.
+func (p BookingReminderPayload) GetIdempotencyKey() []string {
+	return []string{p.BookingID, p.RecipientID, strconv.Itoa(p.HoursBefore), p.Start}
+}
+
+// GetEmail returns the recipient address.
+func (p BookingReminderPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingReminderPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p BookingReminderPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "BookingID", IsValid: func() bool { return p.BookingID != "" }},
+		{Name: "ConsultantName", IsValid: func() bool { return p.ConsultantName != "" }},
+		{Name: "ClientName", IsValid: func() bool { return p.ClientName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "Start", IsValid: func() bool { return p.Start != "" }},
+		{Name: "Duration", IsValid: func() bool { return p.Duration != "" }},
+		{Name: "HoursBefore", IsValid: func() bool { return p.HoursBefore > 0 }},
 	}
 }
 

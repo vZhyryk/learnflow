@@ -199,6 +199,8 @@ type mockBookingRepo struct {
 	getBookingByIDByUser  func(ctx context.Context, id, userID string) (*consultationsdomain.Booking, error)
 	getBookingByIDByAdmin func(ctx context.Context, id, adminID string) (*consultationsdomain.Booking, error)
 	getBookingByBriefID   func(ctx context.Context, briefID string) (*consultationsdomain.Booking, error)
+	replaceReminders      func(ctx context.Context, bookingID, clientID, consultantID string, plans []consultationsdomain.ReminderPlan) error
+	cancelReminders       func(ctx context.Context, bookingID string) error
 }
 
 func (m *mockBookingRepo) CreateBooking(ctx context.Context, booking *consultationsdomain.Booking) (*consultationsdomain.Booking, error) {
@@ -320,6 +322,12 @@ func newTestBookingServiceWithOutbox(repos testRepos, outbox *events.OutboxWrite
 	if bookingRepo == nil {
 		bookingRepo = &mockBookingRepo{}
 	}
+	if bookingRepo.replaceReminders == nil {
+		bookingRepo.replaceReminders = func(context.Context, string, string, string, []consultationsdomain.ReminderPlan) error { return nil }
+	}
+	if bookingRepo.cancelReminders == nil {
+		bookingRepo.cancelReminders = func(context.Context, string) error { return nil }
+	}
 	if actionRepo == nil {
 		actionRepo = &mockActionRepo{}
 	}
@@ -353,4 +361,20 @@ func (m *mockBookingRepo) SetNoShowBooking(ctx context.Context, id, handledBy st
 	}
 
 	return m.setNoShowBooking(ctx, id, handledBy)
+}
+
+func (m *mockBookingRepo) ReplaceReminders(ctx context.Context, bookingID, clientID, consultantID string, plans []consultationsdomain.ReminderPlan) error {
+	if m.replaceReminders == nil {
+		panic("mockBookingRepo.ReplaceReminders: not set")
+	}
+
+	return m.replaceReminders(ctx, bookingID, clientID, consultantID, plans)
+}
+
+func (m *mockBookingRepo) CancelReminders(ctx context.Context, bookingID string) error {
+	if m.cancelReminders == nil {
+		panic("mockBookingRepo.CancelReminders: not set")
+	}
+
+	return m.cancelReminders(ctx, bookingID)
 }

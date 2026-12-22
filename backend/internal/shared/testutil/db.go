@@ -15,10 +15,9 @@ import (
 	"learnflow_backend/internal/infrastructure/db"
 )
 
-// NewTestPool opens a pgxpool.Pool against the integration test database (DB_* env
-// vars, see docker-compose.tests.yml) and registers pool.Close via t.Cleanup. Fixtures
-// built on this pool commit real rows (unlike WithTestTx), so it refuses to run against
-// a DB_NAME that doesn't look like a test database.
+// NewTestPool opens a pool against the integration test database (DB_* env vars, see docker-compose.tests.yml) and
+// closes it via t.Cleanup. Its fixtures commit real rows (unlike WithTestTx), so it refuses a DB_NAME that does not
+// look like a test database.
 func NewTestPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 

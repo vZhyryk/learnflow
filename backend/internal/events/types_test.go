@@ -26,6 +26,8 @@ func TestIsKnownEventType(t *testing.T) {
 			So(IsKnownEventType(EventBookingUserCreated), ShouldBeTrue)
 			So(IsKnownEventType(EventBookingAdminCancelled), ShouldBeTrue)
 			So(IsKnownEventType(EventBookingUserCancelled), ShouldBeTrue)
+			So(IsKnownEventType(EventBookingAdminReminder), ShouldBeTrue)
+			So(IsKnownEventType(EventBookingUserReminder), ShouldBeTrue)
 			So(IsKnownEventType(EventPaymentCompleted), ShouldBeTrue)
 			So(IsKnownEventType(EventRegistrationAttemptOnExistingEmail), ShouldBeTrue)
 		})
@@ -133,6 +135,58 @@ func TestRescheduleIdempotencyKeys(t *testing.T) {
 
 		Convey("The same reschedule keeps the same key, so a replay is still deduplicated", func() {
 			So(keys("2031-05-01T10:00:00Z"), ShouldResemble, first)
+		})
+	})
+}
+
+func validReminderPayload() BookingReminderPayload {
+	return BookingReminderPayload{
+		RecipientID: "u-1", BookingID: "b-1", ConsultantName: "Anna", ClientName: "Bob", Start: "2031-05-01 10:00 (Europe/Warsaw)",
+		Duration: "01:00", HoursBefore: 24, Email: "bob@example.com",
+	}
+}
+
+func TestBookingReminderIdempotencyKey(t *testing.T) {
+	Convey("Given a booking reminder", t, func() {
+		base := validReminderPayload()
+		key := base.GetIdempotencyKey()
+
+		Convey("Each reminder of a booking, recipient and start time gets its own key", func() {
+			for _, change := range []func(*BookingReminderPayload){
+				func(p *BookingReminderPayload) { p.HoursBefore = 3 },
+				func(p *BookingReminderPayload) { p.RecipientID = "u-2" },
+				func(p *BookingReminderPayload) { p.Start = "2031-05-02 10:00 (Europe/Warsaw)" },
+			} {
+				p := base
+				change(&p)
+
+				So(p.GetIdempotencyKey(), ShouldNotResemble, key)
+			}
+		})
+
+		Convey("The same reminder keeps its key, so a replay is still deduplicated", func() {
+			So(validReminderPayload().GetIdempotencyKey(), ShouldResemble, key)
+		})
+	})
+}
+
+func TestBookingReminderPayloadFields(t *testing.T) {
+	Convey("Given a booking reminder", t, func() {
+		Convey("A complete payload has no missing required field", func() {
+			for _, field := range validReminderPayload().RequiredFields() {
+				So(field.IsValid(), ShouldBeTrue)
+			}
+		})
+
+		Convey("An empty payload misses every required field", func() {
+			for _, field := range (BookingReminderPayload{}).RequiredFields() {
+				So(field.IsValid(), ShouldBeFalse)
+			}
+		})
+
+		Convey("The notification keeps only the booking id", func() {
+			So(validReminderPayload().NotificationData(), ShouldResemble, map[string]any{"booking_id": "b-1"})
+			So(validReminderPayload().GetEmail(), ShouldEqual, "bob@example.com")
 		})
 	})
 }

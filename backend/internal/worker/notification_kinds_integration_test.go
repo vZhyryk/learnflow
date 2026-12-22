@@ -50,8 +50,9 @@ func TestEmailWorkersNotificationKinds_Integration(t *testing.T) {
 	Convey("Given every email worker registered in NewEmailWorkers", t, func() {
 		kinds := registeredNotificationKinds(t)
 
-		Convey("Seven workers record a notification, including all four booking kinds", func() {
-			So(kinds, ShouldHaveLength, 7)
+		Convey("Nine workers record a notification, including all four booking kinds and the reminder", func() {
+			So(kinds, ShouldHaveLength, 9)
+			So(kinds, ShouldContain, "reminder")
 			So(kinds, ShouldContain, "consultation_booked_admin")
 			So(kinds, ShouldContain, "booking_created")
 			So(kinds, ShouldContain, "booking_rescheduled")

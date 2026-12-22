@@ -76,11 +76,8 @@ func TestLoginUserLookup(t *testing.T) {
 	})
 }
 
-// TestLoginConstantTimeUserEnumeration is a regression test for the timing-attack
-// mitigation documented on Login/loginGetUser: when the email does not exist, a dummy
-// bcrypt comparison must still run so the response time matches the "wrong password"
-// path. It spies on the service's compareHash field to assert the
-// dummy comparison actually executes, rather than asserting on wall-clock timing (flaky).
+// TestLoginConstantTimeUserEnumeration checks that a missing email still runs a dummy bcrypt comparison, so the response
+// matches the "wrong password" path. It spies on the compareHash field instead of timing the call, which would be flaky.
 func TestLoginConstantTimeUserEnumeration(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		var calls int

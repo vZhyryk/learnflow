@@ -23,5 +23,8 @@ func NewEmailWorkers(deps EmailDeps) []Worker {
 		NewBookingCancelUser(deps),
 		NewBookingCreatedAdmin(deps),
 		NewBookingCreatedUser(deps),
+
+		NewBookingReminderAdmin(deps),
+		NewBookingReminderUser(deps),
 	}
 }

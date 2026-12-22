@@ -16,13 +16,8 @@ const (
 	ExecTestArg = "user-1"
 )
 
-// TestExecMethod covers the shared shape of Publish/Archive/Delete-style repository
-// methods: Exec, map 0 rows affected to notFoundErr, wrap any other error. Per
-// go-testing.md's coverage-per-branch rule and its "consolidate into a shared generic
-// helper" guidance once 2+ packages have a near-identical version.
-//
-// bind receives the MockQueryRunner for the test case and returns the bound repository
-// method to exercise.
+// TestExecMethod covers Publish/Archive/Delete-style repository methods: Exec, 0 rows affected mapped to notFoundErr,
+// other errors wrapped. bind receives the MockQueryRunner for the case and returns the bound method to exercise.
 func TestExecMethod(
 	t *testing.T,
 	methodName string,

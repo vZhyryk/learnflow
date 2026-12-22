@@ -203,11 +203,9 @@ func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adm
 	return nil
 }
 
-// registerHelperRoutes registers the JSON 404 fallback (behind the standard chain, so unknown paths are logged and
-// rate limited) and the unauthenticated health, readiness and metrics endpoints. The probes get panic recovery and
-// request ids but not the request logger, which would log every orchestrator check; /readiness, the only one that
-// touches the database and Redis, also gets its own per-IP limiter. /metrics is expected to be reachable only from
-// the monitoring network.
+// registerHelperRoutes registers the JSON 404 fallback (behind the standard chain) and the health, readiness and metrics
+// endpoints. Probes get panic recovery and request ids but no request logger; /readiness, which hits the database and
+// Redis, also has a per-IP limiter. /metrics is expected to be reachable only from the monitoring network.
 func (route *RouteHandler) registerHelperRoutes(router *http.ServeMux, notFoundChain alice.Chain) {
 	router.Handle("/", notFoundChain.ThenFunc(func(w http.ResponseWriter, r *http.Request) {
 		helpers.LogRespondError(route.App.Logger, r, "not_found_response_write", nil, func() error {

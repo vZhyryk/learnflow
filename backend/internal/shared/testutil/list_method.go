@@ -59,13 +59,9 @@ func listMethodScenarios[T any](
 	})
 }
 
-// TestListMethod covers the shared shape of every GetAll*/List repository method
-// (query -> scan loop -> rows.Err), per go-testing.md's coverage-per-branch rule.
-//
-// bind receives the MockQueryRunner for the test case and returns the bound repository
-// method to exercise. makeFake builds the nth fake item (n distinguishes the two rows in
-// the "returns 2 items" case — e.g. by setting a distinct ID). scanFake simulates
-// rows.Scan populating an item, matching the repository's own scan function.
+// TestListMethod covers the shared shape of every GetAll*/List repository method (query → scan loop → rows.Err).
+// bind receives the MockQueryRunner and returns the bound method; makeFake builds the nth fake item (n tells the two
+// rows apart); scanFake simulates rows.Scan filling an item like the repository's own scan function.
 func TestListMethod[T any](
 	t *testing.T,
 	methodName string,

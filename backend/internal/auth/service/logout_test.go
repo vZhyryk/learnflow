@@ -152,10 +152,8 @@ func TestLogoutRevokesActiveSession(t *testing.T) {
 	})
 }
 
-// logoutBlocklistRequest builds a LogoutRequest with a non-empty JTI and a future
-// access token expiry so it exercises the SetNX blocklist branch in revokeUserSessions.
-// Logout reads JTI/AccessTokenExpiresAt from the request (populated by the HTTP handler
-// from context), not from ctx directly.
+// logoutBlocklistRequest builds a LogoutRequest with a JTI and a future access token expiry, so it reaches the SetNX
+// blocklist branch in revokeUserSessions (the handler fills both from the context, not Logout from ctx).
 func logoutBlocklistRequest() authdomain.LogoutRequest {
 	return authdomain.LogoutRequest{
 		RefreshToken:         "ref",

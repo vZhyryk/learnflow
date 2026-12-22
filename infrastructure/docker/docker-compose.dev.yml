@@ -56,6 +56,8 @@ services:
                 condition: service_healthy
         restart: unless-stopped
         init: true
+        # the worker waits up to 30s for its goroutines after SIGTERM (shutdownTimeout in cmd/worker/main.go); Docker kills at 10s by default
+        stop_grace_period: 40s
         networks:
             - app-network
         deploy:

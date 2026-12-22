@@ -20,6 +20,8 @@ const (
 	EventBookingUserRescheduled             EventType = "booking.user.rescheduled"
 	EventBookingAdminCancelled              EventType = "booking.admin.cancelled"
 	EventBookingUserCancelled               EventType = "booking.user.cancelled"
+	EventBookingAdminReminder               EventType = "booking.admin.reminder"
+	EventBookingUserReminder                EventType = "booking.user.reminder"
 	EventPaymentCompleted                   EventType = "payment.completed"
 	EventAnnouncementApprove                EventType = "announcement.approved"
 	EventRegistrationAttemptOnExistingEmail EventType = "user.existed.register"
@@ -50,6 +52,8 @@ func IsKnownEventType(t EventType) bool {
 		EventAnnouncementDeliver,
 		EventBookingAdminCancelled,
 		EventBookingUserCancelled,
+		EventBookingAdminReminder,
+		EventBookingUserReminder,
 		EventGrantAccess:
 		return true
 	}

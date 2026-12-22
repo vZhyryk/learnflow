@@ -81,6 +81,10 @@ func (s *Service) CreateBooking(ctx context.Context, req consultationsdomain.Cre
 			return fmt.Errorf("service.CreateBooking: %w", err)
 		}
 
+		if err = s.planReminders(ctx, booking.ID, booking.UserID, consultant.ID, startsAt); err != nil {
+			return fmt.Errorf("service.CreateBooking: %w", err)
+		}
+
 		err = s.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCreate, booking.ID)
 		if err != nil {
 			return fmt.Errorf("service.CreateBooking: activity log: %w", err)
@@ -145,6 +149,16 @@ func (s *Service) notifyCreated(ctx context.Context, bookingID string, slot *con
 	return nil
 }
 
+// planReminders replaces the booking's pending reminders with the ones due for a consultation at startsAt, judged from now.
+func (s *Service) planReminders(ctx context.Context, bookingID, clientID, consultantID string, startsAt time.Time) error {
+	plans := consultationsdomain.PlanReminders(time.Now(), startsAt)
+	if err := s.bookingRepo.ReplaceReminders(ctx, bookingID, clientID, consultantID, plans); err != nil {
+		return fmt.Errorf("service.planReminders: %w", err)
+	}
+
+	return nil
+}
+
 // ConfirmBooking confirms a created booking and audits the admin action.
 func (s *Service) ConfirmBooking(ctx context.Context, id, adminID string) error {
 	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
@@ -187,6 +201,10 @@ func (s *Service) CancelBookingByUser(ctx context.Context, id, userID string) er
 			return fmt.Errorf("service.CancelBookingByUser: %w", err)
 		}
 
+		if err = s.bookingRepo.CancelReminders(ctx, booking.ID); err != nil {
+			return fmt.Errorf("service.CancelBookingByUser: %w", err)
+		}
+
 		err = s.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCancel, booking.ID)
 		if err != nil {
 			return fmt.Errorf("service.CancelBookingByUser: activity log: %w", err)
@@ -217,6 +235,10 @@ func (s *Service) CancelBookingByAdmin(ctx context.Context, id, adminID string) 
 		if err = s.notifyCancelled(ctx, booking, slot, cancelledByConsultant); err != nil {
 			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
 		}
+
+		if err = s.bookingRepo.CancelReminders(ctx, booking.ID); err != nil {
+			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
+		}
 		return s.auditBooking(ctx, "CancelBookingByAdmin", auditdomain.ActionCancelBooking, id, adminID, map[string]any{"slotID": slot.ID})
 	})
 }
@@ -245,6 +267,7 @@ func (s *Service) freeBookedSlot(ctx context.Context, slotID, updatedBy string) 
 // notifyCancelled emails the party who did not cancel (the consultant when the client cancelled, the client otherwise),
 // unless that party's account is inactive: a missing email must not block the cancel.
 func (s *Service) notifyCancelled(ctx context.Context, booking *consultationsdomain.Booking, slot *consultationsdomain.Slot, by cancelledBy) error {
+	// Both parties are needed whoever cancelled: one is the recipient, the other is named in the email.
 	client, err := s.slotRepo.GetUserByID(ctx, booking.UserID)
 	if err != nil {
 		return fmt.Errorf("service.notifyCancelled: %w", err)
@@ -255,6 +278,7 @@ func (s *Service) notifyCancelled(ctx context.Context, booking *consultationsdom
 		return fmt.Errorf("service.notifyCancelled: %w", err)
 	}
 
+	// The slot's duration and start time, formatted for the email text.
 	duration, err := loctime.FormatDurationMinutes(slot.DurationMinutes)
 	if err != nil {
 		return fmt.Errorf("service.notifyCancelled: %w", err)
@@ -265,15 +289,20 @@ func (s *Service) notifyCancelled(ctx context.Context, booking *consultationsdom
 		return fmt.Errorf("service.notifyCancelled: %w", err)
 	}
 
+	// Fields shared by both emails; the rest depends on who receives it.
 	payload := events.BookingCancelPayload{BookingID: booking.ID, Start: start, Duration: duration}
+
+	// The client cancelled: the consultant gets the email, addressed by first name, with the client's full name.
 	recipient, eventType := consultant, events.EventBookingAdminCancelled
 	payload.ConsultantName, payload.ClientName = consultant.FirstName, stringsx.FullName(client.FirstName, client.LastName)
 	if by == cancelledByConsultant {
+		// The consultant cancelled: the client gets the email, with the consultant's full name.
 		recipient, eventType = client, events.EventBookingUserCancelled
 		payload.ConsultantName, payload.ClientName = stringsx.FullName(consultant.FirstName, consultant.LastName), client.FirstName
 	}
 	payload.RecipientID, payload.Email = recipient.ID, recipient.Email
 
+	// Written to the outbox in the cancel transaction; emitTo skips an inactive (blocked or deleted) recipient.
 	if err = s.emitTo(ctx, recipient, booking.ID, eventType, payload); err != nil {
 		return fmt.Errorf("service.notifyCancelled: %w", err)
 	}
