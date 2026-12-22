@@ -226,7 +226,7 @@ func TestRunSupervisedReportsEachPanic(t *testing.T) {
 
 		done := make(chan struct{})
 		go func() {
-			RunSupervised(ctx, testutil.NewTestLogger(), alerter, w)
+			RunSupervised(ctx, testutil.NewTestLogger(), Supervision{Alerter: alerter}, w)
 			close(done)
 		}()
 
@@ -251,7 +251,7 @@ func TestRunSupervisedDoesNotReportAPanicDuringShutdown(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		RunSupervised(ctx, testutil.NewTestLogger(), alerter, w)
+		RunSupervised(ctx, testutil.NewTestLogger(), Supervision{Alerter: alerter}, w)
 
 		Convey("No alert is sent", func() {
 			So(alerter.names, ShouldBeEmpty)

@@ -46,6 +46,13 @@ services:
         environment:
             ENV: docker
             GOMEMLIMIT: ${GOMEMLIMIT:-256MiB}
+            # /metrics for Prometheus; reachable inside the compose network only (not published to the host).
+            WORKER_METRICS_ADDR: ":9091"
+            # Every worker holds a Redis connection while it waits in BLPop, so the pool must exceed the number of workers
+            # (one per event type, about 24); the shared REDIS_POOL_SIZE=10 left them queueing for a connection.
+            REDIS_POOL_SIZE: ${WORKER_REDIS_POOL_SIZE:-40}
+        expose:
+            - "9091"
         command: ["air", "-c", ".air.worker.toml"]
         volumes:
             - ../../backend:/app

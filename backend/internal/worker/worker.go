@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/shared/mailer"
 )
 
@@ -59,6 +60,7 @@ func NewDLQ(queryRunner db.QueryRunner, jsonLogger *logger.Logger) *DLQWriter {
 type DLQWriter struct {
 	db         db.QueryRunner
 	jsonLogger *logger.Logger
+	metrics    *metrics.WorkerMetrics
 }
 
 // Write persists failed events to the dead-letter queue.
@@ -80,5 +82,8 @@ func (d *DLQWriter) Write(ctx context.Context, eventName, queueName string, payl
 
 	if _, err = d.db.Exec(ctx, queryInsertDLQ, eventName, queueName, string(data), processErr.Error(), attempts); err != nil {
 		d.jsonLogger.Error(fmt.Errorf("DLQ Write: Exec: %w", err), nil)
+		return
 	}
+
+	d.metrics.DLQWrite(eventName)
 }

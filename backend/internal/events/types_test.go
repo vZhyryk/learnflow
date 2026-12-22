@@ -103,6 +103,28 @@ func TestEveryDeclaredEventTypeIsKnown(t *testing.T) {
 	})
 }
 
+func TestKnownEventTypes(t *testing.T) {
+	Convey("Given the registered event types", t, func() {
+		known := KnownEventTypes()
+
+		Convey("They are unique and every one is known", func() {
+			seen := map[EventType]bool{}
+			for _, eventType := range known {
+				So(seen[eventType], ShouldBeFalse)
+				So(IsKnownEventType(eventType), ShouldBeTrue)
+				seen[eventType] = true
+			}
+		})
+
+		Convey("The returned list is a copy, so a caller cannot change the registry", func() {
+			known[0] = "tampered"
+
+			So(IsKnownEventType("tampered"), ShouldBeFalse)
+			So(KnownEventTypes()[0], ShouldNotEqual, EventType("tampered"))
+		})
+	})
+}
+
 func TestTokenPayloadIdempotencyKeyHidesRawToken(t *testing.T) {
 	Convey("TokenPayload.GetIdempotencyKey", t, func() {
 		p := TokenPayload{UserID: "user-123", RawToken: "super-secret-token"}

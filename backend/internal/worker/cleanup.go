@@ -2,9 +2,11 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"time"
 )
 
@@ -18,6 +20,7 @@ type CleanupWorker[T any] struct {
 	workerName   string
 	db           db.QueryRunner
 	logger       *logger.Logger
+	metrics      *metrics.WorkerMetrics
 }
 
 // NewCleanupWorker returns a CleanupWorker wired with the given query and poll interval.
@@ -45,22 +48,42 @@ func (w *CleanupWorker[T]) Run(ctx context.Context) {
 	}
 }
 
+func (w *CleanupWorker[T]) attachMetrics(m *metrics.WorkerMetrics) { w.metrics = m }
+
+func (w *CleanupWorker[T]) metricName() string { return w.workerName }
+
 func (w *CleanupWorker[T]) poll(ctx context.Context) {
+	start := time.Now()
+	deleted, err := w.deleteBatches(ctx)
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+
+	w.metrics.AddCleaned(w.workerName, deleted)
+	w.metrics.ObserveJob(w.workerName, time.Since(start), err)
+	if err != nil {
+		w.logger.Error(fmt.Errorf("%s.poll: %w", w.workerName, err), map[string]any{"worker": w.workerName})
+	}
+}
+
+// deleteBatches runs the cleanup query until a batch comes back partial and returns how many rows it deleted.
+func (w *CleanupWorker[T]) deleteBatches(ctx context.Context) (int64, error) {
+	var deleted int64
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			return deleted, fmt.Errorf("worker.deleteBatches: %w", ctx.Err())
 		default:
 		}
 
 		tag, err := w.queryRunner(ctx).Exec(ctx, w.cleanUpQuery)
 		if err != nil {
-			w.logger.Error(fmt.Errorf("%s.poll: %w", w.workerName, err), map[string]any{"worker": w.workerName})
-			return
+			return deleted, err
 		}
 
+		deleted += tag.RowsAffected()
 		if tag.RowsAffected() < cleanupBatchSize {
-			return
+			return deleted, nil
 		}
 	}
 }

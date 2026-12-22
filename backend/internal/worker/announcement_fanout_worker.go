@@ -12,6 +12,7 @@ import (
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/infrastructure/retry"
 	"slices"
 	"time"
@@ -84,6 +85,7 @@ type AnnouncementFanOutWorker struct {
 	dlq              *DLQWriter
 	announcementRepo admindomain.AnnouncementRepository
 	entityConfigs    map[admindomain.EntityType]entityConfig
+	metrics          *metrics.WorkerMetrics
 }
 
 // NewAnnouncementFanOutWorker returns an AnnouncementFanOutWorker wired with the given
@@ -139,15 +141,30 @@ func (w *AnnouncementFanOutWorker) Run(ctx context.Context) {
 			continue
 		}
 
+		start := time.Now()
 		payload, announcement, key, msgErr := w.parseMessage(ctx, message)
 		if msgErr != nil {
 			w.handleMessageError(ctx, message, msgErr)
+			w.metrics.ObserveMessage(fanOutMetricName, messageErrorResult(msgErr), time.Since(start))
 			continue
 		}
 
-		w.processAndHandleFailure(ctx, payload, announcement, key)
+		result := w.processAndHandleFailure(ctx, payload, announcement, key)
+		w.metrics.ObserveMessage(fanOutMetricName, result, time.Since(start))
 	}
 }
+
+// fanOutMetricName is the "worker" label value of the announcement fan-out worker.
+const fanOutMetricName = "announcement_fanout"
+
+func (w *AnnouncementFanOutWorker) attachMetrics(m *metrics.WorkerMetrics) {
+	w.metrics = m
+	if w.dlq != nil {
+		w.dlq.metrics = m
+	}
+}
+
+func (w *AnnouncementFanOutWorker) metricName() string { return fanOutMetricName }
 
 func (w *AnnouncementFanOutWorker) parseMessage(ctx context.Context, message string) (*events.AnnouncementPayload, *admindomain.Announcement, string, error) {
 	var payload events.AnnouncementPayload
@@ -263,23 +280,29 @@ const (
 
 // processAndHandleFailure fans the announcement out. The idempotency key and the DLQ write use a context
 // that survives shutdown, otherwise a SIGTERM mid-fan-out would lose both the event and the key cleanup.
-func (w *AnnouncementFanOutWorker) processAndHandleFailure(ctx context.Context, payload *events.AnnouncementPayload, announcement *admindomain.Announcement, key string) {
+func (w *AnnouncementFanOutWorker) processAndHandleFailure(ctx context.Context, payload *events.AnnouncementPayload, announcement *admindomain.Announcement, key string) string {
 	settleCtx := context.WithoutCancel(ctx)
 
-	if err := retry.Do(ctx, attemptsCount, func() error {
+	attempts := 0
+	err := retry.Do(ctx, attemptsCount, func() error {
+		attempts++
 		return w.fanOut(ctx, announcement)
-	}); err != nil {
+	})
+	w.metrics.AddRetries(fanOutMetricName, attempts-1)
+	if err != nil {
 		w.logger.Error(err, nil)
 		w.dlq.Write(settleCtx, w.eventType, w.aggregationType, payload, err, attemptsCount)
 		if delErr := w.redisClient.Del(settleCtx, key).Err(); delErr != nil {
 			w.logger.Error(fmt.Errorf("%s: idempotency key cleanup: %w", w.eventType, delErr), nil)
 		}
-		return
+		return metrics.ResultFailed
 	}
 
 	if setErr := w.redisClient.Set(settleCtx, key, "done", fanOutDoneTTL).Err(); setErr != nil {
 		w.logger.Error(fmt.Errorf("%s: idempotency key finalize: %w", w.eventType, setErr), nil)
 	}
+
+	return metrics.ResultSuccess
 }
 
 func generateIdempotencyKey(p events.AnnouncementPayload) string {

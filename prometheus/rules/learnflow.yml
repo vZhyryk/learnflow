@@ -1,0 +1,154 @@
+# Alert rules: they are evaluated and shown in the Prometheus UI (Alerts); sending them needs an Alertmanager.
+groups:
+  - name: learnflow-availability
+    rules:
+      - alert: ApiDown
+        expr: up{job="api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The API does not answer /metrics"
+
+      - alert: WorkerDown
+        expr: up{job="worker"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "The worker does not answer /metrics: no emails, reminders or outbox publishing"
+
+  - name: learnflow-workers
+    rules:
+      - alert: WorkerBusy
+        expr: sum by (worker) (rate(worker_process_duration_seconds_sum[5m])) > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Worker {{ $labels.worker }} is busy over 80% of the time: consider more worker replicas"
+
+      - alert: QueueBacklogGrowing
+        expr: max by (queue) (queue_length) > 50 and deriv(max by (queue) (queue_length)[10m:1m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Queue {{ $labels.queue }} keeps growing and is over 50 messages"
+
+      - alert: OutboxLagging
+        expr: max(outbox_oldest_pending_age_seconds) > 300
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The oldest due outbox row has waited over 5 minutes"
+
+      - alert: RemindersLate
+        expr: max(booking_reminders_late) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Reminders of confirmed bookings are over 5 minutes late"
+
+      - alert: DeadLetterQueueGrowing
+        expr: sum(increase(dlq_writes_total[1h])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "More than 10 jobs reached the dead-letter queue in the last hour"
+
+      - alert: DeadLetterQueueStale
+        expr: max(failed_jobs_oldest_age_seconds) > 86400
+        labels:
+          severity: warning
+        annotations:
+          summary: "A dead-letter queue row has been unresolved for over a day"
+
+      - alert: WorkerPanicked
+        expr: sum by (worker) (increase(worker_panics_total[15m])) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Worker {{ $labels.worker }} panicked and was restarted"
+
+      - alert: FailedJobDigestStale
+        expr: time() - max(job_last_success_timestamp_seconds{task="FailedJobDigest"}) > 25200
+        labels:
+          severity: warning
+        annotations:
+          summary: "The failed-job digest has not run successfully for over 7 hours"
+
+      - alert: FailedJobBurstCheckStale
+        expr: time() - max(job_last_success_timestamp_seconds{task="FailedJobBurst"}) > 600
+        labels:
+          severity: warning
+        annotations:
+          summary: "The failed-job burst check has not run successfully for over 10 minutes"
+
+      - alert: DailyTaskStale
+        expr: time() - max by (task) (job_last_success_timestamp_seconds{task=~"GenerateSlots|.*Cleanup.*"}) > 176400
+        labels:
+          severity: warning
+        annotations:
+          summary: "Task {{ $labels.task }} has not run successfully for over 49 hours"
+
+  - name: learnflow-resources
+    rules:
+      - alert: MemoryNearGoLimit
+        expr: go_memstats_alloc_bytes{job=~"api|worker"} / go_gc_gomemlimit_bytes{job=~"api|worker"} > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} uses over 80% of its GOMEMLIMIT"
+
+      - alert: ContainerMemoryNearLimit
+        expr: container_memory_working_set_bytes{name=~"learnflow_.*"} / (container_spec_memory_limit_bytes{name=~"learnflow_.*"} > 0) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.name }} uses over 90% of its memory limit"
+
+      - alert: DatabasePoolSaturated
+        expr: db_acquired_connections / (db_total_connections > 0) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} has over 90% of its database connections in use"
+
+      - alert: RedisPoolTimeouts
+        expr: sum by (job) (increase(redis_pool_timeouts_total[10m])) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.job }} waited for a Redis connection and timed out: the pool is too small for its blocking consumers"
+
+      - alert: MetricsCollectionFailing
+        expr: sum by (collector) (increase(metrics_collect_errors_total[10m])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "The {{ $labels.collector }} metrics could not be read repeatedly (Redis or database trouble)"
+
+  - name: learnflow-api
+    rules:
+      - alert: ApiServerErrors
+        expr: sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Over 5% of API requests end in a 5xx"
+
+      - alert: ApiSlow
+        expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The API's 95th percentile request time is over 1 second"

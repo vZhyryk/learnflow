@@ -5,6 +5,7 @@ import (
 	"context"
 	"learnflow_backend/internal/infrastructure/bootstrap"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/infrastructure/redis"
 	"net"
 	"sync"
@@ -59,6 +60,8 @@ type App struct {
 	Ctx    context.Context
 	Cancel context.CancelFunc
 	Redis  *redis.Instance
+	// Metrics records the HTTP request metrics; nil (tests) records nothing.
+	Metrics *metrics.HTTPMetrics
 }
 
 // noCopy prevents App from being copied after first use.

@@ -7,6 +7,7 @@ import (
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/shared/repository"
 	"time"
 )
@@ -45,6 +46,7 @@ type Poller[T any] struct {
 	maxAttemptsCount int
 	pollInterval     time.Duration
 	SQLList          SQLList[T]
+	metrics          *metrics.WorkerMetrics
 }
 
 // NewPoller returns a Poller wired with the given dependencies, queries, and poll interval.
@@ -70,20 +72,30 @@ func (p *Poller[T]) Run(ctx context.Context) {
 	}
 }
 
+func (p *Poller[T]) attachMetrics(m *metrics.WorkerMetrics) { p.metrics = m }
+
+func (p *Poller[T]) metricName() string { return p.actionName }
+
 func (p *Poller[T]) poll(ctx context.Context) {
+	start := time.Now()
+	var picked, published int
+
 	err := p.transactor.InTransaction(ctx, func(ctx context.Context) error {
 		entries, err := p.getList(ctx)
 		if err != nil {
 			return err
 		}
 
-		p.handleEntries(ctx, entries)
+		picked, published = len(entries), p.handleEntries(ctx, entries)
 
 		return nil
 	})
 	if err != nil {
+		picked, published = 0, 0
 		p.logger.Error(fmt.Errorf("%s.poll transaction: %w", p.actionName, err), map[string]any{"worker": p.actionName})
 	}
+
+	p.metrics.ObserveTick(p.actionName, time.Since(start), picked, published)
 }
 
 func (p *Poller[T]) getList(ctx context.Context) ([]PollerEntry[T], error) {
@@ -97,8 +109,8 @@ func (p *Poller[T]) getList(ctx context.Context) ([]PollerEntry[T], error) {
 	return repository.CollectRows(rows, fmt.Sprintf("%s.poll", p.actionName), p.SQLList.scanEntry)
 }
 
-// handleEntries publishes each entry, then marks all successfully published ones in one UPDATE.
-func (p *Poller[T]) handleEntries(ctx context.Context, entries []PollerEntry[T]) {
+// handleEntries publishes each entry, then marks all successfully published ones in one UPDATE; it returns how many were published.
+func (p *Poller[T]) handleEntries(ctx context.Context, entries []PollerEntry[T]) int {
 	published := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if p.handleEntry(ctx, entry) {
@@ -107,6 +119,8 @@ func (p *Poller[T]) handleEntries(ctx context.Context, entries []PollerEntry[T])
 	}
 
 	p.markPublished(ctx, published)
+
+	return len(published)
 }
 
 // handleEntry publishes one entry and reports whether it must be marked as published.

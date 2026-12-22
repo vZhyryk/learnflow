@@ -9,6 +9,7 @@ import (
 
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/shared/mailer"
 )
 
@@ -24,16 +25,24 @@ type PanicAlerter interface {
 // RunWithRecovery runs w.Run in a loop, recovering/logging panics and restarting after
 // restartBackoff, until ctx is done. Callers own their own WaitGroup bookkeeping.
 func RunWithRecovery(ctx context.Context, log *logger.Logger, w Worker) {
-	RunSupervised(ctx, log, nil, w)
+	RunSupervised(ctx, log, Supervision{}, w)
 }
 
-// RunSupervised is RunWithRecovery that also reports each panic to alerter (nil: log only).
-func RunSupervised(ctx context.Context, log *logger.Logger, alerter PanicAlerter, w Worker) {
+// Supervision says who is told about a worker's panics and restarts; a zero value only logs.
+type Supervision struct {
+	Alerter PanicAlerter
+	Metrics *metrics.WorkerMetrics
+}
+
+// RunSupervised is RunWithRecovery that also reports each panic to the alerter and counts panics and restarts.
+func RunSupervised(ctx context.Context, log *logger.Logger, sup Supervision, w Worker) {
+	label := workerLabel(w)
 	for {
-		runRecovered(ctx, log, alerter, w)
+		runRecovered(ctx, log, sup, label, w)
 		if ctx.Err() != nil {
 			return
 		}
+		sup.Metrics.WorkerRestarted(label)
 		select {
 		case <-ctx.Done():
 			return
@@ -42,16 +51,17 @@ func RunSupervised(ctx context.Context, log *logger.Logger, alerter PanicAlerter
 	}
 }
 
-// runRecovered runs w.Run once; a panic is logged and, while the context is alive, reported to alerter.
-func runRecovered(ctx context.Context, log *logger.Logger, alerter PanicAlerter, w Worker) {
+// runRecovered runs w.Run once; a panic is logged, counted and, while the context is alive, reported to the alerter.
+func runRecovered(ctx context.Context, log *logger.Logger, sup Supervision, label string, w Worker) {
 	defer func() {
 		r := recover()
 		if r == nil {
 			return
 		}
 		logPanic(log, r)
-		if alerter != nil && ctx.Err() == nil {
-			alerter.WorkerPanicked(ctx, workerName(w))
+		sup.Metrics.WorkerPanicked(label)
+		if sup.Alerter != nil && ctx.Err() == nil {
+			sup.Alerter.WorkerPanicked(ctx, workerName(w))
 		}
 	}()
 	w.Run(ctx)

@@ -152,6 +152,18 @@ func (sw *statusResponseWriter) Unwrap() http.ResponseWriter {
 	return sw.ResponseWriter
 }
 
+// RequestMetrics counts every request by method, route pattern and status, and times it. It runs outside RecoverPanic,
+// so a recovered panic is counted as the 500 it became; the route pattern is set by the mux before the chain starts.
+func (routes *RouteHandler) RequestMetrics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		end := routes.App.Metrics.Begin()
+		sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		defer func() { end(r.Method, r.Pattern, sw.status) }()
+
+		next.ServeHTTP(sw, r)
+	})
+}
+
 // RequestLogger logs completed HTTP requests with method, path, status, elapsed time, IP, and request ID.
 func (routes *RouteHandler) RequestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

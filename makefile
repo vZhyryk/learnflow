@@ -25,7 +25,7 @@ CODE_REVIEW_GRAPH_BIN := code-review-graph
 REPO_ROOT := $(CURDIR)
 MIGRATE_DIRECTION ?= up
 
-.PHONY: help tidy_and_verify cleanup run run_obs run_full stop logs migrate migrate_up migrate_down migrate_docker run_no_docker run_with_graph_watch run_no_docker_with_graph_watch run_dev_all run_init_sonar run_sonar_backend run_sonar_frontend run_sonar_all run_test_sonar test_integration_up test_integration_migrate test_integration test_integration_coverage test_integration_down run_graph_build run_graph_watch run_graph_status push_code run_test_coverage_backend run_test_coverage_once_backend run_test_coverage_frontend run_test_coverage_once_frontend run_test_goconvey lint lint_backend lint_frontend backup backup_list restore
+.PHONY: help tidy_and_verify cleanup run run_obs run_full stop logs migrate migrate_up migrate_down migrate_docker run_no_docker run_with_graph_watch run_no_docker_with_graph_watch run_dev_all run_init_sonar run_sonar_backend run_sonar_frontend run_sonar_all run_test_sonar test_integration_up test_integration_migrate test_integration test_integration_coverage test_integration_down run_graph_build run_graph_watch run_graph_status push_code lint_prometheus run_test_coverage_backend run_test_coverage_once_backend run_test_coverage_frontend run_test_coverage_once_frontend run_test_goconvey lint lint_backend lint_frontend backup backup_list restore
 
 help:
 	@printf '%s\n' \
@@ -37,6 +37,7 @@ help:
 		'  make run_obs                - run observability services (expects dev network or use run_full)' \
 		'  make run_full               - run dev stack together with observability' \
 		'  make stop                   - stop dev, observability, and sonar compose stacks' \
+		'  make lint_prometheus        - validate the Prometheus config and alert rules (promtool in Docker)' \
 		'  make logs                   - tail logs from the main dev docker compose stack' \
 		'  make migrate_up             - run database migrations up inside Docker' \
 		'  make migrate_down           - run database migrations down inside Docker' \
@@ -87,8 +88,11 @@ run_rebuild:
 run_obs:
 	$(DOCKER_COMPOSE) -f '$(OBS_COMPOSE_FILE)' up --build
 
+# run_full starts the dev stack, then the observability stack: the second compose file declares the dev network as external,
+# so the two files cannot be merged into one `up`.
 run_full:
-	$(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' -f '$(OBS_COMPOSE_FILE)' up --build
+	$(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' up -d --build
+	$(DOCKER_COMPOSE) -f '$(OBS_COMPOSE_FILE)' up --build
 
 stop:
 	$(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' down
@@ -277,6 +281,10 @@ lint_repo_interfaces:
 
 lint_frontend:
 	cd $(FRONTEND_DIR) && npm run lint
+
+# lint_prometheus validates the Prometheus config and the alert rules with promtool (runs in Docker).
+lint_prometheus:
+	docker run --rm --entrypoint promtool -v '$(CURDIR)/prometheus:/etc/prometheus:ro' prom/prometheus:v3.4.2 check config /etc/prometheus/prometheus.yml
 
 backup:
 	docker exec learnflow_backup backup.sh

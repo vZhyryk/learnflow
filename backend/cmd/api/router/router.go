@@ -345,9 +345,9 @@ func (route *RouteHandler) writeReadiness(w http.ResponseWriter, status int, env
 
 // SetChain builds the standard middleware chain, inserting the limiters (in order) for rate limiting.
 // RecoverPanic sits right after the request-scoped setup so a recovered panic carries the request ID and IP,
-// and RequestLogger still logs the resulting 500.
+// and RequestMetrics and RequestLogger still see the resulting 500.
 func (route *RouteHandler) SetChain(limiters ...alice.Constructor) alice.Chain {
-	return alice.New(route.SetIPAddress, route.SetRequestID, route.RequestLogger, route.RecoverPanic).
+	return alice.New(route.SetIPAddress, route.SetRequestID, route.RequestMetrics, route.RequestLogger, route.RecoverPanic).
 		Append(limiters...).
 		Append(route.EnableCORS, route.Timeout, route.SetSecurityHeaders)
 }

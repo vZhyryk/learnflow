@@ -15,6 +15,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func main() {
@@ -30,17 +32,19 @@ func main() {
 	defer cleanup()
 
 	metrics.RegisterDBMetrics(dbInstance)
+	metrics.RegisterRedisPoolMetrics(prometheus.DefaultRegisterer, redisClient.Raw())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	application := &app.App{
-		Config: appConfig,
-		Logger: jsonLogger,
-		DB:     dbInstance,
-		Ctx:    ctx,
-		Cancel: cancel,
-		Redis:  redisClient,
+		Config:  appConfig,
+		Logger:  jsonLogger,
+		DB:      dbInstance,
+		Ctx:     ctx,
+		Cancel:  cancel,
+		Redis:   redisClient,
+		Metrics: metrics.NewHTTPMetrics(prometheus.DefaultRegisterer),
 	}
 
 	r, err := router.NewRouter(application)

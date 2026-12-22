@@ -57,6 +57,8 @@ USER app:app
 # Soft memory limit for the Go GC — keep in sync with the container's memory
 # limit set by the orchestrator (e.g. Docker/K8s `resources.limits.memory`).
 ENV GOMEMLIMIT=450MiB
+# Prometheus scrapes /metrics here (WORKER_METRICS_ADDR); keep the port off the public network.
+EXPOSE 9091
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
     CMD pgrep -f /app/worker || exit 1
 CMD ["/app/worker"]

@@ -5,7 +5,7 @@ services:
     ports:
       - "9090:9090"
     volumes:
-      - ../../prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../../prometheus:/etc/prometheus:ro
       - prometheus_data:/prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -19,9 +19,38 @@ services:
     image: grafana/grafana-oss:12.1.1
     container_name: learnflow_grafana
     ports:
-      - "3000:3000"
+      # 3001 on the host: the Nuxt dev server owns 3000.
+      - "${GRAFANA_PORT:-3001}:3000"
+    environment:
+      # Set GRAFANA_ADMIN_PASSWORD outside local development.
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - grafana_data:/var/lib/grafana
+      - ../grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks:
+      - app-network
+    restart: unless-stopped
+
+  # Container memory, CPU and throttling. On Docker Desktop (macOS) some of its host mounts do not exist and part of the
+  # metrics can be missing; the Go/process metrics of the api and worker do not depend on it.
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    container_name: learnflow_cadvisor
+    command:
+      - "--docker_only=true"
+      - "--housekeeping_interval=15s"
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
     networks:
       - app-network
     restart: unless-stopped

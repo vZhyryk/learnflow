@@ -16,14 +16,18 @@ import (
 	articlerepository "learnflow_backend/internal/article/repository"
 	auditrepository "learnflow_backend/internal/audit/repository"
 	"learnflow_backend/internal/consultations"
+	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	consultationsrepository "learnflow_backend/internal/consultations/repository"
 	consultationsservice "learnflow_backend/internal/consultations/service"
 	contentrepository "learnflow_backend/internal/content/repository"
 	courserepository "learnflow_backend/internal/courses/repository"
+	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/bootstrap"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/env"
 	"learnflow_backend/internal/worker"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func main() {
@@ -55,26 +59,16 @@ func main() {
 	articleRepo := articlerepository.NewRepository(dbInstance)
 	courseRepo := courserepository.NewRepository(dbInstance)
 
-	cleanUpPollInterval := 24 * time.Hour
-	slotGenerationInterval := 24 * time.Hour
-
 	slotSchedule, err := consultations.LoadSlotSchedule()
 	if err != nil {
 		jsonLogger.Fatal(err, nil)
 	}
 
-	consultationRepo := consultationsrepository.NewRepository(dbInstance)
-	consultationSvc := consultationsservice.New(
-		consultationsservice.Repos{
-			SlotRepo:    consultationRepo,
-			BriefRepo:   consultationRepo,
-			BookingRepo: consultationRepo,
-			ActionRepo:  auditrepository.New(dbInstance),
-			ActivityLog: activityrepository.NewRepository(dbInstance),
-		},
-		transactor, slotSchedule, app.Outbox)
+	consultationSvc := newConsultationService(dbInstance, transactor, slotSchedule, app.Outbox)
 
 	alerter := worker.NewFailedJobAlerter(dbInstance, transactor, app.Outbox, redisClient.Raw(), app.Logger)
+	workerMetrics, stopMetrics := setupObservability(dbInstance, redisClient, app.Logger)
+	defer stopMetrics()
 
 	workers := append([]worker.Worker{
 		worker.NewOutboxPoller(dbInstance, app.Publisher, app.Logger, transactor),
@@ -93,7 +87,8 @@ func main() {
 	}, worker.NewEmailWorkers(worker.EmailDeps{QueryRunner: dbInstance, Redis: redisClient.Raw(), Logger: app.Logger, Mailer: app.Mailer, BaseURL: baseURL})...)
 	workers = append(workers, worker.NewTokenCleanupWorkers(dbInstance, app.Logger, cleanUpPollInterval)...)
 
-	startWorkers(ctx, app, alerter, workers)
+	worker.AttachMetrics(workers, workerMetrics)
+	startWorkers(ctx, app, worker.Supervision{Alerter: alerter, Metrics: workerMetrics}, workers)
 
 	app.Logger.Info("starting worker", nil)
 
@@ -108,14 +103,35 @@ func main() {
 }
 
 // startWorkers runs every worker in its own supervised goroutine, tracked by app.Wg.
-func startWorkers(ctx context.Context, app *App, alerter worker.PanicAlerter, workers []worker.Worker) {
+func startWorkers(ctx context.Context, app *App, sup worker.Supervision, workers []worker.Worker) {
 	for _, w := range workers {
 		app.Wg.Add(1)
 		go func(w worker.Worker) {
 			defer app.Wg.Done()
-			worker.RunSupervised(ctx, app.Logger, alerter, w)
+			worker.RunSupervised(ctx, app.Logger, sup, w)
 		}(w)
 	}
+}
+
+// cleanUpPollInterval and slotGenerationInterval are how often the cleanup jobs and the slot generation run.
+const (
+	cleanUpPollInterval    = 24 * time.Hour
+	slotGenerationInterval = 24 * time.Hour
+)
+
+// newConsultationService wires the consultations service the slot generation worker calls.
+func newConsultationService(dbInstance *pgxpool.Pool, transactor consultationsdomain.Transactor, schedule consultationsdomain.SlotSchedule, outbox *events.OutboxWriter) *consultationsservice.Service {
+	repo := consultationsrepository.NewRepository(dbInstance)
+
+	return consultationsservice.New(
+		consultationsservice.Repos{
+			SlotRepo:    repo,
+			BriefRepo:   repo,
+			BookingRepo: repo,
+			ActionRepo:  auditrepository.New(dbInstance),
+			ActivityLog: activityrepository.NewRepository(dbInstance),
+		},
+		transactor, schedule, outbox)
 }
 
 // shutdownTimeout bounds how long the worker waits for its goroutines after SIGTERM, so one stuck send cannot hold the

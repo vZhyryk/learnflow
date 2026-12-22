@@ -2,8 +2,10 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"time"
 )
 
@@ -14,6 +16,7 @@ type ScheduledWorker[T any] struct {
 	workerName string
 	logger     *logger.Logger
 	fn         func(ctx context.Context) error
+	metrics    *metrics.WorkerMetrics
 }
 
 // NewScheduledWorker returns a ScheduledWorker that calls fn on the given interval.
@@ -37,8 +40,19 @@ func (w *ScheduledWorker[T]) Run(ctx context.Context) {
 	}
 }
 
+func (w *ScheduledWorker[T]) attachMetrics(m *metrics.WorkerMetrics) { w.metrics = m }
+
+func (w *ScheduledWorker[T]) metricName() string { return w.workerName }
+
 func (w *ScheduledWorker[T]) runOnce(ctx context.Context) {
-	if err := w.fn(ctx); err != nil {
+	start := time.Now()
+	err := w.fn(ctx)
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+
+	w.metrics.ObserveJob(w.workerName, time.Since(start), err)
+	if err != nil {
 		w.logger.Error(fmt.Errorf("%s.run: %w", w.workerName, err), map[string]any{"worker": w.workerName})
 	}
 }

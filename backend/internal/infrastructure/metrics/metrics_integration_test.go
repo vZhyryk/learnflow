@@ -1,0 +1,139 @@
+//go:build integration
+
+package metrics
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+
+	"learnflow_backend/internal/infrastructure/db"
+	"learnflow_backend/internal/shared/testutil"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/prometheus/client_golang/prometheus"
+	. "github.com/smartystreets/goconvey/convey"
+)
+
+func TestRedisQueues_Integration(t *testing.T) {
+	Convey("Given a real Redis with a list of three messages", t, func() {
+		client := testutil.NewTestRedisClient(t)
+		queue := fmt.Sprintf("metrics.test.%d", time.Now().UnixNano())
+		testutil.CleanupRedisKey(t, client, queue)
+		So(client.RPush(context.Background(), queue, "a", "b", "c").Err(), ShouldBeNil)
+
+		Convey("QueueLengths reports the list length and 0 for a list that does not exist", func() {
+			lengths, err := RedisQueues{Client: client}.QueueLengths(context.Background(), []string{queue, queue + ".missing"})
+
+			So(err, ShouldBeNil)
+			So(lengths, ShouldResemble, map[string]int64{queue: 3, queue + ".missing": 0})
+		})
+	})
+}
+
+// scrapeBacklog registers a fresh collector (empty cache) on its own registry and returns that registry.
+func scrapeBacklog(queues QueueSource, runner db.QueryRunner, names []string) *prometheus.Registry {
+	reg := prometheus.NewRegistry()
+	NewBacklogCollector(reg, queues, runner, names, nil)
+
+	return reg
+}
+
+func TestBacklogCollector_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a real database and Redis", t, func() {
+		client := testutil.NewTestRedisClient(t)
+		queue := fmt.Sprintf("metrics.test.%d", time.Now().UnixNano())
+		testutil.CleanupRedisKey(t, client, queue)
+		So(client.RPush(context.Background(), queue, "a", "b").Err(), ShouldBeNil)
+
+		Convey("The backlog query runs on the real schema, with no collection error", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				reg := scrapeBacklog(RedisQueues{Client: client}, tx, []string{queue})
+
+				length, ok := testutil.MetricValue(t, reg, "queue_length", map[string]string{"queue": queue})
+				So(ok, ShouldBeTrue)
+				So(length, ShouldEqual, 2)
+				for _, name := range []string{
+					"outbox_pending", "outbox_oldest_pending_age_seconds", "failed_jobs_unresolved", "failed_jobs_oldest_age_seconds",
+					"booking_reminders_late", "announcement_deliveries_pending",
+				} {
+					_, seen := testutil.MetricValue(t, reg, name, nil)
+					So(seen, ShouldBeTrue)
+				}
+				So(testutil.MetricNames(t, reg)["metrics_collect_errors_total"], ShouldBeFalse)
+			})
+		})
+
+		Convey("A pending outbox row and an unresolved failed job each raise their gauges by one", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				before := scrapeBacklog(RedisQueues{Client: client}, tx, []string{queue})
+				outboxBefore, _ := testutil.MetricValue(t, before, "outbox_pending", nil)
+				failedBefore, _ := testutil.MetricValue(t, before, "failed_jobs_unresolved", nil)
+
+				_, err := tx.Exec(ctx, `INSERT INTO event_outbox (aggregate_type, aggregate_id, event_type, payload_json, available_at) VALUES ('booking', gen_random_uuid(), 'booking.user.created', '{}', now() - interval '5 minutes')`)
+				So(err, ShouldBeNil)
+				_, err = tx.Exec(ctx, `INSERT INTO failed_jobs (event_type, queue_name, payload_json, failed_at) VALUES ('booking.user.created', 'booking', '{}', now() - interval '10 minutes')`)
+				So(err, ShouldBeNil)
+
+				after := scrapeBacklog(RedisQueues{Client: client}, tx, []string{queue})
+				outboxAfter, _ := testutil.MetricValue(t, after, "outbox_pending", nil)
+				failedAfter, _ := testutil.MetricValue(t, after, "failed_jobs_unresolved", nil)
+				outboxAge, _ := testutil.MetricValue(t, after, "outbox_oldest_pending_age_seconds", nil)
+				failedAge, _ := testutil.MetricValue(t, after, "failed_jobs_oldest_age_seconds", nil)
+
+				So(outboxAfter-outboxBefore, ShouldEqual, 1)
+				So(failedAfter-failedBefore, ShouldEqual, 1)
+				So(outboxAge, ShouldBeGreaterThanOrEqualTo, 300)
+				So(failedAge, ShouldBeGreaterThanOrEqualTo, 600)
+			})
+		})
+	})
+}
+
+func TestBusinessCollector_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a real database", t, func() {
+		Convey("The business query runs on the real schema and reports every kind of entity", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				reg := prometheus.NewRegistry()
+				NewBusinessCollector(reg, tx, nil)
+
+				names := testutil.MetricNames(t, reg)
+				for _, name := range []string{
+					"business_bookings", "business_users", "business_courses", "business_articles", "business_consultation_slots_upcoming",
+					"business_bookings_created_24h", "business_users_registered_24h",
+				} {
+					So(names[name], ShouldBeTrue)
+				}
+				So(names["metrics_collect_errors_total"], ShouldBeFalse)
+			})
+		})
+
+		Convey("A new user raises the user counts and the registered-today number by one", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				newest := func() (total, today float64) {
+					reg := prometheus.NewRegistry()
+					NewBusinessCollector(reg, tx, nil)
+					for _, status := range businessStatuses["users"] {
+						n, _ := testutil.MetricValue(t, reg, "business_users", map[string]string{"status": status})
+						total += n
+					}
+					today, _ = testutil.MetricValue(t, reg, "business_users_registered_24h", nil)
+
+					return total, today
+				}
+				totalBefore, todayBefore := newest()
+
+				testutil.InsertRandomTestUser(t, tx)
+
+				totalAfter, todayAfter := newest()
+				So(totalAfter-totalBefore, ShouldEqual, 1)
+				So(todayAfter-todayBefore, ShouldEqual, 1)
+			})
+		})
+	})
+}

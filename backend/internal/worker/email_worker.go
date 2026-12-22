@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/infrastructure/retry"
 	"learnflow_backend/internal/shared/repository"
 	"time"
@@ -100,6 +101,7 @@ type EmailWorker[T requiredFielder] struct {
 	baseURL     string
 	cfg         Config[T]
 	queryRunner db.QueryRunner
+	metrics     *metrics.WorkerMetrics
 }
 
 // getPreferences reads the user's email opt-ins; a user without a preferences row gets the column defaults (all on).
@@ -152,15 +154,27 @@ func (w *EmailWorker[T]) Run(ctx context.Context) {
 			continue
 		}
 
+		start := time.Now()
 		payload, key, msgErr := w.handleMessage(ctx, message)
 		if msgErr != nil {
 			w.handleMessageError(ctx, message, msgErr)
+			w.metrics.ObserveMessage(w.cfg.Name, messageErrorResult(msgErr), time.Since(start))
 			continue
 		}
 
-		w.processAndHandleFailure(ctx, payload, key)
+		result := w.processAndHandleFailure(ctx, payload, key)
+		w.metrics.ObserveMessage(w.cfg.Name, result, time.Since(start))
 	}
 }
+
+func (w *EmailWorker[T]) attachMetrics(m *metrics.WorkerMetrics) {
+	w.metrics = m
+	if w.dlq != nil {
+		w.dlq.metrics = m
+	}
+}
+
+func (w *EmailWorker[T]) metricName() string { return w.cfg.Name }
 
 // handleMessageError keeps a message that could not be taken up: a duplicate is skipped, an invalid payload goes to the DLQ
 // as terminal without its content (it may carry a token), any other failure goes there with the payload for a retry.
@@ -230,30 +244,41 @@ func (w *EmailWorker[T]) send(ctx context.Context, payload T) error {
 		files = paths
 	}
 
-	return sendEmail(payload, w.mailer, w.cfg.SchemaFields, w.baseURL, w.cfg.Schema, files)
+	start := time.Now()
+	err := sendEmail(payload, w.mailer, w.cfg.SchemaFields, w.baseURL, w.cfg.Schema, files)
+	w.metrics.ObserveMailerSend(time.Since(start))
+
+	return err
 }
 
 // processAndHandleFailure: opted out -> record skipped; otherwise retry.Do (3x, backoff) -> record sent, or
 // still failing -> record failed + DLQ write + Del(key). The records are written only when NotificationKind is set.
-func (w *EmailWorker[T]) processAndHandleFailure(ctx context.Context, payload *T, key string) {
+// It returns the result for the metrics.
+func (w *EmailWorker[T]) processAndHandleFailure(ctx context.Context, payload *T, key string) string {
 	enabled, err := w.emailEnabled(ctx, *payload)
 	if err != nil {
 		w.moveToDLQ(ctx, payload, key, err)
-		return
+		return metrics.ResultFailed
 	}
 	if !enabled {
 		w.settle(ctx, payload, key, deliverySkipped)
-		return
+		return metrics.ResultSkipped
 	}
 
-	if err = retry.Do(ctx, attemptsCount, func() error {
+	attempts := 0
+	err = retry.Do(ctx, attemptsCount, func() error {
+		attempts++
 		return w.send(ctx, *payload)
-	}); err != nil {
+	})
+	w.metrics.AddRetries(w.cfg.Name, attempts-1)
+	if err != nil {
 		w.moveToDLQ(ctx, payload, key, err)
-		return
+		return metrics.ResultFailed
 	}
 
 	w.settle(ctx, payload, key, deliverySent)
+
+	return metrics.ResultSuccess
 }
 
 // settle records the outcome and keeps the idempotency key, on a context that outlives shutdown.

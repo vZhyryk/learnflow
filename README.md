@@ -212,6 +212,8 @@ Business Operation (e.g. a course grant, or POST /briefs in Phase 4)
          (e.g. booking)        (e.g. confirmation email)
 ```
 
+**Worker observability:** Prometheus scrapes the worker on port 9091; the busy ratio, queue lengths and dead-letter backlog are on the *Workers and queues* dashboard.
+
 **Worker resilience:** outbox entries stay `pending` and are retried with exponential backoff, and only become `failed` after 3 attempts. Email workers retry 3× with exponential backoff and jitter, then write to the Dead Letter Queue (`failed_jobs` table); the DLQ retry worker re-drives unresolved entries (`resolved_at IS NULL`, up to 6 attempts), and they are listed via the admin API (`GET /api/v1/admin/dlq`). A failed email that carries a one-time token is stored redacted (user id, expiry, token hash) as a terminal row, because it cannot be re-sent. On SIGTERM the worker waits up to 30 s for its goroutines (the dev compose gives the container 40 s before SIGKILL).
 
 Event type constants live in `internal/events/types.go`; payload structs in `internal/events/payloads.go`.
@@ -242,14 +244,18 @@ The annotated schema is in [`infrastructure/postgres/init/explain_init.sql`](inf
 
 The observability stack runs as a separate Docker Compose profile:
 
-- **Prometheus** — scrapes the API's `/metrics` (`api:8080`): Go runtime and DB connection-pool metrics; worker/queue metrics are not exported yet
-- **Grafana** — container and provisioning folders are in place; dashboards are not added yet
+- **Prometheus** — scrapes the API (`api:8080`), the worker (`worker:9091`) and cAdvisor; evaluates the alert rules in `prometheus/rules/`
+- **Metrics** — request rate, errors and latency by route; worker results, busy ratio and durations; queue, outbox and dead-letter backlogs; business counts; Go, process, pool and container resources
+- **Grafana** — three provisioned dashboards (workers and queues, resources, API and business) at `http://localhost:3001`
 - `pg_stat_statements` is loaded in Postgres, but `postgres_exporter` is not wired up yet
 
 ```bash
-make run_obs      # start observability stack only (Prometheus + Grafana)
-make run_full     # full dev stack + observability
+make run_obs          # start observability stack only (Prometheus + Grafana + cAdvisor; the dev network must exist)
+make run_full         # dev stack, then the observability stack
+make lint_prometheus  # validate the Prometheus config and alert rules
 ```
+
+The metric catalog, the scaling signals and the alert rules are described in [docs/observability.md](docs/observability.md).
 
 ---
 
@@ -297,6 +303,9 @@ Key variables from `.env.example`:
 | `CORS_TRUSTED_ORIGINS` | `http://localhost:3000` outside production | Required and https-only in production |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_SENDER` | `SMTP_HOST` = `stub` | Email delivery (worker); the `stub` host needs no credentials and is refused in production, any other host needs username, password and sender |
 | `FAILED_JOB_DIGEST_INTERVAL` | `3h`    | How often the worker emails the admins the new dead-letter queue failures (Go duration; nothing new, no email) |
+| `WORKER_METRICS_ADDR` | `:9091`        | Where the worker serves `/metrics` for Prometheus (empty turns it off); keep it off the public network |
+| `WORKER_REDIS_POOL_SIZE` | `40` (dev compose) | Redis pool of the worker: each of its ~24 workers blocks one connection, so it must be larger than that |
+| `GRAFANA_PORT` / `GRAFANA_ADMIN_PASSWORD` | `3001` / `admin` | Host port and admin password of Grafana (set the password outside local development) |
 | `BASE_URL`          | — (required)     | Public URL used in email links (worker); absolute http(s) URL without a trailing slash, https in production — the worker refuses to start otherwise |
 | `STORAGE_ENDPOINT`  | `http://localhost:9000` | MinIO (local) / R2 (prod); client not implemented yet |
 | `STRIPE_SECRET_KEY` | —                | Stripe secret API key (Phase 7)   |

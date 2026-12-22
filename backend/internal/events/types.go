@@ -1,5 +1,7 @@
 package events
 
+import "slices"
+
 // EventType identifies the kind of domain event being emitted.
 type EventType string
 
@@ -31,37 +33,42 @@ const (
 	EventFailedJobCritical                  EventType = "failed_job.critical"
 )
 
+// knownEventTypes lists every registered event type; each one names the Redis list its consumer reads.
+var knownEventTypes = []EventType{
+	EventUserRegistered,
+	EventUserBlocked,
+	EventUserUnBlocked,
+	EventUserRestored,
+	EventUserDeleted,
+	EventEmailChange,
+	EventAccountRecovery,
+	EventPasswordReset,
+	EventBookingChangedRescheduled,
+	EventBookingAdminRescheduled,
+	EventBookingUserRescheduled,
+	EventBookingAdminCreated,
+	EventBookingUserCreated,
+	EventPaymentCompleted,
+	EventAnnouncementApprove,
+	EventRegistrationAttemptOnExistingEmail,
+	EventAnnouncementDeliver,
+	EventBookingAdminCancelled,
+	EventBookingUserCancelled,
+	EventBookingAdminReminder,
+	EventBookingUserReminder,
+	EventFailedJobDigest,
+	EventFailedJobCritical,
+	EventGrantAccess,
+}
+
+// KnownEventTypes returns a copy of the registered event types.
+func KnownEventTypes() []EventType {
+	return slices.Clone(knownEventTypes)
+}
+
 // IsKnownEventType reports whether t is a registered event type.
 func IsKnownEventType(t EventType) bool {
-	switch t {
-	case
-		EventUserRegistered,
-		EventUserBlocked,
-		EventUserUnBlocked,
-		EventUserRestored,
-		EventUserDeleted,
-		EventEmailChange,
-		EventAccountRecovery,
-		EventPasswordReset,
-		EventBookingChangedRescheduled,
-		EventBookingAdminRescheduled,
-		EventBookingUserRescheduled,
-		EventBookingAdminCreated,
-		EventBookingUserCreated,
-		EventPaymentCompleted,
-		EventAnnouncementApprove,
-		EventRegistrationAttemptOnExistingEmail,
-		EventAnnouncementDeliver,
-		EventBookingAdminCancelled,
-		EventBookingUserCancelled,
-		EventBookingAdminReminder,
-		EventBookingUserReminder,
-		EventFailedJobDigest,
-		EventFailedJobCritical,
-		EventGrantAccess:
-		return true
-	}
-	return false
+	return slices.Contains(knownEventTypes, t)
 }
 
 // AggregationType identifies the domain aggregate that owns the event.

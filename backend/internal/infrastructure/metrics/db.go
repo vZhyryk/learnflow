@@ -5,9 +5,13 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// RegisterDBMetrics registers Prometheus gauges and counters for pgxpool connection stats.
+// RegisterDBMetrics registers Prometheus gauges and counters for pgxpool connection stats with the default registry.
 func RegisterDBMetrics(pool *pgxpool.Pool) {
-	prometheus.MustRegister(
+	registerDBMetrics(prometheus.DefaultRegisterer, pool)
+}
+
+func registerDBMetrics(reg prometheus.Registerer, pool *pgxpool.Pool) {
+	reg.MustRegister(
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "db_total_connections",
 			Help: "Total number of connections in the pool.",
