@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"learnflow_backend/internal/infrastructure/db"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // CleanupClose registers a test cleanup that closes c; a failure is logged instead of silently ignored.
@@ -28,4 +30,17 @@ func CleanupExec(t *testing.T, q db.QueryRunner, sql string, args ...any) {
 			t.Logf("cleanup exec: %v", err)
 		}
 	})
+}
+
+// CleanupRedisKey deletes key now and again when the test ends, so a throttle or lock key never leaks between runs.
+func CleanupRedisKey(t *testing.T, c *redis.Client, key string) {
+	t.Helper()
+
+	del := func() {
+		if err := c.Del(context.Background(), key).Err(); err != nil {
+			t.Logf("cleanup redis key %s: %v", key, err)
+		}
+	}
+	del()
+	t.Cleanup(del)
 }

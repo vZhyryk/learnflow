@@ -74,6 +74,8 @@ func main() {
 		},
 		transactor, slotSchedule, app.Outbox)
 
+	alerter := worker.NewFailedJobAlerter(dbInstance, transactor, app.Outbox, redisClient.Raw(), app.Logger)
+
 	workers := append([]worker.Worker{
 		worker.NewOutboxPoller(dbInstance, app.Publisher, app.Logger, transactor),
 		worker.NewDLQRetryWorker(dbInstance, app.Publisher, app.Logger, transactor),
@@ -86,16 +88,12 @@ func main() {
 		worker.NewBookingReminderCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
 		worker.NewAnnouncementFanOutWorker(dbInstance, redisClient.Raw(), app.Logger, adminRepo, contentRepo, courseRepo, articleRepo),
 		worker.NewGenerateSlotsWorker(app.Logger, slotGenerationInterval, consultationSvc),
+		worker.NewFailedJobDigestWorker(app.Logger, env.GetDurationEnv("FAILED_JOB_DIGEST_INTERVAL", 3*time.Hour), alerter),
+		worker.NewFailedJobBurstWorker(app.Logger, alerter),
 	}, worker.NewEmailWorkers(worker.EmailDeps{QueryRunner: dbInstance, Redis: redisClient.Raw(), Logger: app.Logger, Mailer: app.Mailer, BaseURL: baseURL})...)
 	workers = append(workers, worker.NewTokenCleanupWorkers(dbInstance, app.Logger, cleanUpPollInterval)...)
 
-	for _, w := range workers {
-		app.Wg.Add(1)
-		go func(w worker.Worker) {
-			defer app.Wg.Done()
-			worker.RunWithRecovery(ctx, app.Logger, w)
-		}(w)
-	}
+	startWorkers(ctx, app, alerter, workers)
 
 	app.Logger.Info("starting worker", nil)
 
@@ -106,6 +104,17 @@ func main() {
 	cancel()
 	if !waitForWorkers(&app.Wg, shutdownTimeout) {
 		jsonLogger.Error(errors.New("shutdown timed out: some workers are still running"), nil)
+	}
+}
+
+// startWorkers runs every worker in its own supervised goroutine, tracked by app.Wg.
+func startWorkers(ctx context.Context, app *App, alerter worker.PanicAlerter, workers []worker.Worker) {
+	for _, w := range workers {
+		app.Wg.Add(1)
+		go func(w worker.Worker) {
+			defer app.Wg.Done()
+			worker.RunSupervised(ctx, app.Logger, alerter, w)
+		}(w)
 	}
 }
 

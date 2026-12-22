@@ -86,6 +86,8 @@ type Config[T requiredFielder] struct {
 	RecipientID      func(p T) string
 	// PrefField is set only for opt-out emails: the flag is checked first and a refusal is recorded as skipped.
 	PrefField func(*notificationPreferences) bool
+	// Attachments builds the files sent with one email; cleanup removes them after the attempt.
+	Attachments func(ctx context.Context, q db.QueryRunner, p T) (paths []string, cleanup func(), err error)
 }
 
 // EmailWorker is a generic Redis BLPop consumer that validates, deduplicates and processes email events;
@@ -215,6 +217,22 @@ func settleContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
 }
 
+// send renders and sends one email with the attachments Config.Attachments builds for it.
+func (w *EmailWorker[T]) send(ctx context.Context, payload T) error {
+	var files []string
+	if w.cfg.Attachments != nil {
+		paths, cleanup, err := w.cfg.Attachments(ctx, w.queryRunner, payload)
+		if err != nil {
+			return fmt.Errorf("%s: attachments: %w", w.cfg.EventType, err)
+		}
+		defer cleanup()
+
+		files = paths
+	}
+
+	return sendEmail(payload, w.mailer, w.cfg.SchemaFields, w.baseURL, w.cfg.Schema, files)
+}
+
 // processAndHandleFailure: opted out -> record skipped; otherwise retry.Do (3x, backoff) -> record sent, or
 // still failing -> record failed + DLQ write + Del(key). The records are written only when NotificationKind is set.
 func (w *EmailWorker[T]) processAndHandleFailure(ctx context.Context, payload *T, key string) {
@@ -229,7 +247,7 @@ func (w *EmailWorker[T]) processAndHandleFailure(ctx context.Context, payload *T
 	}
 
 	if err = retry.Do(ctx, attemptsCount, func() error {
-		return HandleProcess(*payload, w.mailer, w.cfg.SchemaFields, w.baseURL, w.cfg.Schema)
+		return w.send(ctx, *payload)
 	}); err != nil {
 		w.moveToDLQ(ctx, payload, key, err)
 		return

@@ -27,7 +27,7 @@ The platform covers the full lifecycle of a learning product: course catalog, vi
 - Integrating external services (SMTP email and Prometheus/Grafana today; Stripe, Przelewy24 and Cloudflare R2 planned)
 - SSR frontend with Nuxt 4, Pinia, and a strict layered architecture (frontend work starts in Phase 5)
 
-**Current status:** Phase 3 of 9 is wrapping up — Courses, Content & Admin are implemented (courses, content, articles, reviews, notes, admin users/announcements/audit trail); leftover items were moved to later phases. **Phase 4 — Consultation Event Flow — is next.** Phase 2 (Auth & Users) is complete: JWT sessions, email flows, event-driven workers, unit + real-Postgres integration test coverage.
+**Current status:** Phase 4 of 9 is in progress. Phases 1–3 are complete (Phase 3, Courses, Content & Admin: courses, content, articles, reviews, notes, admin users/announcements/audit trail; its leftover items moved to later phases). **Phase 4 — Consultation Event Flow:** slots, briefs, bookings (create, reschedule, cancel), booking emails, reminders (24 h and 3 h before), the failed-job alerts (digest and critical), the notification inbox and the activity history are done; progress tracking and worker metrics are still open. Phase 2 (Auth & Users): JWT sessions, email flows, event-driven workers, unit + real-Postgres integration test coverage.
 
 ---
 
@@ -115,12 +115,12 @@ The backend lives under `backend/internal/`. Status as of 2026-10-15:
 | `audit/`          | ✅ done     | Append-only admin audit trail written in the same transaction as the domain change                |
 | `access/`         | ✅ done     | Course/content access predicates shared by review, notes and content modules                      |
 | `events/`         | ✅ done     | Event types and payloads, outbox publisher                                                        |
-| `worker/`         | ✅ done     | Outbox/DLQ pollers, email workers, announcement fan-out, token/session/outbox cleanup             |
+| `worker/`         | ✅ done     | Outbox/DLQ pollers, email workers, booking reminders, announcement fan-out, token/session/outbox cleanup |
 | `shared/`         | ✅ done     | Cross-cutting: context helpers, error types (`ErrNotFound`, `ErrForbidden`), pagination, validator, tokens, mailer, testutil |
 | `infrastructure/` | ✅ done     | DB (pgx), Redis, logger, env config, sanitizer, metrics, bootstrap, retry                         |
-| `consultations/`  | ⬜ scaffold | 1:1 session booking, availability slots, rescheduling — Phase 4                                   |
-| `notifications/`  | ⬜ scaffold | Delivery pipeline, reminders (24h + 3h), re-engagement — emails currently run through `worker/`   |
-| `history/`        | ⬜ scaffold | Activity log (`activity_log` table)                                                               |
+| `consultations/`  | 🔄 partial  | 1:1 booking: generated slots, briefs, bookings, reschedule/cancel, admin actions, reminders (24h + 3h) — Phase 4 |
+| `notifications/`  | 🔄 partial  | In-app inbox (list, mark read); emails and reminders run through `worker/` — Phase 4              |
+| `activity/`       | ✅ done     | User activity history (`activity_log`), `GET /api/v1/history`; booking events written in the service transaction |
 | `progress/`       | ⬜ scaffold | Standalone completion tracking (currently inline in `content/`)                                   |
 | `app/`            | ⬜ scaffold | App-level shared logic                                                                            |
 | `payments/`       | 📋 planned  | Stripe + Przelewy24, course/content access, gift coupons, admin refunds — no directory yet        |
@@ -134,13 +134,13 @@ The backend lives under `backend/internal/`. Status as of 2026-10-15:
 | `content/`        | Learning content items (video, book, presentation), completion tracking, individual access grants |
 | `consultations/`  | 1:1 session booking, availability slot management, rescheduling                                   |
 | `payments/`       | Stripe + Przelewy24 integration, course/content access, gift coupons, admin refunds               |
-| `notifications/`  | Delivery pipeline, reminder scheduling (24h + 3h), re-engagement (14-day inactivity)              |
+| `notifications/`  | In-app notification inbox; emails, booking reminders (24h + 3h) and alerts are workers in `worker/` |
 | `analytics/`      | UTM attribution, user activity tracking                                                           |
 | `pnl/`            | P&L reporting — monthly + per-course, expenses, campaign costs, ROAS                              |
 | `admin/`          | User management (deactivate/delete/role), announcements, full audit trail                         |
 | `notes/`          | Personal notes linked to course or content item, CRUD, full-text search                           |
 | `articles/`       | Admin-managed articles (draft/published), SEO metadata, soft delete, public SSR pages             |
-| `history/`        | Activity log — user action history (`activity_log` table)                                         |
+| `activity/`       | Activity log — user action history (`activity_log` table), `GET /api/v1/history`                  |
 | `app/`            | Shared app-level logic and bootstrap                                                              |
 | `shared/`         | Cross-cutting: JWT middleware, error types (`ErrNotFound`, `ErrForbidden`), pagination            |
 | `infrastructure/` | DB, Redis, logger, config, storage, email, sanitizer, metrics                                     |
@@ -212,7 +212,7 @@ Business Operation (e.g. a course grant, or POST /briefs in Phase 4)
          (e.g. booking)        (e.g. confirmation email)
 ```
 
-**Worker resilience:** outbox entries stay `pending` and are retried with exponential backoff, and only become `failed` after 3 attempts. Email workers retry 3× with exponential backoff and jitter, then write to the Dead Letter Queue (`failed_jobs` table); the DLQ retry worker re-drives unresolved entries (`resolved_at IS NULL`, up to 6 attempts), and they are listed via the admin API (`GET /api/v1/admin/dlq`).
+**Worker resilience:** outbox entries stay `pending` and are retried with exponential backoff, and only become `failed` after 3 attempts. Email workers retry 3× with exponential backoff and jitter, then write to the Dead Letter Queue (`failed_jobs` table); the DLQ retry worker re-drives unresolved entries (`resolved_at IS NULL`, up to 6 attempts), and they are listed via the admin API (`GET /api/v1/admin/dlq`). A failed email that carries a one-time token is stored redacted (user id, expiry, token hash) as a terminal row, because it cannot be re-sent. On SIGTERM the worker waits up to 30 s for its goroutines (the dev compose gives the container 40 s before SIGKILL).
 
 Event type constants live in `internal/events/types.go`; payload structs in `internal/events/payloads.go`.
 
@@ -295,7 +295,9 @@ Key variables from `.env.example`:
 | `REDIS_PASSWORD`    | —                | Required by `docker-compose.dev.yml`; production also requires an explicit `REDIS_TLS` |
 | `JWT_SECRET`        | — (empty)        | Must be set; no built-in default  |
 | `CORS_TRUSTED_ORIGINS` | `http://localhost:3000` outside production | Required and https-only in production |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` | — | Email delivery (worker) |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_SENDER` | `SMTP_HOST` = `stub` | Email delivery (worker); the `stub` host needs no credentials and is refused in production, any other host needs username, password and sender |
+| `FAILED_JOB_DIGEST_INTERVAL` | `3h`    | How often the worker emails the admins the new dead-letter queue failures (Go duration; nothing new, no email) |
+| `BASE_URL`          | — (required)     | Public URL used in email links (worker); absolute http(s) URL without a trailing slash, https in production — the worker refuses to start otherwise |
 | `STORAGE_ENDPOINT`  | `http://localhost:9000` | MinIO (local) / R2 (prod); client not implemented yet |
 | `STRIPE_SECRET_KEY` | —                | Stripe secret API key (Phase 7)   |
 | `P24_MERCHANT_ID`   | —                | Przelewy24 merchant ID (Phase 7)  |
@@ -358,8 +360,8 @@ cd frontend && npm run type-check
 | 1.1   | Spike — physical data model and database schema                              | ✅ Complete    |
 | 2     | Auth & Users — JWT, registration, verification, profiles                     | ✅ Complete    |
 | 2.2   | 2FA / TOTP (future)                                                          | ⬜ Planned     |
-| 3     | Courses, Content & Admin — catalog, content, reviews, notes, announcements   | 🔄 Wrapping up — leftovers moved to later phases |
-| **4** | **Consultation Event Flow — brief → workers → booking → rescheduling → notifications** | **🔜 Next**    |
+| 3     | Courses, Content & Admin — catalog, content, reviews, notes, announcements   | ✅ Complete — leftovers moved to later phases |
+| **4** | **Consultation Event Flow — brief → workers → booking → rescheduling → notifications** | **🔄 In Progress** |
 | 4.1   | Support Chat — WebSocket server, real-time messaging, subadmin role          | ⬜ Planned     |
 | 5     | Frontend Auth & Shell — Nuxt SSR auth forms, JWT state, protected routing    | ⬜ Planned     |
 | 6     | Frontend Content, Consultations & Admin — views, brief form, admin panel     | ⬜ Planned     |
@@ -367,20 +369,6 @@ cd frontend && npm run type-check
 | 7     | Payments & Course Access — Stripe, Przelewy24, webhooks, UTM attribution     | ⬜ Planned     |
 | 8     | Frontend SEO & Course Pages — landing pages, SEO meta, GA4, Cookiebot        | ⬜ Planned     |
 | 9     | P&L & Analytics — expenses, Google Ads import, P&L views, ROAS               | ⬜ Planned     |
-
------ | --------------------------------------------------------------- | -------------- |
-| 1     | Backend foundation — project structure, infrastructure, CI      | ✅ Complete    |
-| 1.1   | Spike — physical data model and database schema                 | ✅ Complete    |
-| 2     | Auth & Users — JWT, registration, verification, profiles        | ✅ Complete    |
-| **3** | **Courses & Content — catalog, content items, completion tracking** | 🔄 In Progress |
-| 4     | Consultations — booking, availability, rescheduling             | ⬜ Planned     |
-| 4.1   | Spike — real-time support chat (WebSocket)                      | ⬜ Planned     |
-| 5     | Payments — Stripe, Przelewy24, access grants, coupons           | ⬜ Planned     |
-| 6     | Notifications — delivery pipeline, reminders, re-engagement     | ⬜ Planned     |
-| 6.1   | Spike — discount and coupon engine                              | ⬜ Planned     |
-| 7     | Admin — user management, announcements, audit trail             | ⬜ Planned     |
-| 8     | Analytics & P&L — UTM attribution, revenue reporting, ROAS      | ⬜ Planned     |
-| 9     | Frontend — Nuxt 4 SSR, full UI, SEO, i18n                       | ⬜ Planned     |
 
 ---
 

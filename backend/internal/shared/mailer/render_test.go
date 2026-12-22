@@ -264,6 +264,39 @@ func TestRenderEmailBookingReminderTemplates(t *testing.T) {
 	})
 }
 
+func TestRenderEmailFailedJobTemplates(t *testing.T) {
+	Convey("failed-job digest and critical alert email templates", t, func() {
+		Convey("The digest shows the total, the per type lines and points to the attachment", func() {
+			data := map[string]any{"name": "Anna", "total": "7", "summary": "booking.user.created: 5\nuser.blocked: 2"}
+
+			subject, plainBody, htmlBody, err := renderEmail("email_failed_job_digest.html", data)
+
+			So(err, ShouldBeNil)
+			So(subject, ShouldContainSubstring, "7 failed jobs")
+			for _, body := range []string{plainBody, htmlBody} {
+				So(body, ShouldContainSubstring, "Anna")
+				So(body, ShouldContainSubstring, "booking.user.created: 5")
+				So(body, ShouldContainSubstring, "user.blocked: 2")
+				So(body, ShouldContainSubstring, "attached CSV")
+			}
+		})
+
+		Convey("The critical alert shows what happened and when", func() {
+			data := map[string]any{"name": "Anna", "reason": "a worker panicked", "detail": "worker w panicked and was restarted", "occurred_at": "2031-05-01T10:30:00Z"}
+
+			subject, plainBody, htmlBody, err := renderEmail("email_failed_job_critical.html", data)
+
+			So(err, ShouldBeNil)
+			So(subject, ShouldContainSubstring, "critical alert")
+			So(subject, ShouldContainSubstring, "a worker panicked")
+			for _, body := range []string{plainBody, htmlBody} {
+				So(body, ShouldContainSubstring, "worker w panicked and was restarted")
+				So(body, ShouldContainSubstring, "2031-05-01T10:30:00Z")
+			}
+		})
+	})
+}
+
 func TestRenderEmailBookingCreatedUserAndCancelledTemplates(t *testing.T) {
 	Convey("booking created (client) and cancelled email templates", t, func() {
 		data := map[string]any{

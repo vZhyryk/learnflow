@@ -1,0 +1,116 @@
+{{define "subject"}}LearnFlow: {{.total}} failed jobs in the dead-letter queue{{end}}
+
+{{define "plainBody"}}
+Hello {{.name}},
+
+{{.total}} jobs failed since the previous report and are in the dead-letter queue.
+
+By event type:
+{{.summary}}
+
+The details are in the attached CSV file (up to 500 rows).
+
+— The LearnFlow Team
+{{end}}
+
+{{define "htmlBody"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <title>Failed jobs — LearnFlow</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f4f6f9;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f6f9;padding:40px 0;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;">
+
+          <!-- Logo / Header -->
+          <tr>
+            <td align="center" style="padding-bottom:24px;">
+              <table role="presentation" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="background-color:#2563eb;border-radius:12px;padding:10px 20px;">
+                    <span style="color:#ffffff;font-size:20px;font-weight:700;letter-spacing:-0.5px;">LearnFlow</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Card -->
+          <tr>
+            <td style="background-color:#ffffff;border-radius:16px;box-shadow:0 1px 4px rgba(0,0,0,0.08);overflow:hidden;">
+
+              <!-- Top bar -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="background-color:#2563eb;height:4px;font-size:0;line-height:0;">&nbsp;</td>
+                </tr>
+              </table>
+
+              <!-- Body -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="padding:40px 48px 24px;">
+
+                    <!-- Icon -->
+                    <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
+                      <tr>
+                        <td style="background-color:#ecfdf5;border-radius:50%;width:56px;height:56px;text-align:center;vertical-align:middle;">
+                          <span aria-hidden="true" style="font-size:28px;line-height:56px;">⚠️</span>
+                        </td>
+                      </tr>
+                    </table>
+
+                    <h1 style="margin:0 0 8px;font-size:24px;font-weight:700;color:#111827;letter-spacing:-0.5px;">
+                      {{.total}} failed jobs
+                    </h1>
+                    <p style="margin:0 0 20px;font-size:15px;color:#6b7280;line-height:1.6;">
+                      Hi <strong style="color:#111827;">{{.name}}</strong>, {{.total}} jobs failed since the previous report and are in the dead-letter queue.
+                    </p>
+
+                    <!-- Details -->
+                    <p style="margin:0 0 8px;font-size:13px;color:#6b7280;">By event type</p>
+                    <p style="margin:0;padding:12px 16px;background-color:#f9fafb;border-radius:8px;font-size:14px;color:#111827;line-height:1.6;white-space:pre-line;">{{.summary}}</p>
+                    <p style="margin:20px 0 0;padding:12px 16px;background-color:#eff6ff;color:#1e40af;border-radius:8px;font-size:14px;line-height:1.6;">
+                      The details are in the attached CSV file (up to 500 rows).
+                    </p>
+
+                  </td>
+                </tr>
+              </table>
+
+              <!-- Footer note -->
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+                <tr>
+                  <td style="padding:8px 48px 32px;">
+                    <p style="margin:0;font-size:12px;color:#9ca3af;line-height:1.6;">
+                      This report is sent every few hours and only when there is something new.
+                    </p>
+                  </td>
+                </tr>
+              </table>
+
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td style="padding:24px 0 8px;text-align:center;">
+              <p style="margin:0;font-size:12px;color:#9ca3af;">
+                © 2026 LearnFlow. All rights reserved.
+              </p>
+            </td>
+          </tr>
+
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>
+{{end}}

@@ -16,14 +16,21 @@ import (
 // intentionally no max-retry cap, since a worker that exits forever on a transient error is worse.
 const restartBackoff = time.Second
 
+// PanicAlerter is told about a worker panic after it was logged; the worker is restarted either way.
+type PanicAlerter interface {
+	WorkerPanicked(ctx context.Context, workerName string)
+}
+
 // RunWithRecovery runs w.Run in a loop, recovering/logging panics and restarting after
 // restartBackoff, until ctx is done. Callers own their own WaitGroup bookkeeping.
 func RunWithRecovery(ctx context.Context, log *logger.Logger, w Worker) {
+	RunSupervised(ctx, log, nil, w)
+}
+
+// RunSupervised is RunWithRecovery that also reports each panic to alerter (nil: log only).
+func RunSupervised(ctx context.Context, log *logger.Logger, alerter PanicAlerter, w Worker) {
 	for {
-		func() {
-			defer handleRecover(log)
-			w.Run(ctx)
-		}()
+		runRecovered(ctx, log, alerter, w)
 		if ctx.Err() != nil {
 			return
 		}
@@ -35,12 +42,30 @@ func RunWithRecovery(ctx context.Context, log *logger.Logger, w Worker) {
 	}
 }
 
-func handleRecover(log *logger.Logger) {
-	if r := recover(); r != nil {
-		log.Error(fmt.Errorf("worker panic: %v", r), map[string]any{
-			"stack": string(debug.Stack()),
-		})
-	}
+// runRecovered runs w.Run once; a panic is logged and, while the context is alive, reported to alerter.
+func runRecovered(ctx context.Context, log *logger.Logger, alerter PanicAlerter, w Worker) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
+		}
+		logPanic(log, r)
+		if alerter != nil && ctx.Err() == nil {
+			alerter.WorkerPanicked(ctx, workerName(w))
+		}
+	}()
+	w.Run(ctx)
+}
+
+func logPanic(log *logger.Logger, r any) {
+	log.Error(fmt.Errorf("worker panic: %v", r), map[string]any{
+		"stack": string(debug.Stack()),
+	})
+}
+
+// workerName names a worker by its type without the module path, e.g. "*worker.Poller[worker.OutboxPoller]".
+func workerName(w Worker) string {
+	return strings.ReplaceAll(fmt.Sprintf("%T", w), "learnflow_backend/internal/", "")
 }
 
 // requiredFielder is a payload that lists its mandatory fields and the parts of its idempotency key.
@@ -81,12 +106,12 @@ func GenerateIdempotencyKey[T requiredFielder](event string, p T) string {
 	return val.String()
 }
 
-// HandleProcess renders template with the values of fields and sends it to the payload's recipient.
-func HandleProcess[T requiredFielder](p T, m Mailer, fields []SchemaField[T], baseURL, template string) error {
+// sendEmail renders template with the values of fields and sends it to the payload's recipient, with files attached.
+func sendEmail[T requiredFielder](p T, m Mailer, fields []SchemaField[T], baseURL, template string, files []string) error {
 	data := make(map[string]string, len(fields))
 	for _, f := range fields {
 		data[f.Name] = f.Value(p, baseURL)
 	}
 
-	return m.Send(template, data, mailer.CCUser{Mail: p.GetEmail()}, nil)
+	return m.Send(template, data, mailer.CCUser{Mail: p.GetEmail()}, files)
 }

@@ -1539,7 +1539,11 @@ CREATE TABLE failed_jobs (
     resolved_at     timestamptz,
     resolution_note text,
     created_at      timestamptz NOT NULL DEFAULT now(),
-    updated_at      timestamptz NOT NULL DEFAULT now()
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+
+    -- [alerted_at]: added in migration 000024 — set when the failed-job digest (NOTI-10) reports the row to the admins.
+    -- NULL = not reported yet; the digest takes those rows and marks them in one UPDATE, so each row is reported once.
+    alerted_at      timestamptz
 );
 
 -- [Partial index WHERE resolved_at IS NULL]: DLQ management query:
@@ -1548,6 +1552,11 @@ CREATE TABLE failed_jobs (
 -- Resolved jobs are archived state and never queried this way again.
 CREATE INDEX idx_failed_jobs_failed_at_unresolved
     ON failed_jobs(failed_at DESC) WHERE resolved_at IS NULL;
+
+-- [Partial index WHERE alerted_at IS NULL]: added in migration 000024 (with the column) — the digest reads and marks the not yet reported rows
+-- (UPDATE ... WHERE alerted_at IS NULL) and the burst check counts recent ones; reported rows are history.
+CREATE INDEX idx_failed_jobs_failed_at_unalerted
+    ON failed_jobs(failed_at) WHERE alerted_at IS NULL;
 
 -- ---------------------------------------------------------------------------
 -- 22. ADMIN ACTIONS

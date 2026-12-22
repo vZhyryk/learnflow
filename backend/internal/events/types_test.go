@@ -28,6 +28,8 @@ func TestIsKnownEventType(t *testing.T) {
 			So(IsKnownEventType(EventBookingUserCancelled), ShouldBeTrue)
 			So(IsKnownEventType(EventBookingAdminReminder), ShouldBeTrue)
 			So(IsKnownEventType(EventBookingUserReminder), ShouldBeTrue)
+			So(IsKnownEventType(EventFailedJobDigest), ShouldBeTrue)
+			So(IsKnownEventType(EventFailedJobCritical), ShouldBeTrue)
 			So(IsKnownEventType(EventPaymentCompleted), ShouldBeTrue)
 			So(IsKnownEventType(EventRegistrationAttemptOnExistingEmail), ShouldBeTrue)
 		})
@@ -187,6 +189,50 @@ func TestBookingReminderPayloadFields(t *testing.T) {
 		Convey("The notification keeps only the booking id", func() {
 			So(validReminderPayload().NotificationData(), ShouldResemble, map[string]any{"booking_id": "b-1"})
 			So(validReminderPayload().GetEmail(), ShouldEqual, "bob@example.com")
+		})
+	})
+}
+
+func TestFailedJobAlertPayloads(t *testing.T) {
+	digest := FailedJobDigestPayload{RecipientID: "a-1", AdminName: "Anna", Email: "a@example.com", BatchID: "2031-05-01T10:30:00Z", Total: 3, Summary: "x: 3"}
+	critical := FailedJobCriticalPayload{RecipientID: "a-1", AdminName: "Anna", Email: "a@example.com", Reason: "worker_panic", Detail: "worker w panicked", OccurredAt: "2031-05-01T10:30:00Z"}
+
+	Convey("Given the failed-job alert payloads", t, func() {
+		Convey("A digest key is one per admin and batch", func() {
+			other := digest
+			other.BatchID = "2031-05-01T13:30:00Z"
+
+			So(digest.GetIdempotencyKey(), ShouldResemble, []string{"a-1", "2031-05-01T10:30:00Z"})
+			So(other.GetIdempotencyKey(), ShouldNotResemble, digest.GetIdempotencyKey())
+		})
+
+		Convey("A critical alert key changes with the reason, the detail and the time", func() {
+			for _, change := range []func(*FailedJobCriticalPayload){
+				func(p *FailedJobCriticalPayload) { p.Reason = "failure_burst" },
+				func(p *FailedJobCriticalPayload) { p.Detail = "worker x panicked" },
+				func(p *FailedJobCriticalPayload) { p.OccurredAt = "2031-05-01T10:45:00Z" },
+			} {
+				p := critical
+				change(&p)
+
+				So(p.GetIdempotencyKey(), ShouldNotResemble, critical.GetIdempotencyKey())
+			}
+		})
+
+		Convey("Complete payloads have no missing field and empty ones miss every one", func() {
+			for _, field := range append(digest.RequiredFields(), critical.RequiredFields()...) {
+				So(field.IsValid(), ShouldBeTrue)
+			}
+			for _, field := range append((FailedJobDigestPayload{}).RequiredFields(), (FailedJobCriticalPayload{}).RequiredFields()...) {
+				So(field.IsValid(), ShouldBeFalse)
+			}
+		})
+
+		Convey("The notification keeps no addresses, names or error texts", func() {
+			So(digest.NotificationData(), ShouldResemble, map[string]any{"batch_id": "2031-05-01T10:30:00Z", "total": 3})
+			So(critical.NotificationData(), ShouldResemble, map[string]any{"reason": "worker_panic"})
+			So(digest.GetEmail(), ShouldEqual, "a@example.com")
+			So(critical.GetEmail(), ShouldEqual, "a@example.com")
 		})
 	})
 }

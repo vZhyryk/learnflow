@@ -27,6 +27,8 @@ const (
 	EventRegistrationAttemptOnExistingEmail EventType = "user.existed.register"
 	EventAnnouncementDeliver                EventType = "announcement.deliver"
 	EventGrantAccess                        EventType = "user.grant.access"
+	EventFailedJobDigest                    EventType = "failed_job.digest"
+	EventFailedJobCritical                  EventType = "failed_job.critical"
 )
 
 // IsKnownEventType reports whether t is a registered event type.
@@ -54,6 +56,8 @@ func IsKnownEventType(t EventType) bool {
 		EventBookingUserCancelled,
 		EventBookingAdminReminder,
 		EventBookingUserReminder,
+		EventFailedJobDigest,
+		EventFailedJobCritical,
 		EventGrantAccess:
 		return true
 	}
@@ -73,4 +77,5 @@ const (
 	AggregationTypeBooking      AggregationType = "booking"
 	AggregationTypePayment      AggregationType = "payment"
 	AggregationTypeAnnouncement AggregationType = "announcement"
+	AggregationTypeFailedJob    AggregationType = "failed_job"
 )

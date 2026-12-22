@@ -363,6 +363,81 @@ func (p BookingReminderPayload) RequiredFields() []Field {
 	}
 }
 
+// FailedJobDigestPayload tells one admin how many jobs reached the dead-letter queue since the previous digest;
+// BatchID (the alerted_at of the reported rows) lets the email worker attach the details as a CSV file.
+type FailedJobDigestPayload struct {
+	RecipientID string `json:"recipient_id"`
+	AdminName   string `json:"admin_name"`
+	Email       string `json:"email"`
+	BatchID     string `json:"batch_id"`
+	Total       int    `json:"total"`
+	Summary     string `json:"summary"`
+}
+
+// GetIdempotencyKey returns the fields that identify a unique digest: one per admin and batch.
+func (p FailedJobDigestPayload) GetIdempotencyKey() []string {
+	return []string{p.RecipientID, p.BatchID}
+}
+
+// GetEmail returns the recipient address.
+func (p FailedJobDigestPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: no addresses, names or error texts.
+func (p FailedJobDigestPayload) NotificationData() map[string]any {
+	return map[string]any{"batch_id": p.BatchID, "total": p.Total}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p FailedJobDigestPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "AdminName", IsValid: func() bool { return p.AdminName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "BatchID", IsValid: func() bool { return p.BatchID != "" }},
+		{Name: "Total", IsValid: func() bool { return p.Total > 0 }},
+		{Name: "Summary", IsValid: func() bool { return p.Summary != "" }},
+	}
+}
+
+// FailedJobCriticalPayload tells one admin at once about a critical problem: a worker panic or a burst of failed jobs.
+type FailedJobCriticalPayload struct {
+	RecipientID string `json:"recipient_id"`
+	AdminName   string `json:"admin_name"`
+	Email       string `json:"email"`
+	Reason      string `json:"reason"`
+	Detail      string `json:"detail"`
+	OccurredAt  string `json:"occurred_at"`
+}
+
+// GetIdempotencyKey returns the fields that identify a unique alert: admin, reason, detail and time.
+func (p FailedJobCriticalPayload) GetIdempotencyKey() []string {
+	return []string{p.RecipientID, p.Reason, p.Detail, p.OccurredAt}
+}
+
+// GetEmail returns the recipient address.
+func (p FailedJobCriticalPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the reason only.
+func (p FailedJobCriticalPayload) NotificationData() map[string]any {
+	return map[string]any{"reason": p.Reason}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p FailedJobCriticalPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "AdminName", IsValid: func() bool { return p.AdminName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "Reason", IsValid: func() bool { return p.Reason != "" }},
+		{Name: "Detail", IsValid: func() bool { return p.Detail != "" }},
+		{Name: "OccurredAt", IsValid: func() bool { return p.OccurredAt != "" }},
+	}
+}
+
 // BookingCancelPayload tells one party that a booking was cancelled by the other.
 // The recipient's own name is the first name; the other party's is the full name.
 type BookingCancelPayload struct {

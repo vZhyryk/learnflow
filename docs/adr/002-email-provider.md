@@ -33,7 +33,7 @@ EMAIL_FROM=noreply@learnflow.com
 ## Implementation status (2026-11-19)
 
 - Mail is sent over SMTP with `gopkg.in/mail.v2` (`internal/shared/mailer`); Resend and `github.com/resend/resend-go` are not used.
-- Configuration is `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER` (`cmd/worker/main.go`); `EMAIL_PROVIDER`, `RESEND_API_KEY` and `EMAIL_FROM` do not exist. `SMTP_HOST` defaults to `stub`, and a production guard refuses it there.
+- Configuration is `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_SENDER` (`cmd/worker/main.go`); `EMAIL_PROVIDER`, `RESEND_API_KEY` and `EMAIL_FROM` do not exist. `SMTP_HOST` defaults to `stub`, and a production guard refuses it there. The stub host needs no username, password or sender; any other host needs all three. The worker also validates `BASE_URL` (absolute http(s) URL, https in production) because email links are built from it.
 - `delivery_status = 'stubbed'` is not implemented: the allowed values are `pending | skipped | sent | failed`.
 - There is no `EmailSender` interface; the worker uses the concrete `*mailer.Mailer`.
 - The decision itself (an external transactional email service, SMTP-compatible) still holds: Resend can be used as the SMTP relay by changing the `SMTP_*` values.

@@ -1,6 +1,6 @@
 Project LearnFlowDatabase {
   database_type: "PostgreSQL"
-  Note: 'Synchronized with backend/migrations through migration 000023. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
+  Note: 'Synchronized with backend/migrations through migration 000024. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
 }
 
 Table users {
@@ -658,9 +658,11 @@ Table failed_jobs {
   resolution_note text
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
+  alerted_at timestamptz [note: 'Added in 000024: set when the failed-job digest reports the row; NULL = not reported yet']
 
   indexes {
     failed_at [name: 'idx_failed_jobs_failed_at_unresolved', note: 'Partial DESC index WHERE resolved_at IS NULL']
+    failed_at [name: 'idx_failed_jobs_failed_at_unalerted', note: 'Partial index WHERE alerted_at IS NULL (000024)']
   }
 }
 

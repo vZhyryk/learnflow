@@ -26,5 +26,8 @@ func NewEmailWorkers(deps EmailDeps) []Worker {
 
 		NewBookingReminderAdmin(deps),
 		NewBookingReminderUser(deps),
+
+		NewFailedJobDigestEmail(deps),
+		NewFailedJobCriticalEmail(deps),
 	}
 }

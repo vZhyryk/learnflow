@@ -208,3 +208,53 @@ func TestRunWithRecoveryProtectsOutboxPollerFromNilDBPanic(t *testing.T) {
 		})
 	})
 }
+
+type recordingPanicAlerter struct {
+	names chan string
+}
+
+func (a *recordingPanicAlerter) WorkerPanicked(_ context.Context, workerName string) {
+	a.names <- workerName
+}
+
+func TestRunSupervisedReportsEachPanic(t *testing.T) {
+	Convey("Given a worker that panics once and an alerter", t, func() {
+		w := &panicNTimesWorker{n: 1, calledCh: make(chan int32, 3)}
+		alerter := &recordingPanicAlerter{names: make(chan string, 3)}
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+
+		done := make(chan struct{})
+		go func() {
+			RunSupervised(ctx, testutil.NewTestLogger(), alerter, w)
+			close(done)
+		}()
+
+		Convey("The alerter hears about the panic with the worker's type name, without the module path", func() {
+			select {
+			case name := <-alerter.names:
+				So(name, ShouldEqual, "*worker.panicNTimesWorker")
+			case <-time.After(5 * time.Second):
+				t.Fatal("the panic was not reported")
+			}
+
+			cancel()
+			<-done
+		})
+	})
+}
+
+func TestRunSupervisedDoesNotReportAPanicDuringShutdown(t *testing.T) {
+	Convey("Given a worker that panics after the context was cancelled", t, func() {
+		w := &panicNTimesWorker{n: 1, calledCh: make(chan int32, 2)}
+		alerter := &recordingPanicAlerter{names: make(chan string, 1)}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		RunSupervised(ctx, testutil.NewTestLogger(), alerter, w)
+
+		Convey("No alert is sent", func() {
+			So(alerter.names, ShouldBeEmpty)
+		})
+	})
+}

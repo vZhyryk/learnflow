@@ -787,11 +787,15 @@ CREATE TABLE failed_jobs (
     resolved_at     timestamptz,
     resolution_note text,
     created_at      timestamptz NOT NULL DEFAULT now(),
-    updated_at      timestamptz NOT NULL DEFAULT now()
+    updated_at      timestamptz NOT NULL DEFAULT now(),
+    alerted_at      timestamptz
 );
 
 CREATE INDEX idx_failed_jobs_failed_at_unresolved
     ON failed_jobs(failed_at DESC) WHERE resolved_at IS NULL;
+
+CREATE INDEX idx_failed_jobs_failed_at_unalerted
+    ON failed_jobs(failed_at) WHERE alerted_at IS NULL;
 
 -- ---------------------------------------------------------------------------
 -- 22. ADMIN ACTIONS

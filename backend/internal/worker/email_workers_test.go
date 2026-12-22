@@ -40,7 +40,7 @@ func TestNewEmailWorkersRegistration(t *testing.T) {
 	Convey("Given every email worker returned by NewEmailWorkers", t, func() {
 		workers := NewEmailWorkers(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL})
 
-		So(workers, ShouldHaveLength, 20)
+		So(workers, ShouldHaveLength, 22)
 
 		recording := 0
 		for _, w := range workers {
@@ -48,7 +48,7 @@ func TestNewEmailWorkersRegistration(t *testing.T) {
 				recording++
 			}
 		}
-		So(recording, ShouldEqual, 9)
+		So(recording, ShouldEqual, 11)
 
 		eventTypes := map[string]bool{}
 		names := map[string]bool{}
