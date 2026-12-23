@@ -10,6 +10,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"strings"
+	"time"
+
 	"learnflow_backend/cmd/api/app"
 	"learnflow_backend/internal/access"
 	"learnflow_backend/internal/activity"
@@ -46,6 +50,9 @@ import (
 	"learnflow_backend/internal/notifications"
 	notificationsrepository "learnflow_backend/internal/notifications/repository"
 	notificationsservice "learnflow_backend/internal/notifications/service"
+	"learnflow_backend/internal/progress"
+	progressrepository "learnflow_backend/internal/progress/repository"
+	progressservice "learnflow_backend/internal/progress/service"
 	"learnflow_backend/internal/review"
 	reviewrepository "learnflow_backend/internal/review/repository"
 	reviewservice "learnflow_backend/internal/review/service"
@@ -54,9 +61,6 @@ import (
 	"learnflow_backend/internal/users"
 	usersrepository "learnflow_backend/internal/users/repository"
 	usersservice "learnflow_backend/internal/users/service"
-	"net/http"
-	"strings"
-	"time"
 
 	"github.com/justinas/alice"
 )
@@ -129,6 +133,8 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 
 	route.registerUserDataRoutes(router, chains.StaticWithAuth, activityRepo)
 
+	route.registerProgressRoutes(router, accessChecker, activityRepo, transactor, chains.StaticWithAuth, adminStaticWithAuth)
+
 	// Admin Routes
 	adminRepo := adminrepository.NewRepository(a.DB)
 	adminSvc := adminservice.New(
@@ -178,6 +184,12 @@ func (route *RouteHandler) registerUserDataRoutes(router *http.ServeMux, authCha
 
 	notificationsSvc := notificationsservice.New(notificationsrepository.NewRepository(route.App.DB))
 	notifications.RegisterNotificationsRoutes(router, notificationsSvc, authChain, route.App.Logger)
+}
+
+// registerProgressRoutes wires the progress module: userChain for the signed-in user, adminChain for admins and subadmins.
+func (route *RouteHandler) registerProgressRoutes(router *http.ServeMux, accessChecker *access.Checker, activityRepo *activityrepository.Repository, transactor *db.PgxTransactor, userChain, adminChain alice.Chain) {
+	svc := progressservice.New(progressrepository.NewRepository(route.App.DB), accessChecker, activityRepo, transactor)
+	progress.RegisterProgressRoutes(router, svc, userChain, adminChain, route.App.Logger)
 }
 
 // registerConsultationRoutes wires the consultations module: userChain for clients, adminChain for admins and subadmins, onlyAdminChain for admin-only actions.

@@ -19,8 +19,8 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// defaultMetricsAddr is where the API serves /metrics, apart from the public listener; API_METRICS_ADDR overrides it,
-// an empty value turns it off.
+// defaultMetricsAddr is where the API serves /metrics, apart from the public listener; API_METRICS_ADDR overrides it
+// (an empty value means the default).
 const defaultMetricsAddr = ":9092"
 
 func main() {

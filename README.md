@@ -27,7 +27,7 @@ The platform covers the full lifecycle of a learning product: course catalog, vi
 - Integrating external services (SMTP email and Prometheus/Grafana today; Stripe, Przelewy24 and Cloudflare R2 planned)
 - SSR frontend with Nuxt 4, Pinia, and a strict layered architecture (frontend work starts in Phase 5)
 
-**Current status:** Phase 4 of 9 is in progress. Phases 1–3 are complete (Phase 3, Courses, Content & Admin: courses, content, articles, reviews, notes, admin users/announcements/audit trail; its leftover items moved to later phases). **Phase 4 — Consultation Event Flow:** slots, briefs, bookings (create, reschedule, cancel), booking emails, reminders (24 h and 3 h before), the failed-job alerts (digest and critical), the notification inbox and the activity history are done; progress tracking and worker metrics are still open. Phase 2 (Auth & Users): JWT sessions, email flows, event-driven workers, unit + real-Postgres integration test coverage.
+**Current status:** Phase 4 of 9 is in progress. Phases 1–3 are complete (Phase 3, Courses, Content & Admin: courses, content, articles, reviews, notes, admin users/announcements/audit trail; its leftover items moved to later phases). **Phase 4 — Consultation Event Flow:** slots, briefs, bookings (create, reschedule, cancel), booking emails, reminders (24 h and 3 h before), the failed-job alerts (digest and critical), the notification inbox and the activity history are done; the worker metrics and the content completion with course progress are done as well. Phase 2 (Auth & Users): JWT sessions, email flows, event-driven workers, unit + real-Postgres integration test coverage.
 
 ---
 
@@ -121,7 +121,7 @@ The backend lives under `backend/internal/`. Status as of 2026-10-15:
 | `consultations/`  | 🔄 partial  | 1:1 booking: generated slots, briefs, bookings, reschedule/cancel, admin actions, reminders (24h + 3h) — Phase 4 |
 | `notifications/`  | 🔄 partial  | In-app inbox (list, mark read); emails and reminders run through `worker/` — Phase 4              |
 | `activity/`       | ✅ done     | User activity history (`activity_log`), `GET /api/v1/history`; booking events written in the service transaction |
-| `progress/`       | ⬜ scaffold | Standalone completion tracking (currently inline in `content/`)                                   |
+| `progress/`       | ✅ done     | Content completion (`POST /api/v1/content/{id}/complete`), course progress % (`GET /api/v1/users/courses`, `/users/courses/{slug}`), admin per-user progress — Phase 4 |
 | `app/`            | ⬜ scaffold | App-level shared logic                                                                            |
 | `payments/`       | 📋 planned  | Stripe + Przelewy24, course/content access, gift coupons, admin refunds — no directory yet        |
 | `analytics/`      | 📋 planned  | UTM attribution, user activity tracking — no directory yet                                        |
@@ -245,7 +245,7 @@ The annotated schema is in [`infrastructure/postgres/init/explain_init.sql`](inf
 The observability stack runs as a separate Docker Compose profile:
 
 - **Prometheus** — scrapes the API (`api:9092`), the worker (`worker:9091`) and cAdvisor; evaluates the alert rules in `infrastructure/prometheus/rules/`
-- **Alertmanager + Mailpit** — firing alerts are emailed; locally the mails are caught by Mailpit at `http://localhost:8025`
+- **Alertmanager + Mailpit** — firing alerts are emailed; locally the mails are caught by Mailpit at `http://localhost:8025` (Alertmanager UI on `http://localhost:9093`, Prometheus on `http://localhost:9090`)
 - **Metrics** — request rate, errors and latency by route; worker results, busy ratio and durations; queue, outbox and dead-letter backlogs; business counts; Go, process, pool and container resources
 - **Grafana** — three provisioned dashboards (workers and queues, resources, API and business) at `http://localhost:3001`
 - `pg_stat_statements` is loaded in Postgres, but `postgres_exporter` is not wired up yet
@@ -304,8 +304,10 @@ Key variables from `.env.example`:
 | `CORS_TRUSTED_ORIGINS` | `http://localhost:3000` outside production | Required and https-only in production |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_SENDER` | `SMTP_HOST` = `stub` | Email delivery (worker); the `stub` host needs no credentials and is refused in production, any other host needs username, password and sender |
 | `FAILED_JOB_DIGEST_INTERVAL` | `3h`    | How often the worker emails the admins the new dead-letter queue failures (Go duration; nothing new, no email) |
-| `WORKER_METRICS_ADDR` | `:9091`        | Where the worker serves `/metrics` for Prometheus (empty turns it off); keep it off the public network |
+| `API_METRICS_ADDR` | `:9092`        | Where the API serves `/metrics` for Prometheus, apart from the public port; keep it off the public network |
+| `WORKER_METRICS_ADDR` | `:9091`        | Where the worker serves `/metrics` for Prometheus; keep it off the public network |
 | `WORKER_REDIS_POOL_SIZE` | `40` (dev compose) | Redis pool of the worker: each of its ~24 workers blocks one connection, so it must be larger than that |
+| `SONAR_DB_PASSWORD` | `sonar`        | Password of the `sonar` user of the Postgres that SonarQube and the integration tests share (`docker-compose.tests.yml`) |
 | `GRAFANA_PORT` / `GRAFANA_ADMIN_PASSWORD` | `3001` / `admin` | Host port and admin password of Grafana (set the password outside local development) |
 | `BASE_URL`          | — (required)     | Public URL used in email links (worker); absolute http(s) URL without a trailing slash, https in production — the worker refuses to start otherwise |
 | `STORAGE_ENDPOINT`  | `http://localhost:9000` | MinIO (local) / R2 (prod); client not implemented yet |

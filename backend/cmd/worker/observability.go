@@ -12,7 +12,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// defaultMetricsAddr is where the worker serves /metrics; WORKER_METRICS_ADDR overrides it, an empty value turns it off.
+// defaultMetricsAddr is where the worker serves /metrics; WORKER_METRICS_ADDR overrides it.
 const defaultMetricsAddr = ":9091"
 
 // setupObservability registers the worker's metrics (workers, pools, queue backlog, business counts) with reg and starts

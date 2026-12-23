@@ -13,8 +13,8 @@ import (
 )
 
 func TestSetupObservability_Integration(t *testing.T) {
-	Convey("Given a real database and Redis and the metrics server turned off", t, func() {
-		t.Setenv("WORKER_METRICS_ADDR", "")
+	Convey("Given a real database and Redis and the metrics server on a free port", t, func() {
+		t.Setenv("WORKER_METRICS_ADDR", "127.0.0.1:0")
 		pool := testutil.NewTestPool(t)
 		redisInstance := redis.NewInstance(testutil.NewTestRedisClient(t))
 		reg := prometheus.NewRegistry()

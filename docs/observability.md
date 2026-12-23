@@ -8,8 +8,8 @@ Prometheus pulls text from `/metrics` of each process every 5 seconds and keeps 
 
 | Process | `/metrics` | Reached by |
 |---------|-----------|------------|
-| API | `api:9092` (own small server, `API_METRICS_ADDR`, empty turns it off; the public `:8080` does not serve `/metrics`) | Prometheus job `api` |
-| Worker | `worker:9091` (own small server, `WORKER_METRICS_ADDR`, empty turns it off) | Prometheus job `worker` |
+| API | `api:9092` (own small server, `API_METRICS_ADDR`; the public `:8080` does not serve `/metrics`) | Prometheus job `api` |
+| Worker | `worker:9091` (own small server, `WORKER_METRICS_ADDR`) | Prometheus job `worker` |
 | Containers | cAdvisor `cadvisor:8080` | Prometheus job `cadvisor` |
 
 The API and worker metrics ports are open inside the compose network only. `/metrics` has no authentication, so never publish them.

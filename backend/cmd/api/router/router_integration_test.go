@@ -141,6 +141,26 @@ func TestNewRouterRouteAuth_Integration(t *testing.T) {
 			So(serveAs(route, http.MethodPut, "/v1/admin/consultations/bookings/33333333-3333-4333-8333-333333333333/cancel", subAdmin).Code, ShouldEqual, http.StatusForbidden)
 		})
 
+		Convey("Routes of the progress module require a token", func() {
+			for _, endpoint := range []struct{ method, path string }{
+				{http.MethodPost, "/api/v1/content/33333333-3333-4333-8333-333333333333/complete"},
+				{http.MethodGet, "/api/v1/users/courses"},
+				{http.MethodGet, "/api/v1/users/courses/go-backend"},
+				{http.MethodGet, "/api/v1/admin/users/33333333-3333-4333-8333-333333333333/progress"},
+			} {
+				So(serveAs(route, endpoint.method, endpoint.path, "").Code, ShouldEqual, http.StatusUnauthorized)
+			}
+		})
+
+		Convey("The per-user progress is open to a subadmin and closed to a student", func() {
+			const path = "/api/v1/admin/users/33333333-3333-4333-8333-333333333333/progress"
+			student, err := signer.GenerateAccessToken(&authdomain.User{ID: "55555555-5555-4555-8555-555555555555", Role: authdomain.UserRole("student")}, time.Minute)
+			So(err, ShouldBeNil)
+
+			So(serveAs(route, http.MethodGet, path, student).Code, ShouldEqual, http.StatusForbidden)
+			So(serveAs(route, http.MethodGet, path, subAdmin).Code, ShouldEqual, http.StatusNotFound)
+		})
+
 		Convey("The admin consultations list is open to a subadmin", func() {
 			code := serveAs(route, http.MethodPost, "/v1/admin/consultations/bookings", subAdmin).Code
 
