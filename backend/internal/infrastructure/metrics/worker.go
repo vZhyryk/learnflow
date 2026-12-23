@@ -138,6 +138,16 @@ func (m *WorkerMetrics) ObserveTick(worker string, d time.Duration, entries, pub
 	m.messages.WithLabelValues(worker, ResultFailed).Add(float64(entries - published))
 }
 
+// InitWorker creates the restart and panic series of a worker at zero, so the first panic is visible to increase().
+func (m *WorkerMetrics) InitWorker(worker string) {
+	if m == nil {
+		return
+	}
+
+	m.restarts.WithLabelValues(worker)
+	m.panics.WithLabelValues(worker)
+}
+
 // WorkerRestarted records a restart of a worker's Run loop.
 func (m *WorkerMetrics) WorkerRestarted(worker string) {
 	if m == nil {

@@ -129,7 +129,7 @@ func scanAnnouncementDeliveryPoller(row repository.RowScanner) (PollerEntry[Anno
 // NewAnnouncementDeliveryPoller returns a Poller that publishes pending announcement_email_deliveries rows
 // to Redis until ctx is cancelled.
 func NewAnnouncementDeliveryPoller(queryRunner db.QueryRunner, publisher events.Publisher, jsonLogger *logger.Logger, transactor Transactor) *Poller[AnnouncementDeliveryPoller] {
-	return NewPoller[AnnouncementDeliveryPoller](queryRunner, publisher, jsonLogger, transactor, "announcementDeliveryPoller", 5*time.Second, 3, SQLList[AnnouncementDeliveryPoller]{
+	return NewPoller[AnnouncementDeliveryPoller](queryRunner, publisher, jsonLogger, transactor, nameAnnouncementDeliveryPoller, 5*time.Second, 3, SQLList[AnnouncementDeliveryPoller]{
 		selectSQL:      querySelectAnnouncements,
 		markSuccessSQL: queryMarkAnnouncementSent,
 		markFailedSQL:  queryMarkAnnouncementFailed,

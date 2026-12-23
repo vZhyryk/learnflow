@@ -2,7 +2,8 @@ package metrics
 
 import (
 	"testing"
-	"time"
+
+	"learnflow_backend/internal/shared/testutil"
 
 	"github.com/prometheus/client_golang/prometheus"
 	. "github.com/smartystreets/goconvey/convey"
@@ -24,13 +25,12 @@ func TestHTTPMetrics(t *testing.T) {
 
 		Convey("A request is in flight until it ends, then it is counted by method, route and status", func() {
 			end := m.Begin()
-			during, _ := sample(t, reg, "http_requests_in_flight", nil)
+			during, _ := testutil.MetricValue(t, reg, "http_requests_in_flight", nil)
 
-			time.Sleep(time.Millisecond)
 			end("GET", "GET /v1/items/{id}", 404)
-			after, _ := sample(t, reg, "http_requests_in_flight", nil)
-			counted, _ := sample(t, reg, "http_requests_total", map[string]string{"method": "GET", "route": "/v1/items/{id}", "status": "404"})
-			observed, _ := sample(t, reg, "http_request_duration_seconds", map[string]string{"method": "GET", "route": "/v1/items/{id}"})
+			after, _ := testutil.MetricValue(t, reg, "http_requests_in_flight", nil)
+			counted, _ := testutil.MetricValue(t, reg, "http_requests_total", map[string]string{"method": "GET", "route": "/v1/items/{id}", "status": "404"})
+			observed, _ := testutil.MetricValue(t, reg, "http_request_duration_seconds", map[string]string{"method": "GET", "route": "/v1/items/{id}"})
 
 			So(during, ShouldEqual, 1)
 			So(after, ShouldEqual, 0)
@@ -41,7 +41,7 @@ func TestHTTPMetrics(t *testing.T) {
 		Convey("A request no pattern matched gets the unmatched route", func() {
 			m.Begin()("POST", "", 500)
 
-			counted, _ := sample(t, reg, "http_requests_total", map[string]string{"route": "unmatched", "status": "500"})
+			counted, _ := testutil.MetricValue(t, reg, "http_requests_total", map[string]string{"route": "unmatched", "status": "500"})
 			So(counted, ShouldEqual, 1)
 		})
 	})

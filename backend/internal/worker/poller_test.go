@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"learnflow_backend/internal/infrastructure/logger"
 	"learnflow_backend/internal/shared/testutil"
 
 	"github.com/jackc/pgx/v5"
@@ -18,13 +19,13 @@ func newTestPoller(runner *testutil.MockQueryRunner, publisher *mockPublisher, p
 		publisher = &mockPublisher{}
 	}
 	return &Poller[OutboxPoller]{
-		db:           runner,
+		txRunner:     txRunner{db: runner},
 		publisher:    publisher,
 		logger:       testutil.NewTestLogger(),
 		transactor:   testutil.NoopTransactor{},
 		actionName:   "testPoller",
 		pollInterval: pollInterval,
-		SQLList: SQLList[OutboxPoller]{
+		sqlList: SQLList[OutboxPoller]{
 			selectSQL:      querySelectAndLockPending,
 			markSuccessSQL: queryMarkPublished,
 			markFailedSQL:  queryMarkFailed,
@@ -69,6 +70,31 @@ func TestPollerRun(t *testing.T) {
 			p.Run(ctx)
 
 			So(pollCount.Load(), ShouldEqual, 0)
+		})
+	})
+}
+
+func TestPollerPollLogsATransactionFailureExceptOnShutdown(t *testing.T) {
+	Convey("Given a poller whose query fails", t, func() {
+		pollWith := func(err error) string {
+			runner := &testutil.MockQueryRunner{
+				QueryFn: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) { return nil, err },
+			}
+			log, buf := testutil.NewBufferLogger(logger.LevelInfo)
+			p := newTestPoller(runner, nil, time.Second)
+			p.logger = log
+
+			p.poll(context.Background())
+
+			return buf.String()
+		}
+
+		Convey("A database error is logged", func() {
+			So(pollWith(testutil.ErrDBUnexpected), ShouldContainSubstring, "testPoller.poll transaction")
+		})
+
+		Convey("A cancelled context during shutdown is not logged as an error", func() {
+			So(pollWith(context.Canceled), ShouldBeEmpty)
 		})
 	})
 }

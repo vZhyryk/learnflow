@@ -35,19 +35,9 @@ func insertReminderFixture(ctx context.Context, t *testing.T, tx pgx.Tx, status 
 
 	var f reminderFixture
 	f.clientID, f.consultantID = testutil.InsertRandomTestUser(t, tx), testutil.InsertRandomTestUser(t, tx)
-	insertUserProfile(ctx, t, tx, f.clientID, "Bob")
-	insertUserProfile(ctx, t, tx, f.consultantID, "Anna")
-	_, err := tx.Exec(ctx, `UPDATE user_profiles SET last_name = 'Kowalski' WHERE user_id = $1`, f.clientID)
-	So(err, ShouldBeNil)
-	_, err = tx.Exec(ctx, `UPDATE user_profiles SET last_name = 'Nowak' WHERE user_id = $1`, f.consultantID)
-	So(err, ShouldBeNil)
-
-	slotID := testutil.InsertTestConsultationSlot(t, tx, f.consultantID, "2031-05-01", "09:00", "booked")
-	var briefID string
-	So(tx.QueryRow(ctx, `INSERT INTO consultation_briefs (user_id, slot_id, goal_type, goal, context) VALUES ($1, $2, 'analyze_situation', 'goal', 'context') RETURNING id`,
-		f.clientID, slotID).Scan(&briefID), ShouldBeNil)
-	So(tx.QueryRow(ctx, `INSERT INTO consultation_bookings (brief_id, user_id, slot_id, status, scheduled_at) VALUES ($1, $2, $3, $4, '2031-05-01 07:00:00+00') RETURNING id`,
-		briefID, f.clientID, slotID, status).Scan(&f.bookingID), ShouldBeNil)
+	testutil.InsertTestUserProfile(t, tx, f.clientID, "Bob", "Kowalski")
+	testutil.InsertTestUserProfile(t, tx, f.consultantID, "Anna", "Nowak")
+	f.bookingID = testutil.InsertTestConsultationBooking(t, tx, f.clientID, f.consultantID, "2031-05-01", "09:00", status)
 
 	insert := `INSERT INTO booking_reminders (booking_id, recipient_id, recipient_role, hours_before, remind_at, send_until) VALUES ($1, $2, $3, 24, ` + window[0] + `, ` + window[1] + `) RETURNING id`
 	So(tx.QueryRow(ctx, insert, f.bookingID, f.clientID, "client").Scan(&f.clientReminderID), ShouldBeNil)

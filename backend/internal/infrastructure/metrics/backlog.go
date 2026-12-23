@@ -45,7 +45,7 @@ func (r RedisQueues) QueueLengths(ctx context.Context, queues []string) (map[str
 }
 
 // queryBacklog counts the work waiting in the tables behind the pollers and the dead-letter queue. The age is that of the
-// oldest due row (0 when none), and a reminder is late when a confirmed booking's reminder is over 5 minutes overdue.
+// oldest due row (0 when none), and a reminder is late when a confirmed booking's reminder to an active recipient is over 5 minutes overdue.
 const queryBacklog = `
 	SELECT
 		(SELECT count(*) FROM event_outbox WHERE status = 'pending'),
@@ -53,6 +53,7 @@ const queryBacklog = `
 		(SELECT count(*) FROM failed_jobs WHERE resolved_at IS NULL),
 		COALESCE((SELECT extract(epoch FROM now() - min(failed_at))::float8 FROM failed_jobs WHERE resolved_at IS NULL), 0),
 		(SELECT count(*) FROM booking_reminders r JOIN consultation_bookings b ON b.id = r.booking_id AND b.status = 'confirmed'
+			JOIN users ru ON ru.id = r.recipient_id AND ru.deleted_at IS NULL AND ru.status = 'active'
 			WHERE r.status = 'pending' AND r.remind_at <= now() - interval '5 minutes' AND r.send_until > now()),
 		(SELECT count(*) FROM announcement_email_deliveries WHERE status = 'pending')
 `
@@ -78,25 +79,37 @@ type BacklogCollector struct {
 	fail    *collectFailures
 	cache   *snapshotCache[backlogSnapshot]
 	descLen *prometheus.Desc
-	descs   map[string]*prometheus.Desc
+	gauges  []backlogGauge
+}
+
+// backlogGauge is one table-backlog metric: its descriptor and how to read it from the stats.
+type backlogGauge struct {
+	desc  *prometheus.Desc
+	value func(s backlogStats) float64
+}
+
+func newBacklogGauge(name, help string, value func(s backlogStats) float64) backlogGauge {
+	return backlogGauge{desc: prometheus.NewDesc(name, help, nil, nil), value: value}
 }
 
 // NewBacklogCollector creates the collector and registers it, with its error counter, with reg.
 func NewBacklogCollector(reg prometheus.Registerer, queues QueueSource, runner db.QueryRunner, queueNames []string, log *logger.Logger) *BacklogCollector {
 	c := &BacklogCollector{
-		queues: queues, runner: runner, names: queueNames,
+		queues:  queues,
+		runner:  runner,
+		names:   queueNames,
 		fail:    newCollectFailures(reg, log),
 		descLen: prometheus.NewDesc("queue_length", "Messages waiting in the Redis list of an event type.", []string{"queue"}, nil),
-		descs: map[string]*prometheus.Desc{
-			"outbox_pending":                    prometheus.NewDesc("outbox_pending", "Pending rows of event_outbox.", nil, nil),
-			"outbox_oldest_pending_age_seconds": prometheus.NewDesc("outbox_oldest_pending_age_seconds", "Age of the oldest due pending outbox row.", nil, nil),
-			"failed_jobs_unresolved":            prometheus.NewDesc("failed_jobs_unresolved", "Unresolved rows of the dead-letter queue.", nil, nil),
-			"failed_jobs_oldest_age_seconds":    prometheus.NewDesc("failed_jobs_oldest_age_seconds", "Age of the oldest unresolved dead-letter queue row.", nil, nil),
-			"booking_reminders_late":            prometheus.NewDesc("booking_reminders_late", "Reminders of confirmed bookings overdue by more than 5 minutes.", nil, nil),
-			"announcement_deliveries_pending":   prometheus.NewDesc("announcement_deliveries_pending", "Pending announcement email deliveries.", nil, nil),
+		gauges: []backlogGauge{
+			newBacklogGauge("outbox_pending", "Pending rows of event_outbox.", func(s backlogStats) float64 { return float64(s.outboxPending) }),
+			newBacklogGauge("outbox_oldest_pending_age_seconds", "Age of the oldest due pending outbox row.", func(s backlogStats) float64 { return s.outboxOldestAge }),
+			newBacklogGauge("failed_jobs_unresolved", "Unresolved rows of the dead-letter queue.", func(s backlogStats) float64 { return float64(s.failedJobs) }),
+			newBacklogGauge("failed_jobs_oldest_age_seconds", "Age of the oldest unresolved dead-letter queue row.", func(s backlogStats) float64 { return s.failedJobsOldestAge }),
+			newBacklogGauge("booking_reminders_late", "Reminders of confirmed bookings overdue by more than 5 minutes.", func(s backlogStats) float64 { return float64(s.remindersLate) }),
+			newBacklogGauge("announcement_deliveries_pending", "Pending announcement email deliveries.", func(s backlogStats) float64 { return float64(s.deliveriesPending) }),
 		},
 	}
-	c.cache = newSnapshotCache(backlogTTL, c.load)
+	c.cache = newSnapshotCache(backlogTTL, c.load, func(s backlogSnapshot) bool { return s.statsOK && s.queuesOK })
 	reg.MustRegister(c)
 
 	return c
@@ -126,8 +139,8 @@ func (c *BacklogCollector) load(ctx context.Context) backlogSnapshot {
 // Describe sends the descriptors of the metrics this collector exposes.
 func (c *BacklogCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.descLen
-	for _, d := range c.descs {
-		ch <- d
+	for _, g := range c.gauges {
+		ch <- g.desc
 	}
 }
 
@@ -144,15 +157,7 @@ func (c *BacklogCollector) Collect(ch chan<- prometheus.Metric) {
 		return
 	}
 
-	s := snap.stats
-	for name, value := range map[string]float64{
-		"outbox_pending":                    float64(s.outboxPending),
-		"outbox_oldest_pending_age_seconds": s.outboxOldestAge,
-		"failed_jobs_unresolved":            float64(s.failedJobs),
-		"failed_jobs_oldest_age_seconds":    s.failedJobsOldestAge,
-		"booking_reminders_late":            float64(s.remindersLate),
-		"announcement_deliveries_pending":   float64(s.deliveriesPending),
-	} {
-		ch <- prometheus.MustNewConstMetric(c.descs[name], prometheus.GaugeValue, value)
+	for _, g := range c.gauges {
+		ch <- prometheus.MustNewConstMetric(g.desc, prometheus.GaugeValue, g.value(snap.stats))
 	}
 }

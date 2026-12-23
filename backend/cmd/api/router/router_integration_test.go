@@ -78,7 +78,10 @@ func TestNewRouterSmoke_Integration(t *testing.T) {
 		Convey("The helper routes respond", func() {
 			So(serve(route, "/health", "").Code, ShouldEqual, http.StatusOK)
 			So(serve(route, "/readiness", "").Code, ShouldEqual, http.StatusOK)
-			So(serve(route, "/metrics", "").Code, ShouldEqual, http.StatusOK)
+		})
+
+		Convey("/metrics is not served on the public mux", func() {
+			So(serve(route, "/metrics", "").Code, ShouldEqual, http.StatusNotFound)
 		})
 
 		Convey("An unknown path returns 404", func() {

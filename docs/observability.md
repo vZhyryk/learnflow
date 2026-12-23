@@ -4,19 +4,19 @@ How the API and the worker are measured, where to look, and how to read the numb
 
 ## How it works
 
-Prometheus pulls text from `/metrics` of each process every 5 seconds and keeps the history; Grafana draws it; the alert rules are evaluated by Prometheus and shown in its UI (`Alerts`). Sending an alert (email, SMS) needs an Alertmanager, which is not set up.
+Prometheus pulls text from `/metrics` of each process every 5 seconds and keeps the history; Grafana draws it; the alert rules are evaluated by Prometheus, shown in its UI (`Alerts`) and handed to the Alertmanager, which emails them (locally to Mailpit, see **Alert delivery**).
 
 | Process | `/metrics` | Reached by |
 |---------|-----------|------------|
-| API | `api:8080` (same server as the API) | Prometheus job `api` |
+| API | `api:9092` (own small server, `API_METRICS_ADDR`, empty turns it off; the public `:8080` does not serve `/metrics`) | Prometheus job `api` |
 | Worker | `worker:9091` (own small server, `WORKER_METRICS_ADDR`, empty turns it off) | Prometheus job `worker` |
 | Containers | cAdvisor `cadvisor:8080` | Prometheus job `cadvisor` |
 
-The worker's port is open inside the compose network only. `/metrics` has no authentication, so never publish it.
+The API and worker metrics ports are open inside the compose network only. `/metrics` has no authentication, so never publish them.
 
 ```bash
 make run_rebuild      # the dev stack (creates the network)
-make run_obs          # Prometheus :9090, Grafana :3001 (admin / GRAFANA_ADMIN_PASSWORD, default admin), cAdvisor
+make run_obs          # Prometheus :9090, Alertmanager :9093, Mailpit :8025, Grafana :3001 (admin / GRAFANA_ADMIN_PASSWORD, default admin), cAdvisor
 make run_full         # both of the above in order
 make lint_prometheus  # promtool check of the config and the alert rules (Docker)
 ```
@@ -75,7 +75,11 @@ With several replicas Prometheus adds `instance`; use `sum by (worker)` for rate
 
 ## Alert rules
 
-`prometheus/rules/learnflow.yml`: a process down, busy workers, a growing queue, a lagging outbox, late reminders, a growing or stale dead-letter queue, a worker panic, a stale scheduled task, memory near the limits, a saturated database pool, **Redis pool timeouts**, failing metric collection, API 5xx ratio and latency. Dashboards and rules may use only metrics the code exports; `TestDashboardsUseOnlyExportedMetrics` and `TestAlertRulesUseOnlyExportedMetrics` enforce it.
+`infrastructure/prometheus/rules/learnflow.yml`: a process down, busy workers, a growing queue, a lagging outbox, late reminders, a growing or stale dead-letter queue, a worker panic, a stale scheduled task, memory near the limits, a saturated database pool, **Redis pool timeouts**, failing metric collection, API 5xx ratio and latency. Dashboards and rules may use only metrics the code exports; `TestDashboardsUseOnlyExportedMetrics` and `TestAlertRulesUseOnlyExportedMetrics` enforce it.
+
+## Alert delivery
+
+Prometheus sends firing alerts to the Alertmanager (`infrastructure/alertmanager/alertmanager.yml`), which groups them by `alertname` and emails `oncall@learnflow.local`: critical ones are repeated hourly, the rest every 4 hours, and a "resolved" mail follows. Locally the mails land in **Mailpit** (`http://localhost:8025`), a mail catcher that sends nothing out. For a real SMTP server change the `global.smtp_*` settings (keep the password in `smtp_auth_password_file`, not in the file) and the `to` address. `make lint_prometheus` checks the Prometheus and Alertmanager configs.
 
 ## Lessons and limits
 

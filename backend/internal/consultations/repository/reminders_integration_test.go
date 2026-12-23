@@ -45,7 +45,7 @@ func reminderPlans(startsAt time.Time, hours ...int) []consultationsdomain.Remin
 	return plans
 }
 
-func TestReminders_Integration(t *testing.T) {
+func TestReplaceReminders_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 
 	Convey("Given a stored booking of a client with a consultant", t, func() {

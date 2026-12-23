@@ -12,15 +12,11 @@ import (
 	"time"
 
 	activityrepository "learnflow_backend/internal/activity/repository"
-	adminrepository "learnflow_backend/internal/admin/repository"
-	articlerepository "learnflow_backend/internal/article/repository"
 	auditrepository "learnflow_backend/internal/audit/repository"
 	"learnflow_backend/internal/consultations"
 	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	consultationsrepository "learnflow_backend/internal/consultations/repository"
 	consultationsservice "learnflow_backend/internal/consultations/service"
-	contentrepository "learnflow_backend/internal/content/repository"
-	courserepository "learnflow_backend/internal/courses/repository"
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/bootstrap"
 	"learnflow_backend/internal/infrastructure/db"
@@ -28,6 +24,7 @@ import (
 	"learnflow_backend/internal/worker"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func main() {
@@ -54,11 +51,6 @@ func main() {
 		jsonLogger.Fatal(err, nil)
 	}
 
-	adminRepo := adminrepository.NewRepository(dbInstance)
-	contentRepo := contentrepository.NewRepository(dbInstance)
-	articleRepo := articlerepository.NewRepository(dbInstance)
-	courseRepo := courserepository.NewRepository(dbInstance)
-
 	slotSchedule, err := consultations.LoadSlotSchedule()
 	if err != nil {
 		jsonLogger.Fatal(err, nil)
@@ -67,32 +59,20 @@ func main() {
 	consultationSvc := newConsultationService(dbInstance, transactor, slotSchedule, app.Outbox)
 
 	alerter := worker.NewFailedJobAlerter(dbInstance, transactor, app.Outbox, redisClient.Raw(), app.Logger)
-	workerMetrics, stopMetrics := setupObservability(dbInstance, redisClient, app.Logger)
+	workerMetrics, stopMetrics := setupObservability(prometheus.DefaultRegisterer, prometheus.DefaultGatherer, dbInstance, redisClient, app.Logger)
 	defer stopMetrics()
 
-	workers := append([]worker.Worker{
-		worker.NewOutboxPoller(dbInstance, app.Publisher, app.Logger, transactor),
-		worker.NewDLQRetryWorker(dbInstance, app.Publisher, app.Logger, transactor),
-		worker.NewAnnouncementDeliveryPoller(dbInstance, app.Publisher, app.Logger, transactor),
-		worker.NewBookingReminderPoller(dbInstance, app.Publisher, app.Logger, transactor, slotSchedule.Location),
-		worker.NewOutboxCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
-		worker.NewAnnouncementCleanUpWorker(dbInstance, app.Logger, cleanUpPollInterval),
-		worker.NewSessionCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
-		worker.NewNotificationCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
-		worker.NewBookingReminderCleanupWorker(dbInstance, app.Logger, cleanUpPollInterval),
-		worker.NewAnnouncementFanOutWorker(dbInstance, redisClient.Raw(), app.Logger, adminRepo, contentRepo, courseRepo, articleRepo),
-		worker.NewGenerateSlotsWorker(app.Logger, slotGenerationInterval, consultationSvc),
-		worker.NewFailedJobDigestWorker(app.Logger, env.GetDurationEnv("FAILED_JOB_DIGEST_INTERVAL", 3*time.Hour), alerter),
-		worker.NewFailedJobBurstWorker(app.Logger, alerter),
-	}, worker.NewEmailWorkers(worker.EmailDeps{QueryRunner: dbInstance, Redis: redisClient.Raw(), Logger: app.Logger, Mailer: app.Mailer, BaseURL: baseURL})...)
-	workers = append(workers, worker.NewTokenCleanupWorkers(dbInstance, app.Logger, cleanUpPollInterval)...)
+	workers := buildWorkers(workerDeps{
+		app: app, db: dbInstance, redis: redisClient, transactor: transactor, slotSchedule: slotSchedule,
+		consultationSvc: consultationSvc, alerter: alerter, baseURL: baseURL,
+	})
 
 	worker.AttachMetrics(workers, workerMetrics)
 	startWorkers(ctx, app, worker.Supervision{Alerter: alerter, Metrics: workerMetrics}, workers)
 
 	app.Logger.Info("starting worker", nil)
 
-	// graceful shutdown при SIGTERM/SIGINT
+	// Graceful shutdown on SIGTERM/SIGINT.
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGTERM, syscall.SIGINT)
 	<-quit
@@ -112,12 +92,6 @@ func startWorkers(ctx context.Context, app *App, sup worker.Supervision, workers
 		}(w)
 	}
 }
-
-// cleanUpPollInterval and slotGenerationInterval are how often the cleanup jobs and the slot generation run.
-const (
-	cleanUpPollInterval    = 24 * time.Hour
-	slotGenerationInterval = 24 * time.Hour
-)
 
 // newConsultationService wires the consultations service the slot generation worker calls.
 func newConsultationService(dbInstance *pgxpool.Pool, transactor consultationsdomain.Transactor, schedule consultationsdomain.SlotSchedule, outbox *events.OutboxWriter) *consultationsservice.Service {

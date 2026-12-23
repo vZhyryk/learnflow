@@ -59,7 +59,6 @@ import (
 	"time"
 
 	"github.com/justinas/alice"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // RouteHandler holds the compiled ServeMux and a reference to the shared App container.
@@ -203,9 +202,9 @@ func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adm
 	return nil
 }
 
-// registerHelperRoutes registers the JSON 404 fallback (behind the standard chain) and the health, readiness and metrics
+// registerHelperRoutes registers the JSON 404 fallback (behind the standard chain) and the health and readiness
 // endpoints. Probes get panic recovery and request ids but no request logger; /readiness, which hits the database and
-// Redis, also has a per-IP limiter. /metrics is expected to be reachable only from the monitoring network.
+// Redis, also has a per-IP limiter. /metrics is not served here: it has its own listener (see cmd/api/main.go).
 func (route *RouteHandler) registerHelperRoutes(router *http.ServeMux, notFoundChain alice.Chain) {
 	router.Handle("/", notFoundChain.ThenFunc(func(w http.ResponseWriter, r *http.Request) {
 		helpers.LogRespondError(route.App.Logger, r, "not_found_response_write", nil, func() error {
@@ -223,8 +222,6 @@ func (route *RouteHandler) registerHelperRoutes(router *http.ServeMux, notFoundC
 	}))
 
 	router.Handle("GET /readiness", readiness.ThenFunc(route.Readiness))
-
-	router.Handle("GET /metrics", promhttp.Handler())
 }
 
 const rateLimitBodyLimit = 4_096

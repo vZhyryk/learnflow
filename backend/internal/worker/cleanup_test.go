@@ -19,7 +19,7 @@ func TestNewAnnouncementCleanUpWorker(t *testing.T) {
 			w := NewAnnouncementCleanUpWorker(&testutil.MockQueryRunner{}, testutil.NewTestLogger(), 24*time.Hour)
 
 			So(w.cleanUpQuery, ShouldEqual, queryDeleteAnnouncementDeliveries)
-			So(w.workerName, ShouldEqual, "AnnouncementCleanupWorker")
+			So(w.workerName, ShouldEqual, "announcement_cleanup")
 			So(w.pollInterval, ShouldEqual, 24*time.Hour)
 		})
 	})
@@ -236,7 +236,7 @@ func TestNewNotificationCleanupWorker(t *testing.T) {
 		Convey("It deletes only email records and carries its own name", func() {
 			So(w.cleanUpQuery, ShouldEqual, queryDeleteEmailNotifications)
 			So(w.cleanUpQuery, ShouldContainSubstring, "channel = 'email'")
-			So(w.workerName, ShouldEqual, "NotificationCleanupWorker")
+			So(w.workerName, ShouldEqual, "notification_cleanup")
 		})
 	})
 }

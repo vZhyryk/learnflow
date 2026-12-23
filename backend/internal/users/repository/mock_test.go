@@ -13,9 +13,8 @@ func newTestRepo(runner *testutil.MockQueryRunner) *Repository {
 	return &Repository{repository.BaseRepository{DB: runner}}
 }
 
-// fakeProfile and fakeScanProfile mirror auth/repository's fixtures on purpose: usersdomain.UserProfile and
-// authdomain.UserProfile are separate types in independent bounded contexts, so a shared helper would need generics
-// or reflection.
+// fakeProfile and fakeScanProfile mirror auth/repository's fixtures on purpose: the two UserProfile types live in
+// independent bounded contexts, so sharing them would need generics.
 func fakeProfile(now time.Time) *usersdomain.UserProfile {
 	firstName, lastName, phoneNumber := "John", "Doe", "+380991234567"
 	country, city, gender := "UA", "Kyiv", "male"

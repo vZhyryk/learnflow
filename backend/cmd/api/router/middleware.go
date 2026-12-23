@@ -138,14 +138,32 @@ func (route *RouteHandler) Timeout(next http.Handler) http.Handler {
 	})
 }
 
+// statusResponseWriter remembers the status the client got: the first one, as net/http ignores later WriteHeader calls.
 type statusResponseWriter struct {
 	http.ResponseWriter
 	status int
+	wrote  bool
+}
+
+// wrapStatus returns w when an outer middleware already wraps it, so one writer serves the metrics and the logger.
+func wrapStatus(w http.ResponseWriter) *statusResponseWriter {
+	if sw, ok := w.(*statusResponseWriter); ok {
+		return sw
+	}
+
+	return &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
 }
 
 func (sw *statusResponseWriter) WriteHeader(code int) {
-	sw.status = code
+	if !sw.wrote {
+		sw.status, sw.wrote = code, true
+	}
 	sw.ResponseWriter.WriteHeader(code)
+}
+
+func (sw *statusResponseWriter) Write(b []byte) (int, error) {
+	sw.wrote = true
+	return sw.ResponseWriter.Write(b)
 }
 
 func (sw *statusResponseWriter) Unwrap() http.ResponseWriter {
@@ -157,7 +175,7 @@ func (sw *statusResponseWriter) Unwrap() http.ResponseWriter {
 func (routes *RouteHandler) RequestMetrics(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		end := routes.App.Metrics.Begin()
-		sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		sw := wrapStatus(w)
 		defer func() { end(r.Method, r.Pattern, sw.status) }()
 
 		next.ServeHTTP(sw, r)
@@ -168,7 +186,7 @@ func (routes *RouteHandler) RequestMetrics(next http.Handler) http.Handler {
 func (routes *RouteHandler) RequestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now().UTC()
-		sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		sw := wrapStatus(w)
 
 		next.ServeHTTP(sw, r)
 

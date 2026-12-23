@@ -58,9 +58,9 @@ func TestNewAnnouncementDeliveryPoller(t *testing.T) {
 		Convey("When wiring the poller's SQLList", func() {
 			p := NewAnnouncementDeliveryPoller(&testutil.MockQueryRunner{}, nil, testutil.NewTestLogger(), testutil.NoopTransactor{})
 
-			So(p.SQLList.selectSQL, ShouldEqual, querySelectAnnouncements)
-			So(p.SQLList.markSuccessSQL, ShouldEqual, queryMarkAnnouncementSent)
-			So(p.SQLList.markFailedSQL, ShouldEqual, queryMarkAnnouncementFailed)
+			So(p.sqlList.selectSQL, ShouldEqual, querySelectAnnouncements)
+			So(p.sqlList.markSuccessSQL, ShouldEqual, queryMarkAnnouncementSent)
+			So(p.sqlList.markFailedSQL, ShouldEqual, queryMarkAnnouncementFailed)
 			So(p.pollInterval, ShouldEqual, 5*time.Second)
 		})
 	})

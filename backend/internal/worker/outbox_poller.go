@@ -50,7 +50,7 @@ func scanOutboxEntry(row repository.RowScanner) (PollerEntry[OutboxPoller], erro
 // NewOutboxPoller returns a Poller that reads pending outbox entries and publishes them
 // to Redis, polling on a ticker until ctx is cancelled.
 func NewOutboxPoller(queryRunner db.QueryRunner, publisher events.Publisher, jsonLogger *logger.Logger, transactor Transactor) *Poller[OutboxPoller] {
-	return NewPoller[OutboxPoller](queryRunner, publisher, jsonLogger, transactor, "outboxPoller", 5*time.Second, 3, SQLList[OutboxPoller]{
+	return NewPoller[OutboxPoller](queryRunner, publisher, jsonLogger, transactor, nameOutboxPoller, 5*time.Second, 3, SQLList[OutboxPoller]{
 		selectSQL:      querySelectAndLockPending,
 		markSuccessSQL: queryMarkPublished,
 		markFailedSQL:  queryMarkFailed,

@@ -21,7 +21,7 @@ func getValidList(_ context.Context, _ pagination.Params) ([]*coursedomain.Cours
 // testGetAllCoursesByType covers GetAllCourses for one status: wire the mock field the service dispatches to for it,
 // then assert the error and success paths (the same helper shape exists in the repository layer's tests).
 func testGetAllCoursesByType(t *testing.T, scenario string, status coursedomain.CourseStatus, wireMock func(*mockCourseRepoRepo, func(context.Context, pagination.Params) ([]*coursedomain.Course, int, error))) {
-	Convey("GetAllCourses Course", t, func() {
+	Convey("Given a GetAllCourses call filtered by status", t, func() {
 		Convey(scenario+" - error", func() {
 			cRepo := &mockCourseRepoRepo{}
 			wireMock(cRepo, getCoursesError)
@@ -40,9 +40,7 @@ func testGetAllCoursesByType(t *testing.T, scenario string, status coursedomain.
 			srv := newTestService(cRepo)
 			courses, total, err := srv.GetAllCourses(context.Background(), status, pagination.Params{})
 			So(err, ShouldBeNil)
-			So(courses, ShouldNotBeNil)
-			So(courses, ShouldNotBeEmpty)
-			So(len(courses), ShouldEqual, 4)
+			So(courses, ShouldHaveLength, 4)
 			So(total, ShouldEqual, 4)
 		})
 	})

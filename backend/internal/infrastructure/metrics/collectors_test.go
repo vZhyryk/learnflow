@@ -65,8 +65,8 @@ func TestBacklogCollector(t *testing.T) {
 		f := newBacklogFixture()
 
 		Convey("It exposes each queue length, including empty queues, and every table backlog", func() {
-			a, _ := sample(t, f.reg, "queue_length", map[string]string{"queue": "a.event"})
-			b, seen := sample(t, f.reg, "queue_length", map[string]string{"queue": "b.event"})
+			a, _ := testutil.MetricValue(t, f.reg, "queue_length", map[string]string{"queue": "a.event"})
+			b, seen := testutil.MetricValue(t, f.reg, "queue_length", map[string]string{"queue": "b.event"})
 			So(a, ShouldEqual, 4)
 			So(seen, ShouldBeTrue)
 			So(b, ShouldEqual, 0)
@@ -75,20 +75,20 @@ func TestBacklogCollector(t *testing.T) {
 				"outbox_pending": 3, "outbox_oldest_pending_age_seconds": 12.5, "failed_jobs_unresolved": 2,
 				"failed_jobs_oldest_age_seconds": 90, "booking_reminders_late": 1, "announcement_deliveries_pending": 7,
 			} {
-				got, ok := sample(t, f.reg, name, nil)
+				got, ok := testutil.MetricValue(t, f.reg, name, nil)
 				So(ok, ShouldBeTrue)
 				So(got, ShouldEqual, want)
 			}
 		})
 
 		Convey("Scrapes inside the TTL share one refresh, a later scrape refreshes again", func() {
-			sample(t, f.reg, "queue_length", nil)
-			sample(t, f.reg, "queue_length", nil)
+			testutil.MetricValue(t, f.reg, "queue_length", nil)
+			testutil.MetricValue(t, f.reg, "queue_length", nil)
 			So(f.queues.calls, ShouldEqual, 1)
 			So(f.dbRuns, ShouldEqual, 1)
 
 			f.c.cache.now = func() time.Time { return time.Now().Add(backlogTTL + time.Second) }
-			sample(t, f.reg, "queue_length", nil)
+			testutil.MetricValue(t, f.reg, "queue_length", nil)
 
 			So(f.queues.calls, ShouldEqual, 2)
 			So(f.dbRuns, ShouldEqual, 2)
@@ -101,9 +101,9 @@ func TestBacklogCollector(t *testing.T) {
 		Convey("A failing Redis leaves the queue lengths out, keeps the table backlogs and counts the error", func() {
 			f.queues.err = errors.New("redis down")
 
-			_, hasQueues := sample(t, f.reg, "queue_length", nil)
-			_, hasOutbox := sample(t, f.reg, "outbox_pending", nil)
-			errs, _ := sample(t, f.reg, "metrics_collect_errors_total", map[string]string{"collector": "backlog_redis"})
+			_, hasQueues := testutil.MetricValue(t, f.reg, "queue_length", nil)
+			_, hasOutbox := testutil.MetricValue(t, f.reg, "outbox_pending", nil)
+			errs, _ := testutil.MetricValue(t, f.reg, "metrics_collect_errors_total", map[string]string{"collector": "backlog_redis"})
 
 			So(hasQueues, ShouldBeFalse)
 			So(hasOutbox, ShouldBeTrue)
@@ -113,9 +113,9 @@ func TestBacklogCollector(t *testing.T) {
 		Convey("A failing database leaves the table backlogs out, keeps the queue lengths and counts the error", func() {
 			f.dbErr = testutil.ErrDBUnexpected
 
-			_, hasQueues := sample(t, f.reg, "queue_length", nil)
-			_, hasOutbox := sample(t, f.reg, "outbox_pending", nil)
-			errs, _ := sample(t, f.reg, "metrics_collect_errors_total", map[string]string{"collector": "backlog_db"})
+			_, hasQueues := testutil.MetricValue(t, f.reg, "queue_length", nil)
+			_, hasOutbox := testutil.MetricValue(t, f.reg, "outbox_pending", nil)
+			errs, _ := testutil.MetricValue(t, f.reg, "metrics_collect_errors_total", map[string]string{"collector": "backlog_db"})
 
 			So(hasQueues, ShouldBeTrue)
 			So(hasOutbox, ShouldBeFalse)
@@ -169,13 +169,13 @@ func TestBusinessCollector(t *testing.T) {
 		NewBusinessCollector(reg, runner, nil)
 
 		Convey("It exposes the counts by status, zero for statuses without rows, and the daily numbers", func() {
-			confirmed, _ := sample(t, reg, "business_bookings", map[string]string{"status": "confirmed"})
-			noShow, seenNoShow := sample(t, reg, "business_bookings", map[string]string{"status": "no_show"})
-			active, _ := sample(t, reg, "business_users", map[string]string{"status": "active"})
-			free, _ := sample(t, reg, "business_consultation_slots_upcoming", map[string]string{"status": "available"})
-			published, seenCourses := sample(t, reg, "business_courses", map[string]string{"status": "published"})
-			booked24, _ := sample(t, reg, "business_bookings_created_24h", nil)
-			users24, _ := sample(t, reg, "business_users_registered_24h", nil)
+			confirmed, _ := testutil.MetricValue(t, reg, "business_bookings", map[string]string{"status": "confirmed"})
+			noShow, seenNoShow := testutil.MetricValue(t, reg, "business_bookings", map[string]string{"status": "no_show"})
+			active, _ := testutil.MetricValue(t, reg, "business_users", map[string]string{"status": "active"})
+			free, _ := testutil.MetricValue(t, reg, "business_consultation_slots_upcoming", map[string]string{"status": "available"})
+			published, seenCourses := testutil.MetricValue(t, reg, "business_courses", map[string]string{"status": "published"})
+			booked24, _ := testutil.MetricValue(t, reg, "business_bookings_created_24h", nil)
+			users24, _ := testutil.MetricValue(t, reg, "business_users_registered_24h", nil)
 
 			So(confirmed, ShouldEqual, 4)
 			So(seenNoShow, ShouldBeTrue)
@@ -191,8 +191,8 @@ func TestBusinessCollector(t *testing.T) {
 		Convey("A failing query leaves the business metrics out and counts the error", func() {
 			queryErr = testutil.ErrDBUnexpected
 
-			names := familyNames(t, reg)
-			errs, _ := sample(t, reg, "metrics_collect_errors_total", map[string]string{"collector": "business"})
+			names := testutil.MetricNames(t, reg)
+			errs, _ := testutil.MetricValue(t, reg, "metrics_collect_errors_total", map[string]string{"collector": "business"})
 
 			So(names["business_bookings"], ShouldBeFalse)
 			So(errs, ShouldEqual, 1)
@@ -206,7 +206,7 @@ func TestRegisterRedisPoolMetrics(t *testing.T) {
 		RegisterRedisPoolMetrics(reg, testutil.UnreachableRedis())
 
 		Convey("The pool gauges and counters are exposed", func() {
-			names := familyNames(t, reg)
+			names := testutil.MetricNames(t, reg)
 
 			for _, name := range []string{"redis_pool_total_connections", "redis_pool_idle_connections", "redis_pool_hits_total", "redis_pool_misses_total", "redis_pool_timeouts_total"} {
 				So(names[name], ShouldBeTrue)
@@ -302,7 +302,7 @@ func TestCollectFailuresLogsOncePerInterval(t *testing.T) {
 			f.record("backlog_db", errors.New("connection refused"))
 			f.record("backlog_redis", errors.New("timeout"))
 
-			counted, _ := sample(t, reg, "metrics_collect_errors_total", map[string]string{"collector": "backlog_db"})
+			counted, _ := testutil.MetricValue(t, reg, "metrics_collect_errors_total", map[string]string{"collector": "backlog_db"})
 			So(counted, ShouldEqual, 2)
 			So(strings.Count(buf.String(), "refresh failed"), ShouldEqual, 2)
 			So(buf.String(), ShouldContainSubstring, "connection refused")

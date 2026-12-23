@@ -15,7 +15,7 @@ import (
 func newTestAnnouncementFanOutWorker(runner db.QueryRunner, redisClient *redis.Client, announcementRepo admindomain.AnnouncementRepository, entityConfigs map[admindomain.EntityType]entityConfig) *AnnouncementFanOutWorker {
 	testLogger := testutil.NewTestLogger()
 	return &AnnouncementFanOutWorker{
-		db:               runner,
+		txRunner:         txRunner{db: runner},
 		redisClient:      redisClient,
 		logger:           testLogger,
 		eventType:        string(events.EventAnnouncementApprove),

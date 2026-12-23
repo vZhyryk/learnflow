@@ -21,8 +21,8 @@ import (
 const (
 	attemptsCount = 3
 
-	// idempotencyProcessingTTL is how long a message is held as "being processed"; a crash before the email goes out
-	// frees it after this time. idempotencyDoneTTL is how long a finished message is remembered against duplicates.
+	// idempotencyProcessingTTL holds a message as "being processed" (a crash frees it after this time);
+	// idempotencyDoneTTL remembers a finished message against duplicates.
 	idempotencyProcessingTTL = 10 * time.Minute
 	idempotencyDoneTTL       = 24 * time.Hour
 	settleTimeout            = 5 * time.Second
@@ -217,8 +217,8 @@ func invalidPayloadSummary(raw string) map[string]any {
 	return map[string]any{"invalid_payload": true, "bytes": len(raw), "sha256": hex.EncodeToString(sum[:])}
 }
 
-// keepIdempotencyKey marks the message as done for the whole duplicate-protection window. SET also recreates a key
-// that expired during a slow send; a failure is only logged, the key then expires after the shorter processing time.
+// keepIdempotencyKey marks the message done for the whole duplicate-protection window (SET also recreates an expired
+// key); a failure is only logged and the key expires after the shorter processing time.
 func (w *EmailWorker[T]) keepIdempotencyKey(ctx context.Context, key string) {
 	if err := w.redisClient.Set(ctx, key, "done", idempotencyDoneTTL).Err(); err != nil {
 		w.logger.Error(fmt.Errorf("%s: idempotency key finalize: %w", w.cfg.EventType, err), nil)
@@ -290,15 +290,18 @@ func (w *EmailWorker[T]) settle(ctx context.Context, payload *T, key, status str
 	w.keepIdempotencyKey(ctx, key)
 }
 
-// moveToDLQ records the failed email, writes the payload to failed_jobs and clears the idempotency key
-// so a later DLQ requeue of this payload isn't skipped as "already processed".
+// moveToDLQ records the failed email, writes the payload to failed_jobs and clears the idempotency key so a DLQ requeue
+// isn't skipped as "already processed"; when nothing was stored the key stays.
 func (w *EmailWorker[T]) moveToDLQ(ctx context.Context, payload *T, key string, err error) {
 	w.logger.Error(err, nil)
 	ctx, cancel := settleContext(ctx)
 	defer cancel()
 
 	w.recordNotification(ctx, *payload, deliveryFailed)
-	w.dlq.Write(ctx, w.cfg.EventType, w.cfg.AggregationType, payload, err, attemptsCount)
+	if dlqErr := w.dlq.Persist(ctx, w.cfg.EventType, w.cfg.AggregationType, payload, err, attemptsCount); dlqErr != nil {
+		w.logger.Error(dlqErr, nil)
+		return
+	}
 	if delErr := w.redisClient.Del(ctx, key).Err(); delErr != nil {
 		w.logger.Error(fmt.Errorf("%s: idempotency key cleanup: %w", w.cfg.EventType, delErr), nil)
 	}
@@ -383,6 +386,9 @@ func (w *EmailWorker[T]) handleMessage(ctx context.Context, message string) (res
 func nextMessage(ctx context.Context, client *redis.Client, eventType string, jsonLogger *logger.Logger) (message string, skip, stop bool) {
 	result, err := client.BLPop(ctx, 5*time.Second, eventType).Result()
 	skip, stop = handleRunBLPopErrors(err, eventType, jsonLogger)
+	if skip && err != nil && !errors.Is(err, redis.Nil) {
+		waitAfterBLPopError(ctx, blpopErrorBackoff)
+	}
 	if skip || stop {
 		return "", skip, stop
 	}
@@ -394,6 +400,16 @@ func nextMessage(ctx context.Context, client *redis.Client, eventType string, js
 	}
 
 	return result[1], false, false
+}
+
+// blpopErrorBackoff is the pause after a failed BLPop, so a Redis outage is not retried in a tight loop.
+const blpopErrorBackoff = time.Second
+
+func waitAfterBLPopError(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
 }
 
 func handleRunBLPopErrors(err error, eventType string, jsonLogger *logger.Logger) (shouldContinue, shouldReturn bool) {

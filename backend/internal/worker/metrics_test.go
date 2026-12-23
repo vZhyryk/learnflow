@@ -94,7 +94,7 @@ func TestAttachMetricsNamesTheWorkers(t *testing.T) {
 		email := newTestEmailWorker()
 		poller := newTestPoller(runner, nil, time.Hour)
 		cleanup := newTestOutboxCleanupWorker(runner)
-		scheduled := NewScheduledWorker[GenerateSlots](testutil.NewTestLogger(), time.Hour, "GenerateSlots", func(context.Context) error { return nil })
+		scheduled := NewScheduledWorker[GenerateSlots](testutil.NewTestLogger(), time.Hour, "generate_slots", func(context.Context) error { return nil })
 		fanOut := newTestAnnouncementFanOutWorker(runner, testutil.UnreachableRedis(), nil, nil)
 		workers := []Worker{email, poller, cleanup, scheduled, fanOut}
 
@@ -110,8 +110,8 @@ func TestAttachMetricsNamesTheWorkers(t *testing.T) {
 
 			So(workerLabel(email), ShouldEqual, "test_event")
 			So(workerLabel(poller), ShouldEqual, "testPoller")
-			So(workerLabel(cleanup), ShouldEqual, "OutboxCleanupWorker")
-			So(workerLabel(scheduled), ShouldEqual, "GenerateSlots")
+			So(workerLabel(cleanup), ShouldEqual, "outbox_cleanup")
+			So(workerLabel(scheduled), ShouldEqual, "generate_slots")
 			So(workerLabel(fanOut), ShouldEqual, "announcement_fanout")
 		})
 
@@ -199,13 +199,13 @@ func TestCleanupAndScheduledJobMetrics(t *testing.T) {
 		}}
 		w := newTestOutboxCleanupWorker(runner)
 		AttachMetrics([]Worker{w}, m)
-		job := map[string]string{"task": "OutboxCleanupWorker"}
+		job := map[string]string{"task": "outbox_cleanup"}
 
 		Convey("A run counts the rows deleted over all its batches and marks the job successful", func() {
 			w.poll(context.Background())
 
-			deleted, _ := testutil.MetricValue(t, reg, "cleanup_deleted_rows_total", map[string]string{"task": "OutboxCleanupWorker"})
-			ok, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "OutboxCleanupWorker", "result": "success"})
+			deleted, _ := testutil.MetricValue(t, reg, "cleanup_deleted_rows_total", map[string]string{"task": "outbox_cleanup"})
+			ok, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "outbox_cleanup", "result": "success"})
 			_, hasLastSuccess := testutil.MetricValue(t, reg, "job_last_success_timestamp_seconds", job)
 			So(deleted, ShouldEqual, 1040)
 			So(ok, ShouldEqual, 1)
@@ -218,7 +218,7 @@ func TestCleanupAndScheduledJobMetrics(t *testing.T) {
 
 			w.poll(ctx)
 
-			_, seen := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "OutboxCleanupWorker", "result": "success"})
+			_, seen := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "outbox_cleanup", "result": "success"})
 			So(seen, ShouldBeFalse)
 		})
 	})
@@ -231,8 +231,8 @@ func TestCleanupAndScheduledJobMetrics(t *testing.T) {
 		Convey("The run is counted as failed and does not move the last-success time", func() {
 			w.poll(context.Background())
 
-			failed, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "OutboxCleanupWorker", "result": "failed"})
-			_, hasLastSuccess := testutil.MetricValue(t, reg, "job_last_success_timestamp_seconds", map[string]string{"task": "OutboxCleanupWorker"})
+			failed, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "outbox_cleanup", "result": "failed"})
+			_, hasLastSuccess := testutil.MetricValue(t, reg, "job_last_success_timestamp_seconds", map[string]string{"task": "outbox_cleanup"})
 			So(failed, ShouldEqual, 1)
 			So(hasLastSuccess, ShouldBeFalse)
 		})
@@ -241,7 +241,7 @@ func TestCleanupAndScheduledJobMetrics(t *testing.T) {
 	Convey("Given a ScheduledWorker with metrics", t, func() {
 		reg, m := newRegistry()
 		var runErr error
-		w := NewScheduledWorker[GenerateSlots](testutil.NewTestLogger(), time.Hour, "GenerateSlots", func(context.Context) error { return runErr })
+		w := NewScheduledWorker[GenerateSlots](testutil.NewTestLogger(), time.Hour, "generate_slots", func(context.Context) error { return runErr })
 		AttachMetrics([]Worker{w}, m)
 
 		Convey("A successful run and a failed run are counted apart", func() {
@@ -249,8 +249,8 @@ func TestCleanupAndScheduledJobMetrics(t *testing.T) {
 			runErr = testutil.ErrDBUnexpected
 			w.runOnce(context.Background())
 
-			ok, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "GenerateSlots", "result": "success"})
-			failed, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "GenerateSlots", "result": "failed"})
+			ok, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "generate_slots", "result": "success"})
+			failed, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "generate_slots", "result": "failed"})
 			So(ok, ShouldEqual, 1)
 			So(failed, ShouldEqual, 1)
 		})
@@ -260,7 +260,7 @@ func TestCleanupAndScheduledJobMetrics(t *testing.T) {
 
 			w.runOnce(context.Background())
 
-			_, seen := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "GenerateSlots", "result": "failed"})
+			_, seen := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "generate_slots", "result": "failed"})
 			So(seen, ShouldBeFalse)
 		})
 	})

@@ -56,9 +56,8 @@ func newDeferredUniqueScratchTable(t *testing.T, pool *pgxpool.Pool) string {
 	return name
 }
 
-// assertCommitFailureWrapped verifies that a constraint violation surfacing
-// only at COMMIT time (not at BeginTx, not at any Exec inside fn) is wrapped
-// with "transactor.Commit", and that the rows fn wrote do not survive.
+// assertCommitFailureWrapped verifies that a constraint violation surfacing only at COMMIT is wrapped with
+// "transactor.Commit" and that the rows fn wrote do not survive.
 func assertCommitFailureWrapped(t *testing.T, pool *pgxpool.Pool, transactor *db.PgxTransactor) {
 	t.Helper()
 	table := newDeferredUniqueScratchTable(t, pool)

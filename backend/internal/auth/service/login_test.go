@@ -263,10 +263,8 @@ func TestLoginAccountStatus(t *testing.T) {
 			So(errors.Is(err, authdomain.ErrInvalidCredentials), ShouldBeTrue)
 		})
 
-		// Regression test for the security invariant documented on Login: status checks run
-		// after bcrypt, so a blocked account with a WRONG password must still fail as
-		// ErrInvalidCredentials, not ErrAccountBlocked — reordering the checks in login.go
-		// would turn account status into a timing/response oracle.
+		// Regression: status checks run after bcrypt, so a blocked account with a WRONG password must fail as
+		// ErrInvalidCredentials; reordering the checks would turn account status into a response oracle.
 		Convey("When the account is blocked and the password is also wrong, bcrypt failure wins over status", func() {
 			user := newLoginTestUser("actual-password", authdomain.StatusBlocked)
 			var incremented bool

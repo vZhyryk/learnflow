@@ -2,6 +2,9 @@ package worker
 
 import (
 	"errors"
+	"fmt"
+	"strings"
+
 	"learnflow_backend/internal/infrastructure/metrics"
 )
 
@@ -18,19 +21,21 @@ type metricNamer interface {
 // AttachMetrics hands m to every worker that records metrics, so constructors and tests need no metrics argument.
 func AttachMetrics(workers []Worker, m *metrics.WorkerMetrics) {
 	for _, w := range workers {
+		m.InitWorker(workerLabel(w))
 		if a, ok := w.(metricsAttacher); ok {
 			a.attachMetrics(m)
 		}
 	}
 }
 
-// workerLabel is the "worker" label value of w: its own name, or its type when it has none.
+// workerLabel is the "worker" label value of w: its own name, or its type without the module path (for example
+// "*worker.Poller[worker.OutboxPoller]") when it has none.
 func workerLabel(w Worker) string {
 	if n, ok := w.(metricNamer); ok {
 		return n.metricName()
 	}
 
-	return workerName(w)
+	return strings.ReplaceAll(fmt.Sprintf("%T", w), "learnflow_backend/internal/", "")
 }
 
 // messageErrorResult classifies a message that could not be taken up.

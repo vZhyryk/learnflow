@@ -2,6 +2,7 @@ package metrics
 
 import (
 	"context"
+	"fmt"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/logger"
 	"time"
@@ -11,24 +12,39 @@ import (
 
 const businessTTL = time.Minute
 
+// Kinds of business counts: the first column of queryBusiness and the key of the descriptors below. The daily counts have
+// no status (noStatus).
+const (
+	kindBookings           = "bookings"
+	kindUsers              = "users"
+	kindCourses            = "courses"
+	kindArticles           = "articles"
+	kindSlotsUpcoming      = "slots_upcoming"
+	kindBookingsCreated24h = "bookings_created_24h"
+	kindUsersRegistered24h = "users_registered_24h"
+
+	noStatus = ""
+)
+
 // queryBusiness counts the business entities by status and the last day's new bookings and users, in one round trip.
-const queryBusiness = `
-	SELECT 'bookings' AS kind, status, count(*) FROM consultation_bookings GROUP BY status
-	UNION ALL SELECT 'users', status, count(*) FROM users WHERE deleted_at IS NULL GROUP BY status
-	UNION ALL SELECT 'courses', status, count(*) FROM courses WHERE deleted_at IS NULL GROUP BY status
-	UNION ALL SELECT 'articles', status, count(*) FROM articles WHERE deleted_at IS NULL GROUP BY status
-	UNION ALL SELECT 'slots_upcoming', status, count(*) FROM consultation_slots WHERE date >= current_date GROUP BY status
-	UNION ALL SELECT 'bookings_created_24h', '', count(*) FROM consultation_bookings WHERE created_at > now() - interval '24 hours'
-	UNION ALL SELECT 'users_registered_24h', '', count(*) FROM users WHERE created_at > now() - interval '24 hours'
-`
+var queryBusiness = fmt.Sprintf(`
+	SELECT '%s' AS kind, status, count(*) FROM consultation_bookings GROUP BY status
+	UNION ALL SELECT '%s', status, count(*) FROM users WHERE deleted_at IS NULL GROUP BY status
+	UNION ALL SELECT '%s', status, count(*) FROM courses WHERE deleted_at IS NULL GROUP BY status
+	UNION ALL SELECT '%s', status, count(*) FROM articles WHERE deleted_at IS NULL GROUP BY status
+	UNION ALL SELECT '%s', status, count(*) FROM consultation_slots WHERE date >= current_date GROUP BY status
+	UNION ALL SELECT '%s', '%s', count(*) FROM consultation_bookings WHERE created_at > now() - interval '24 hours'
+	UNION ALL SELECT '%s', '%s', count(*) FROM users WHERE created_at > now() - interval '24 hours'
+`, kindBookings, kindUsers, kindCourses, kindArticles, kindSlotsUpcoming,
+	kindBookingsCreated24h, noStatus, kindUsersRegistered24h, noStatus)
 
 // businessStatuses are reported as 0 when no row has them, so a dashboard sees a steady set of series.
 var businessStatuses = map[string][]string{
-	"bookings":       {"created", "confirmed", "cancelled", "completed", "no_show"},
-	"users":          {"pending_verification", "active", "blocked", "deleted"},
-	"courses":        {"draft", "published", "archived"},
-	"articles":       {"draft", "published", "archived"},
-	"slots_upcoming": {"available", "booked", "blocked"},
+	kindBookings:      {"created", "confirmed", "cancelled", "completed", "no_show"},
+	kindUsers:         {"pending_verification", "active", "blocked", "deleted"},
+	kindCourses:       {"draft", "published", "archived"},
+	kindArticles:      {"draft", "published", "archived"},
+	kindSlotsUpcoming: {"available", "booked", "blocked"},
 }
 
 type businessSnapshot struct {
@@ -51,18 +67,18 @@ func NewBusinessCollector(reg prometheus.Registerer, runner db.QueryRunner, log 
 	c := &BusinessCollector{
 		runner: runner, fail: newCollectFailures(reg, log),
 		byKind: map[string]*prometheus.Desc{
-			"bookings":       prometheus.NewDesc("business_bookings", "Consultation bookings by status.", status, nil),
-			"users":          prometheus.NewDesc("business_users", "Users by status, soft-deleted ones excluded.", status, nil),
-			"courses":        prometheus.NewDesc("business_courses", "Courses by status, soft-deleted ones excluded.", status, nil),
-			"articles":       prometheus.NewDesc("business_articles", "Articles by status, soft-deleted ones excluded.", status, nil),
-			"slots_upcoming": prometheus.NewDesc("business_consultation_slots_upcoming", "Consultation slots from today on, by status.", status, nil),
+			kindBookings:      prometheus.NewDesc("business_bookings", "Consultation bookings by status.", status, nil),
+			kindUsers:         prometheus.NewDesc("business_users", "Users by status, soft-deleted ones excluded.", status, nil),
+			kindCourses:       prometheus.NewDesc("business_courses", "Courses by status, soft-deleted ones excluded.", status, nil),
+			kindArticles:      prometheus.NewDesc("business_articles", "Articles by status, soft-deleted ones excluded.", status, nil),
+			kindSlotsUpcoming: prometheus.NewDesc("business_consultation_slots_upcoming", "Consultation slots from today on, by status.", status, nil),
 		},
 		daily: map[string]*prometheus.Desc{
-			"bookings_created_24h": prometheus.NewDesc("business_bookings_created_24h", "Bookings created in the last 24 hours.", nil, nil),
-			"users_registered_24h": prometheus.NewDesc("business_users_registered_24h", "Users registered in the last 24 hours.", nil, nil),
+			kindBookingsCreated24h: prometheus.NewDesc("business_bookings_created_24h", "Bookings created in the last 24 hours.", nil, nil),
+			kindUsersRegistered24h: prometheus.NewDesc("business_users_registered_24h", "Users registered in the last 24 hours.", nil, nil),
 		},
 	}
-	c.cache = newSnapshotCache(businessTTL, c.load)
+	c.cache = newSnapshotCache(businessTTL, c.load, func(s businessSnapshot) bool { return s.ok })
 	reg.MustRegister(c)
 
 	return c
@@ -127,6 +143,6 @@ func (c *BusinessCollector) Collect(ch chan<- prometheus.Metric) {
 		}
 	}
 	for kind, desc := range c.daily {
-		ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, float64(snap.counts[kind][""]))
+		ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, float64(snap.counts[kind][noStatus]))
 	}
 }

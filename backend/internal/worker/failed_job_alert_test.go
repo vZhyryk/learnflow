@@ -65,6 +65,7 @@ func TestWriteCSVFile(t *testing.T) {
 		paths, cleanup, err := writeCSVFile(batch, [][]string{{"id", "error_message"}, {"1", "boom, \"quoted\""}})
 
 		So(err, ShouldBeNil)
+		Reset(cleanup)
 		So(paths, ShouldHaveLength, 1)
 		So(paths[0], ShouldEndWith, "failed-jobs-2031-05-01T10-30.csv")
 
@@ -358,9 +359,9 @@ func TestNewFailedJobScheduledWorkers(t *testing.T) {
 			burst := NewFailedJobBurstWorker(testutil.NewTestLogger(), alerter)
 
 			So(digest.interval, ShouldEqual, 3*time.Hour)
-			So(digest.workerName, ShouldEqual, "FailedJobDigest")
+			So(digest.workerName, ShouldEqual, "failed_job_digest")
 			So(burst.interval, ShouldEqual, time.Minute)
-			So(burst.workerName, ShouldEqual, "FailedJobBurst")
+			So(burst.workerName, ShouldEqual, "failed_job_burst")
 		})
 	})
 }

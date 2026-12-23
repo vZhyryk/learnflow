@@ -486,3 +486,44 @@ func TestRequireRole(t *testing.T) {
 		})
 	})
 }
+
+func TestStatusResponseWriterKeepsTheFirstStatus(t *testing.T) {
+	Convey("Given a status-recording writer", t, func() {
+		newWriter := func() (*statusResponseWriter, *httptest.ResponseRecorder) {
+			rec := httptest.NewRecorder()
+			return &statusResponseWriter{ResponseWriter: rec, status: http.StatusOK}, rec
+		}
+
+		Convey("A second WriteHeader does not replace the status the client got", func() {
+			sw, rec := newWriter()
+			sw.WriteHeader(http.StatusCreated)
+			sw.WriteHeader(http.StatusInternalServerError)
+
+			So(sw.status, ShouldEqual, http.StatusCreated)
+			So(rec.Code, ShouldEqual, http.StatusCreated)
+		})
+
+		Convey("A WriteHeader after the body started keeps the implicit 200", func() {
+			sw, _ := newWriter()
+			_, err := sw.Write([]byte("ok"))
+			sw.WriteHeader(http.StatusInternalServerError)
+
+			So(err, ShouldBeNil)
+			So(sw.status, ShouldEqual, http.StatusOK)
+		})
+	})
+}
+
+func TestWrapStatusReusesAnExistingWrapper(t *testing.T) {
+	Convey("Given a writer already wrapped by an outer middleware", t, func() {
+		outer := wrapStatus(httptest.NewRecorder())
+
+		Convey("The inner middleware gets the same wrapper, so both see one status", func() {
+			inner := wrapStatus(outer)
+			inner.WriteHeader(http.StatusAccepted)
+
+			So(inner, ShouldEqual, outer)
+			So(outer.status, ShouldEqual, http.StatusAccepted)
+		})
+	})
+}

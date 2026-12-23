@@ -58,7 +58,7 @@ func scanFailedJob(row repository.RowScanner) (PollerEntry[DLQRetryWorker], erro
 
 // NewDLQRetryWorker returns a Poller that retries failed_jobs entries on a 5-minute ticker.
 func NewDLQRetryWorker(queryRunner db.QueryRunner, publisher events.Publisher, jsonLogger *logger.Logger, transactor Transactor) *Poller[DLQRetryWorker] {
-	return NewPoller[DLQRetryWorker](queryRunner, publisher, jsonLogger, transactor, "failedJobs", 5*time.Minute, dlqMaxAttempts, SQLList[DLQRetryWorker]{
+	return NewPoller[DLQRetryWorker](queryRunner, publisher, jsonLogger, transactor, nameDLQRetryPoller, 5*time.Minute, dlqMaxAttempts, SQLList[DLQRetryWorker]{
 		selectSQL:      querySelectFailedJobs,
 		markSuccessSQL: queryMarkFailedJobRetried,
 		markFailedSQL:  queryMarkFailedJobRetryFailed,

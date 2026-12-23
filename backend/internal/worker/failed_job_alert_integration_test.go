@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 )
 
 type alertFixture struct {
+	t                   *testing.T
 	ctx                 context.Context
 	tx                  pgx.Tx
 	redis               *redis.Client
@@ -31,7 +33,7 @@ type alertFixture struct {
 func newAlertFixture(ctx context.Context, t *testing.T, tx pgx.Tx) *alertFixture {
 	t.Helper()
 
-	f := &alertFixture{ctx: ctx, tx: tx, redis: testutil.NewTestRedisClient(t)}
+	f := &alertFixture{t: t, ctx: ctx, tx: tx, redis: testutil.NewTestRedisClient(t)}
 	mk := func(role, status, name string) string {
 		id := testutil.InsertRandomTestUser(t, tx)
 		_, err := tx.Exec(ctx, `UPDATE users SET role = $2, status = $3 WHERE id = $1`, id, role, status)
@@ -52,8 +54,7 @@ func newAlertFixture(ctx context.Context, t *testing.T, tx pgx.Tx) *alertFixture
 
 func (f *alertFixture) failedJobs(eventType string, n int, message string) {
 	for i := 0; i < n; i++ {
-		_, err := f.tx.Exec(f.ctx, `INSERT INTO failed_jobs (event_type, queue_name, payload_json, error_message, attempt_count) VALUES ($1, 'booking', '{}', $2, 3)`, eventType, message)
-		So(err, ShouldBeNil)
+		testutil.InsertTestFailedJob(f.t, f.tx, eventType, "booking", message)
 	}
 }
 
@@ -136,13 +137,7 @@ func TestFailedJobDigest_Integration(t *testing.T) {
 				So(text, ShouldContainSubstring, ",booking.user.created,booking,3,")
 				So(text, ShouldContainSubstring, ",false,'=cmd()")
 				So(text, ShouldNotContainSubstring, string(events.EventFailedJobCritical))
-				var lines int
-				for _, c := range text {
-					if c == '\n' {
-						lines++
-					}
-				}
-				So(lines, ShouldEqual, 3)
+				So(strings.Count(text, "\n"), ShouldEqual, 3)
 			})
 		})
 	})
@@ -183,6 +178,20 @@ func TestFailedJobCriticalAlerts_Integration(t *testing.T) {
 
 				So(f.outboxPayloads(string(events.EventFailedJobCritical), f.admin), ShouldBeEmpty)
 			})
+		})
+
+		Convey("A failed alert releases its throttle key, so the next check can retry", func() {
+			redis := testutil.NewTestRedisClient(t)
+			testutil.CleanupRedisKey(t, redis, redisKeyBurstAlert)
+			runner := &testutil.MockQueryRunner{
+				QueryFn: func(_ context.Context, _ string, _ ...any) (pgx.Rows, error) { return nil, testutil.ErrDBUnexpected },
+			}
+			alerter := NewFailedJobAlerter(runner, testutil.NoopTransactor{}, testutil.NewNoopOutbox(), redis, testutil.NewTestLogger())
+
+			err := alerter.alertCritical(context.Background(), redisKeyBurstAlert, failedJobReasonBurst, "detail")
+
+			So(err, ShouldWrap, testutil.ErrDBUnexpected)
+			So(redis.Exists(context.Background(), redisKeyBurstAlert).Val(), ShouldEqual, 0)
 		})
 
 		Convey("A worker panic alerts the admins once per worker and window", func() {

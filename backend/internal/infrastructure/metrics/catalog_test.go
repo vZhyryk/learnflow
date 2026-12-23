@@ -50,7 +50,7 @@ func exportedMetricNames() map[string]bool {
 	NewHTTPMetrics(c)
 	NewBacklogCollector(c, nil, nil, nil, nil)
 	NewBusinessCollector(c, nil, nil)
-	registerDBMetrics(c, nil)
+	RegisterDBMetrics(c, nil)
 	RegisterRedisPoolMetrics(c, nil)
 
 	return c.names
@@ -178,14 +178,22 @@ func TestDashboardsUseOnlyExportedMetrics(t *testing.T) {
 
 func TestAlertRulesUseOnlyExportedMetrics(t *testing.T) {
 	Convey("Given the Prometheus alert rules", t, func() {
-		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "prometheus", "rules", "learnflow.yml")) //nolint:gosec // test reads the alert rules of this repository
+		data, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "infrastructure", "prometheus", "rules", "learnflow.yml")) //nolint:gosec // test reads the alert rules of this repository
 		So(err, ShouldBeNil)
 
 		matches := exprLineRe.FindAllStringSubmatch(string(data), -1)
 		exprs := make([]string, 0, len(matches))
+		blockScalars := []string{}
 		for _, m := range matches {
 			exprs = append(exprs, m[1])
+			if strings.HasPrefix(m[1], "|") || strings.HasPrefix(m[1], ">") {
+				blockScalars = append(blockScalars, m[1])
+			}
 		}
+
+		Convey("Every expression is a single line, which the check below can read", func() {
+			So(blockScalars, ShouldBeEmpty)
+		})
 
 		Convey("Every expression refers only to metrics that exist", func() {
 			So(exprs, ShouldNotBeEmpty)

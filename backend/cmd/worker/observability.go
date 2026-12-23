@@ -15,17 +15,15 @@ import (
 // defaultMetricsAddr is where the worker serves /metrics; WORKER_METRICS_ADDR overrides it, an empty value turns it off.
 const defaultMetricsAddr = ":9091"
 
-// setupObservability registers the worker's metrics (workers, pools, queue backlog, business counts) and starts the
-// /metrics server; the returned stop function shuts the server down.
-func setupObservability(dbInstance *pgxpool.Pool, redisClient *redis.Instance, log *logger.Logger) (workerMetrics *metrics.WorkerMetrics, stop func()) {
-	reg := prometheus.DefaultRegisterer
-
-	metrics.RegisterDBMetrics(dbInstance)
+// setupObservability registers the worker's metrics (workers, pools, queue backlog, business counts) with reg and starts
+// the /metrics server for gatherer; the returned stop function shuts the server down.
+func setupObservability(reg prometheus.Registerer, gatherer prometheus.Gatherer, dbInstance *pgxpool.Pool, redisClient *redis.Instance, log *logger.Logger) (workerMetrics *metrics.WorkerMetrics, stop func()) {
+	metrics.RegisterDBMetrics(reg, dbInstance)
 	metrics.RegisterRedisPoolMetrics(reg, redisClient.Raw())
 	metrics.NewBacklogCollector(reg, metrics.RedisQueues{Client: redisClient.Raw()}, db.QueryRunner(dbInstance), queueNames(), log)
 	metrics.NewBusinessCollector(reg, dbInstance, log)
 
-	stop = metrics.StartServer(env.GetStringEnv("WORKER_METRICS_ADDR", defaultMetricsAddr), prometheus.DefaultGatherer, log)
+	stop = metrics.StartServer(env.GetStringEnv("WORKER_METRICS_ADDR", defaultMetricsAddr), gatherer, log)
 
 	return metrics.NewWorkerMetrics(reg), stop
 }

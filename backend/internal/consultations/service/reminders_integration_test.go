@@ -33,7 +33,7 @@ func (f *bookedFixture) pendingReminders(t *testing.T) int {
 	return testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM booking_reminders WHERE booking_id = $1 AND status = 'pending'`, f.bookingID)
 }
 
-func TestBookingReminders_Integration(t *testing.T) {
+func TestBookingRemindersLifecycle_Integration(t *testing.T) {
 	Convey("Given a committed booking made years ahead and a real transactor", t, func() {
 		f := newBookedFixture(t)
 		ctx := context.Background()
@@ -45,6 +45,7 @@ func TestBookingReminders_Integration(t *testing.T) {
 
 			startsAt := time.Date(2041, 5, 1, 10, 0, 0, 0, f.svc.schedule.Location)
 			So(f.reminderTimes(24), ShouldHaveLength, 1)
+			So(f.reminderTimes(3), ShouldHaveLength, 1)
 			So(f.reminderTimes(24)[0].Equal(startsAt.Add(-24*time.Hour)), ShouldBeTrue)
 			So(f.reminderTimes(3)[0].Equal(startsAt.Add(-3*time.Hour)), ShouldBeTrue)
 		})
@@ -56,6 +57,8 @@ func TestBookingReminders_Integration(t *testing.T) {
 
 			So(f.pendingReminders(t), ShouldEqual, 4)
 			startsAt := time.Date(2041, 5, 2, 12, 0, 0, 0, f.svc.schedule.Location)
+			So(f.reminderTimes(24), ShouldHaveLength, 1)
+			So(f.reminderTimes(3), ShouldHaveLength, 1)
 			So(f.reminderTimes(24)[0].Equal(startsAt.Add(-24*time.Hour)), ShouldBeTrue)
 			So(f.reminderTimes(3)[0].Equal(startsAt.Add(-3*time.Hour)), ShouldBeTrue)
 		})

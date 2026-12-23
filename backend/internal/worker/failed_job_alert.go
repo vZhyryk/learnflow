@@ -7,6 +7,7 @@ import (
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/shared/repository"
 	"strings"
 	"time"
 
@@ -70,7 +71,7 @@ const (
 // FailedJobAlerter reports dead-letter queue failures to the admins: a digest of the new rows (NOTI-10) and, at once,
 // a worker panic or a burst of failures. All alerts go through the outbox as per-admin email events.
 type FailedJobAlerter struct {
-	db         db.QueryRunner
+	txRunner
 	transactor Transactor
 	outbox     *events.OutboxWriter
 	redis      *redis.Client
@@ -79,11 +80,7 @@ type FailedJobAlerter struct {
 
 // NewFailedJobAlerter returns a FailedJobAlerter; redis holds the throttle keys of the critical alerts.
 func NewFailedJobAlerter(queryRunner db.QueryRunner, transactor Transactor, outbox *events.OutboxWriter, redisClient *redis.Client, jsonLogger *logger.Logger) *FailedJobAlerter {
-	return &FailedJobAlerter{db: queryRunner, transactor: transactor, outbox: outbox, redis: redisClient, logger: jsonLogger}
-}
-
-func (a *FailedJobAlerter) queryRunner(ctx context.Context) db.QueryRunner {
-	return db.FallbackQueryRunner(ctx, a.db)
+	return &FailedJobAlerter{txRunner: txRunner{db: queryRunner}, transactor: transactor, outbox: outbox, redis: redisClient, logger: jsonLogger}
 }
 
 type alertRecipient struct {
@@ -115,11 +112,11 @@ func (a *FailedJobAlerter) SendDigest(ctx context.Context) error {
 
 		total, summary := summarizeFailedJobs(groups)
 		batchID := groups[0].batch.UTC().Format(time.RFC3339Nano)
-		for _, r := range recipients {
-			payload := events.FailedJobDigestPayload{RecipientID: r.id, AdminName: r.name, Email: r.email, BatchID: batchID, Total: total, Summary: summary}
-			if err = a.outbox.Emit(ctx, events.AggregationTypeFailedJob, r.id, events.EventFailedJobDigest, payload); err != nil {
-				return fmt.Errorf("worker.SendDigest: %w", err)
-			}
+		err = a.emitToRecipients(ctx, recipients, events.EventFailedJobDigest, func(r alertRecipient) any {
+			return events.FailedJobDigestPayload{RecipientID: r.id, AdminName: r.name, Email: r.email, BatchID: batchID, Total: total, Summary: summary}
+		})
+		if err != nil {
+			return fmt.Errorf("worker.SendDigest: %w", err)
 		}
 
 		return nil
@@ -161,21 +158,44 @@ func (a *FailedJobAlerter) alertCritical(ctx context.Context, throttleKey, reaso
 
 	occurredAt := time.Now().UTC().Format(time.RFC3339)
 
-	return a.transactor.InTransaction(ctx, func(ctx context.Context) error {
+	txErr := a.transactor.InTransaction(ctx, func(ctx context.Context) error {
 		recipients, err := a.recipients(ctx)
 		if err != nil {
 			return err
 		}
 
-		for _, r := range recipients {
-			payload := events.FailedJobCriticalPayload{RecipientID: r.id, AdminName: r.name, Email: r.email, Reason: reason, Detail: detail, OccurredAt: occurredAt}
-			if err = a.outbox.Emit(ctx, events.AggregationTypeFailedJob, r.id, events.EventFailedJobCritical, payload); err != nil {
-				return fmt.Errorf("worker.alertCritical: %w", err)
-			}
+		err = a.emitToRecipients(ctx, recipients, events.EventFailedJobCritical, func(r alertRecipient) any {
+			return events.FailedJobCriticalPayload{RecipientID: r.id, AdminName: r.name, Email: r.email, Reason: reason, Detail: detail, OccurredAt: occurredAt}
+		})
+		if err != nil {
+			return fmt.Errorf("worker.alertCritical: %w", err)
 		}
 
 		return nil
 	})
+	if txErr != nil {
+		a.releaseThrottle(ctx, throttleKey)
+	}
+
+	return txErr
+}
+
+// releaseThrottle frees the throttle key after a failed alert, so the next check can retry instead of staying silent.
+func (a *FailedJobAlerter) releaseThrottle(ctx context.Context, throttleKey string) {
+	if err := a.redis.Del(context.WithoutCancel(ctx), throttleKey).Err(); err != nil {
+		a.logger.Error(fmt.Errorf("worker.releaseThrottle: %w", err), map[string]any{"key": throttleKey})
+	}
+}
+
+// emitToRecipients puts one event per admin into the outbox; build makes the payload of one recipient.
+func (a *FailedJobAlerter) emitToRecipients(ctx context.Context, recipients []alertRecipient, eventType events.EventType, build func(r alertRecipient) any) error {
+	for _, r := range recipients {
+		if err := a.outbox.Emit(ctx, events.AggregationTypeFailedJob, r.id, eventType, build(r)); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (a *FailedJobAlerter) claimFailedJobs(ctx context.Context) ([]failedJobGroup, error) {
@@ -185,19 +205,10 @@ func (a *FailedJobAlerter) claimFailedJobs(ctx context.Context) ([]failedJobGrou
 	}
 	defer rows.Close()
 
-	var groups []failedJobGroup
-	for rows.Next() {
-		var g failedJobGroup
-		if err = rows.Scan(&g.eventType, &g.count, &g.batch); err != nil {
-			return nil, fmt.Errorf("worker.claimFailedJobs: scan: %w", err)
-		}
-		groups = append(groups, g)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("worker.claimFailedJobs: rows: %w", err)
-	}
-
-	return groups, nil
+	return repository.CollectRows(rows, "worker.claimFailedJobs", func(row repository.RowScanner) (g failedJobGroup, err error) {
+		err = row.Scan(&g.eventType, &g.count, &g.batch)
+		return g, err
+	})
 }
 
 // recipients returns the active admins and subadmins; none is an error, so the claimed rows stay unreported.
@@ -208,16 +219,12 @@ func (a *FailedJobAlerter) recipients(ctx context.Context) ([]alertRecipient, er
 	}
 	defer rows.Close()
 
-	var recipients []alertRecipient
-	for rows.Next() {
-		var r alertRecipient
-		if err = rows.Scan(&r.id, &r.email, &r.name); err != nil {
-			return nil, fmt.Errorf("worker.recipients: scan: %w", err)
-		}
-		recipients = append(recipients, r)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("worker.recipients: rows: %w", err)
+	recipients, err := repository.CollectRows(rows, "worker.recipients", func(row repository.RowScanner) (r alertRecipient, err error) {
+		err = row.Scan(&r.id, &r.email, &r.name)
+		return r, err
+	})
+	if err != nil {
+		return nil, err
 	}
 	if len(recipients) == 0 {
 		return nil, errNoAlertRecipients
@@ -242,18 +249,18 @@ func summarizeFailedJobs(groups []failedJobGroup) (total int, summary string) {
 	return total, strings.Join(lines, "\n")
 }
 
-// NewFailedJobDigestWorker returns a ScheduledWorker that sends the failed-job digest on every interval.
-func NewFailedJobDigestWorker(jsonLogger *logger.Logger, interval time.Duration, alerter *FailedJobAlerter) *ScheduledWorker[FailedJobDigest] {
-	return NewScheduledWorker[FailedJobDigest](jsonLogger, interval, "FailedJobDigest", alerter.SendDigest)
-}
-
-// NewFailedJobBurstWorker returns a ScheduledWorker that checks for a burst of failed jobs every minute.
-func NewFailedJobBurstWorker(jsonLogger *logger.Logger, alerter *FailedJobAlerter) *ScheduledWorker[FailedJobBurst] {
-	return NewScheduledWorker[FailedJobBurst](jsonLogger, failedJobBurstInterval, "FailedJobBurst", alerter.CheckBurst)
-}
-
 // FailedJobDigest tags the ScheduledWorker instantiation that sends the failed-job digest.
 type FailedJobDigest string
 
 // FailedJobBurst tags the ScheduledWorker instantiation that checks for a burst of failed jobs.
 type FailedJobBurst string
+
+// NewFailedJobDigestWorker returns a ScheduledWorker that sends the failed-job digest on every interval.
+func NewFailedJobDigestWorker(jsonLogger *logger.Logger, interval time.Duration, alerter *FailedJobAlerter) *ScheduledWorker[FailedJobDigest] {
+	return NewScheduledWorker[FailedJobDigest](jsonLogger, interval, nameFailedJobDigest, alerter.SendDigest)
+}
+
+// NewFailedJobBurstWorker returns a ScheduledWorker that checks for a burst of failed jobs every minute.
+func NewFailedJobBurstWorker(jsonLogger *logger.Logger, alerter *FailedJobAlerter) *ScheduledWorker[FailedJobBurst] {
+	return NewScheduledWorker[FailedJobBurst](jsonLogger, failedJobBurstInterval, nameFailedJobBurst, alerter.CheckBurst)
+}

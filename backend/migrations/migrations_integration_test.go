@@ -44,9 +44,7 @@ func newThrowawayDatabase(t *testing.T) (dsn string, cleanup func()) {
 	if _, err := rand.Read(buf); err != nil {
 		t.Fatalf("newThrowawayDatabase: %v", err)
 	}
-	// dbName is derived only from hex-encoded random bytes (never external input), so
-	// string formatting here carries no SQL-injection risk — CREATE/DROP DATABASE don't
-	// support parameterized identifiers at all, this is the only way to issue them.
+	// dbName is random hex, never external input; CREATE/DROP DATABASE take no parameterized identifiers.
 	dbName := "migrate_rollback_test_" + hex.EncodeToString(buf)
 
 	ctx := context.Background()
@@ -78,9 +76,8 @@ func newThrowawayDatabase(t *testing.T) (dsn string, cleanup func()) {
 	return dsn, cleanup
 }
 
-// stepDownToBottom steps m down one migration at a time until it hits the bottom
-// (ErrNilVersion / ErrNotExist), failing the test if that never happens within 100
-// steps. Returns the number of steps taken.
+// stepDownToBottom steps m down one migration at a time until ErrNilVersion / ErrNotExist (fails after 100 steps)
+// and returns the number of steps taken.
 func stepDownToBottom(t *testing.T, m *migrate.Migrate) int {
 	t.Helper()
 

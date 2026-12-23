@@ -93,6 +93,57 @@ func TestBacklogCollector_Integration(t *testing.T) {
 	})
 }
 
+func TestBacklogLateReminders_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given bookings of a client with a consultant", t, func() {
+		client := testutil.NewTestRedisClient(t)
+
+		lateReminders := func(tx pgx.Tx) float64 {
+			reg := scrapeBacklog(RedisQueues{Client: client}, tx, nil)
+			late, _ := testutil.MetricValue(t, reg, "booking_reminders_late", nil)
+
+			return late
+		}
+		insertReminder := func(ctx context.Context, tx pgx.Tx, bookingID, recipientID, remindAt, sendUntil string) {
+			_, err := tx.Exec(ctx, `INSERT INTO booking_reminders (booking_id, recipient_id, recipient_role, hours_before, remind_at, send_until)
+				VALUES ($1, $2, 'client', 24, `+remindAt+`, `+sendUntil+`)`, bookingID, recipientID)
+			So(err, ShouldBeNil)
+		}
+
+		Convey("Only a pending reminder of a confirmed booking that is overdue by 5+ minutes and still in its window counts", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				clientID, consultantID := testutil.InsertRandomTestUser(t, tx), testutil.InsertRandomTestUser(t, tx)
+				confirmed := testutil.InsertTestConsultationBooking(t, tx, clientID, consultantID, "2031-05-01", "09:00", "confirmed")
+				cancelled := testutil.InsertTestConsultationBooking(t, tx, clientID, consultantID, "2031-05-02", "09:00", "cancelled")
+				before := lateReminders(tx)
+
+				insertReminder(ctx, tx, cancelled, clientID, "now() - interval '1 hour'", "now() + interval '1 hour'")
+				insertReminder(ctx, tx, confirmed, consultantID, "now() - interval '1 minute'", "now() + interval '1 hour'")
+				insertReminder(ctx, tx, confirmed, clientID, "now() - interval '3 hours'", "now() - interval '1 hour'")
+				So(lateReminders(tx)-before, ShouldEqual, 0)
+
+				insertReminder(ctx, tx, confirmed, clientID, "now() - interval '1 hour'", "now() + interval '1 hour'")
+				So(lateReminders(tx)-before, ShouldEqual, 1)
+			})
+		})
+
+		Convey("A reminder to a deleted recipient is not late: the poller never sends it", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				clientID, consultantID := testutil.InsertRandomTestUser(t, tx), testutil.InsertRandomTestUser(t, tx)
+				confirmed := testutil.InsertTestConsultationBooking(t, tx, clientID, consultantID, "2031-05-01", "09:00", "confirmed")
+				before := lateReminders(tx)
+
+				insertReminder(ctx, tx, confirmed, clientID, "now() - interval '1 hour'", "now() + interval '1 hour'")
+				_, err := tx.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, clientID)
+				So(err, ShouldBeNil)
+
+				So(lateReminders(tx)-before, ShouldEqual, 0)
+			})
+		})
+	})
+}
+
 func TestBusinessCollector_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 

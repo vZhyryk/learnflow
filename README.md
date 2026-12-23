@@ -1,6 +1,6 @@
 # LearnFlow
 
-![Go](https://img.shields.io/badge/Go-1.26.9-00ADD8?style=flat&logo=go&logoColor=white)
+![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8?style=flat&logo=go&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=flat&logo=typescript&logoColor=white)
 ![Vue 3](https://img.shields.io/badge/Vue-3.5-4FC08D?style=flat&logo=vue.js&logoColor=white)
 ![Nuxt](https://img.shields.io/badge/Nuxt-4.4-00DC82?style=flat&logo=nuxt.js&logoColor=white)
@@ -83,7 +83,7 @@ HTTP Request
 
 | Layer                | Technology                                    | Notes                                                 |
 | -------------------- | --------------------------------------------- | ----------------------------------------------------- |
-| **Language**         | Go 1.26.9                                     | `net/http`, `context`, `pgx/v5` — no frameworks       |
+| **Language**         | Go 1.26.12                                    | `net/http`, `context`, `pgx/v5` — no frameworks       |
 | **Frontend**         | Nuxt 4 + Vue 3.5 + TypeScript 6               | SSR, Pinia, Tailwind CSS 4                            |
 | **Database**         | PostgreSQL 17                                 | UUID PKs, soft deletes, bigint cents, partial indexes |
 | **Cache / Queue**    | Redis 7                                       | Event queue (BLPop), outbox relay                     |
@@ -91,7 +91,7 @@ HTTP Request
 | **Object Storage**   | Cloudflare R2 (prod) · MinIO (local)          | S3-compatible, swappable via env (client planned)     |
 | **Email**            | SMTP (`gopkg.in/mail.v2`)                     | Worker-side mailer, HTML templates; Resend planned (ADR-002) |
 | **Payments**         | Stripe + Przelewy24 (planned, Phase 7)        | Card + BLIK/bank transfer (PL market)                 |
-| **Observability**    | Prometheus + Grafana                          | DB pool metrics on `/metrics`; dashboards not yet provisioned |
+| **Observability**    | Prometheus + Grafana                          | API and worker metrics on `/metrics`; Grafana dashboards provisioned |
 | **Testing**          | GoConvey · Vitest · Playwright                | Unit + real-Postgres/Redis integration + e2e          |
 | **Linting**          | golangci-lint (24 linters) · oxlint + ESLint  | Strict configs, CI-enforced                           |
 | **Containerization** | Docker Compose                                | Dev, observability, and full-stack profiles           |
@@ -244,13 +244,14 @@ The annotated schema is in [`infrastructure/postgres/init/explain_init.sql`](inf
 
 The observability stack runs as a separate Docker Compose profile:
 
-- **Prometheus** — scrapes the API (`api:8080`), the worker (`worker:9091`) and cAdvisor; evaluates the alert rules in `prometheus/rules/`
+- **Prometheus** — scrapes the API (`api:9092`), the worker (`worker:9091`) and cAdvisor; evaluates the alert rules in `infrastructure/prometheus/rules/`
+- **Alertmanager + Mailpit** — firing alerts are emailed; locally the mails are caught by Mailpit at `http://localhost:8025`
 - **Metrics** — request rate, errors and latency by route; worker results, busy ratio and durations; queue, outbox and dead-letter backlogs; business counts; Go, process, pool and container resources
 - **Grafana** — three provisioned dashboards (workers and queues, resources, API and business) at `http://localhost:3001`
 - `pg_stat_statements` is loaded in Postgres, but `postgres_exporter` is not wired up yet
 
 ```bash
-make run_obs          # start observability stack only (Prometheus + Grafana + cAdvisor; the dev network must exist)
+make run_obs          # start observability stack only (Prometheus + Alertmanager + Mailpit + Grafana + cAdvisor; the dev network must exist)
 make run_full         # dev stack, then the observability stack
 make lint_prometheus  # validate the Prometheus config and alert rules
 ```
@@ -264,7 +265,7 @@ The metric catalog, the scaling signals and the alert rules are described in [do
 ### Prerequisites
 
 - Docker + Docker Compose
-- Go 1.26.9+
+- Go 1.26.12+
 - Node.js 22+
 - Make
 
@@ -407,11 +408,11 @@ learnflow/
 │   ├── docker/             # Docker Compose configs (dev, no_docker, observability, tests)
 │   ├── backup/             # pg_dump backup + restore container
 │   ├── grafana/            # Provisioning folders (no dashboards yet)
-│   └── postgres/init/      # Annotated reference schema
+│   ├── postgres/init/      # Annotated reference schema
+│   └── prometheus/         # Prometheus scrape config and alert rules
 ├── docs/
 │   ├── adr/                # Architecture Decision Records
 │   └── DATABASE_SCHEMA.dbml
-├── prometheus/             # Prometheus scrape config
 └── makefile
 ```
 

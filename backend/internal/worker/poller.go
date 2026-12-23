@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/db"
@@ -34,28 +35,23 @@ type SQLList[T any] struct {
 	scanEntry      func(row repository.RowScanner) (PollerEntry[T], error)
 }
 
-// Poller is a generic transactional-poll worker: each tick it selects a batch under FOR UPDATE SKIP LOCKED,
-// publishes each row to Redis and marks it sent or failed; the table and queries come from SQLList[T].
-// A failed publish is retried until maxAttemptsCount; markFailedSQL receives (id, error text, maxAttemptsCount).
+// Poller selects a batch under FOR UPDATE SKIP LOCKED each tick, publishes each row to Redis and marks it sent or
+// failed (retried until maxAttemptsCount); the table and queries come from SQLList[T].
 type Poller[T any] struct {
-	db               db.QueryRunner
+	txRunner
 	publisher        events.Publisher
 	logger           *logger.Logger
 	transactor       Transactor
 	actionName       string
 	maxAttemptsCount int
 	pollInterval     time.Duration
-	SQLList          SQLList[T]
+	sqlList          SQLList[T]
 	metrics          *metrics.WorkerMetrics
 }
 
 // NewPoller returns a Poller wired with the given dependencies, queries, and poll interval.
 func NewPoller[T any](queryRunner db.QueryRunner, publisher events.Publisher, jsonLogger *logger.Logger, transactor Transactor, actionName string, pollInterval time.Duration, maxAttemptsCount int, sqlList SQLList[T]) *Poller[T] {
-	return &Poller[T]{db: queryRunner, publisher: publisher, logger: jsonLogger, transactor: transactor, actionName: actionName, pollInterval: pollInterval, SQLList: sqlList, maxAttemptsCount: maxAttemptsCount}
-}
-
-func (p *Poller[T]) queryRunner(ctx context.Context) db.QueryRunner {
-	return db.FallbackQueryRunner(ctx, p.db)
+	return &Poller[T]{txRunner: txRunner{db: queryRunner}, publisher: publisher, logger: jsonLogger, transactor: transactor, actionName: actionName, pollInterval: pollInterval, sqlList: sqlList, maxAttemptsCount: maxAttemptsCount}
 }
 
 // Run polls on pollInterval until ctx is cancelled.
@@ -92,21 +88,23 @@ func (p *Poller[T]) poll(ctx context.Context) {
 	})
 	if err != nil {
 		picked, published = 0, 0
-		p.logger.Error(fmt.Errorf("%s.poll transaction: %w", p.actionName, err), map[string]any{"worker": p.actionName})
+		if !errors.Is(err, context.Canceled) {
+			p.logger.Error(fmt.Errorf("%s.poll transaction: %w", p.actionName, err), map[string]any{"worker": p.actionName})
+		}
 	}
 
 	p.metrics.ObserveTick(p.actionName, time.Since(start), picked, published)
 }
 
 func (p *Poller[T]) getList(ctx context.Context) ([]PollerEntry[T], error) {
-	rows, err := p.queryRunner(ctx).Query(ctx, p.SQLList.selectSQL)
+	rows, err := p.queryRunner(ctx).Query(ctx, p.sqlList.selectSQL)
 	if err != nil {
 		return nil, fmt.Errorf("%s.poll query: %w", p.actionName, err)
 	}
 
 	defer rows.Close()
 
-	return repository.CollectRows(rows, fmt.Sprintf("%s.poll", p.actionName), p.SQLList.scanEntry)
+	return repository.CollectRows(rows, fmt.Sprintf("%s.poll", p.actionName), p.sqlList.scanEntry)
 }
 
 // handleEntries publishes each entry, then marks all successfully published ones in one UPDATE; it returns how many were published.
@@ -144,7 +142,7 @@ func (p *Poller[T]) markPublished(ctx context.Context, ids []string) {
 		return
 	}
 
-	tag, err := p.queryRunner(ctx).Exec(ctx, p.SQLList.markSuccessSQL, ids)
+	tag, err := p.queryRunner(ctx).Exec(ctx, p.sqlList.markSuccessSQL, ids)
 	if err != nil {
 		p.logger.Error(fmt.Errorf("%s.poll update status: %w", p.actionName, err), map[string]any{"entry_ids": ids})
 		return
@@ -157,7 +155,7 @@ func (p *Poller[T]) markPublished(ctx context.Context, ids []string) {
 
 func (p *Poller[T]) markEntryFailed(ctx context.Context, failErr error, entryID string, maxAttempts int) {
 	p.logger.Error(failErr, map[string]any{"entry_id": entryID})
-	tag, err := p.queryRunner(ctx).Exec(ctx, p.SQLList.markFailedSQL, entryID, failErr.Error(), maxAttempts)
+	tag, err := p.queryRunner(ctx).Exec(ctx, p.sqlList.markFailedSQL, entryID, failErr.Error(), maxAttempts)
 	if err != nil {
 		p.logger.Error(fmt.Errorf("%s.poll mark failed: %w", p.actionName, err), map[string]any{"entry_id": entryID})
 		return

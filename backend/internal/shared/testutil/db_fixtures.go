@@ -108,3 +108,52 @@ func CountRows(t *testing.T, q db.QueryRunner, query string, args ...any) int {
 
 	return n
 }
+
+// InsertTestUserProfile stores a profile row with the given first and last name.
+func InsertTestUserProfile(t *testing.T, q db.QueryRunner, userID, firstName, lastName string) {
+	t.Helper()
+
+	execFixture(t, q, "InsertTestUserProfile",
+		`INSERT INTO user_profiles (user_id, first_name, last_name) VALUES ($1, $2, $3)`, userID, firstName, lastName)
+}
+
+// InsertTestConsultationBooking stores a booked slot, its brief and a booking in the given status, and returns the
+// booking id; the slot time is Europe/Warsaw local time.
+func InsertTestConsultationBooking(t *testing.T, q db.QueryRunner, clientID, consultantID, date, startTime, status string) string {
+	t.Helper()
+
+	slotID := InsertTestConsultationSlot(t, q, consultantID, date, startTime, "booked")
+
+	var briefID string
+	err := q.QueryRow(context.Background(),
+		`INSERT INTO consultation_briefs (user_id, slot_id, goal_type, goal, context) VALUES ($1, $2, 'analyze_situation', 'goal', 'context') RETURNING id`,
+		clientID, slotID).Scan(&briefID)
+	if err != nil {
+		t.Fatalf("testutil.InsertTestConsultationBooking: brief: %v", err)
+	}
+
+	var bookingID string
+	err = q.QueryRow(context.Background(),
+		`INSERT INTO consultation_bookings (brief_id, user_id, slot_id, status, scheduled_at) VALUES ($1, $2, $3, $4, ($5::date + $6::time) AT TIME ZONE 'Europe/Warsaw') RETURNING id`,
+		briefID, clientID, slotID, status, date, startTime).Scan(&bookingID)
+	if err != nil {
+		t.Fatalf("testutil.InsertTestConsultationBooking: booking: %v", err)
+	}
+
+	return bookingID
+}
+
+// InsertTestFailedJob stores an unresolved failed_jobs row (3 attempts, empty payload) and returns its id.
+func InsertTestFailedJob(t *testing.T, q db.QueryRunner, eventType, queueName, errorMessage string) string {
+	t.Helper()
+
+	var id string
+	err := q.QueryRow(context.Background(),
+		`INSERT INTO failed_jobs (event_type, queue_name, payload_json, error_message, attempt_count) VALUES ($1, $2, '{}', $3, 3) RETURNING id`,
+		eventType, queueName, errorMessage).Scan(&id)
+	if err != nil {
+		t.Fatalf("testutil.InsertTestFailedJob: %v", err)
+	}
+
+	return id
+}

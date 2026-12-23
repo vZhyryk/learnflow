@@ -51,6 +51,13 @@ type redactable interface {
 	Redacted() any
 }
 
+// txRunner gives a worker the transaction carried by ctx, or its own pool when there is none.
+type txRunner struct{ db db.QueryRunner }
+
+func (r txRunner) queryRunner(ctx context.Context) db.QueryRunner {
+	return db.FallbackQueryRunner(ctx, r.db)
+}
+
 // NewDLQ returns a DLQWriter backed by the given query runner.
 func NewDLQ(queryRunner db.QueryRunner, jsonLogger *logger.Logger) *DLQWriter {
 	return &DLQWriter{jsonLogger: jsonLogger, db: queryRunner}
@@ -63,11 +70,17 @@ type DLQWriter struct {
 	metrics    *metrics.WorkerMetrics
 }
 
-// Write persists failed events to the dead-letter queue.
+// Write persists a failed event and only logs a failure to do so.
 func (d *DLQWriter) Write(ctx context.Context, eventName, queueName string, payload any, processErr error, attempts int) {
+	if err := d.Persist(ctx, eventName, queueName, payload, processErr, attempts); err != nil {
+		d.jsonLogger.Error(err, nil)
+	}
+}
+
+// Persist writes a failed event to the dead-letter queue and returns why it could not.
+func (d *DLQWriter) Persist(ctx context.Context, eventName, queueName string, payload any, processErr error, attempts int) error {
 	if processErr == nil {
-		d.jsonLogger.Error(fmt.Errorf("DLQ Write: Process error is empty"), nil)
-		return
+		return errors.New("worker.DLQWriter.Persist: process error is empty")
 	}
 
 	if r, ok := payload.(redactable); ok {
@@ -76,14 +89,14 @@ func (d *DLQWriter) Write(ctx context.Context, eventName, queueName string, payl
 
 	data, err := json.Marshal(payload)
 	if err != nil {
-		d.jsonLogger.Error(fmt.Errorf("DLQ Write: Marshal: %w", err), nil)
-		return
+		return fmt.Errorf("worker.DLQWriter.Persist: marshal: %w", err)
 	}
 
 	if _, err = d.db.Exec(ctx, queryInsertDLQ, eventName, queueName, string(data), processErr.Error(), attempts); err != nil {
-		d.jsonLogger.Error(fmt.Errorf("DLQ Write: Exec: %w", err), nil)
-		return
+		return fmt.Errorf("worker.DLQWriter.Persist: exec: %w", err)
 	}
 
 	d.metrics.DLQWrite(eventName)
+
+	return nil
 }

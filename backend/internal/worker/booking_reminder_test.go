@@ -38,14 +38,14 @@ func TestScanBookingReminder(t *testing.T) {
 		Convey("When the row fails to scan", func() {
 			_, err := scan(&testutil.MockRow{ScanFn: func(_ ...any) error { return testutil.ErrDBUnexpected }})
 
-			So(err, ShouldNotBeNil)
+			So(err, ShouldWrap, testutil.ErrDBUnexpected)
 		})
 
 		Convey("When the duration is invalid", func() {
 			_, err := scan(&testutil.MockRow{ScanFn: fakeReminderScan("client", scheduledAt, -1)})
 
 			So(err, ShouldNotBeNil)
-			So(err.Error(), ShouldContainSubstring, "worker.scanBookingReminder")
+			So(err.Error(), ShouldContainSubstring, "worker.bookingReminderScanner")
 		})
 
 		Convey("For the client it becomes the user reminder: own first name, the consultant's full name", func() {
@@ -82,9 +82,9 @@ func TestNewBookingReminderPoller(t *testing.T) {
 		p := NewBookingReminderPoller(&testutil.MockQueryRunner{}, nil, testutil.NewTestLogger(), testutil.NoopTransactor{}, time.UTC)
 
 		Convey("It polls every minute with the reminder queries", func() {
-			So(p.SQLList.selectSQL, ShouldEqual, querySelectBookingReminders)
-			So(p.SQLList.markSuccessSQL, ShouldEqual, queryMarkBookingReminderSent)
-			So(p.SQLList.markFailedSQL, ShouldEqual, queryMarkBookingReminderFailed)
+			So(p.sqlList.selectSQL, ShouldEqual, querySelectBookingReminders)
+			So(p.sqlList.markSuccessSQL, ShouldEqual, queryMarkBookingReminderSent)
+			So(p.sqlList.markFailedSQL, ShouldEqual, queryMarkBookingReminderFailed)
 			So(p.pollInterval, ShouldEqual, time.Minute)
 			So(p.maxAttemptsCount, ShouldEqual, 3)
 		})
@@ -98,7 +98,7 @@ func TestNewBookingReminderCleanupWorker(t *testing.T) {
 		Convey("It deletes reminders a week past their send_until and carries its own name", func() {
 			So(w.cleanUpQuery, ShouldEqual, queryDeleteBookingReminders)
 			So(w.cleanUpQuery, ShouldContainSubstring, "send_until < now() - interval '7 days'")
-			So(w.workerName, ShouldEqual, "BookingReminderCleanupWorker")
+			So(w.workerName, ShouldEqual, "booking_reminder_cleanup")
 		})
 	})
 }
@@ -110,12 +110,14 @@ func validBookingReminder() events.BookingReminderPayload {
 	}
 }
 
+var bookingReminderMissingFields = []string{"RecipientID", "BookingID", "ConsultantName", "ClientName", "Email", "Start", "Duration", "HoursBefore"}
+
 func TestBookingReminderUserWorker(t *testing.T) {
 	runEmailWorkerCase(t, "email_booking_reminder_user", emailWorkerCase[events.BookingReminderPayload]{
 		worker:      NewBookingReminderUser(EmailDeps{Logger: testutil.NewTestLogger(), BaseURL: testBaseURL}),
 		valid:       validBookingReminder(),
 		invalid:     events.BookingReminderPayload{},
-		wantMissing: []string{"RecipientID", "BookingID", "ConsultantName", "ClientName", "Email", "Start", "Duration", "HoursBefore"},
+		wantMissing: bookingReminderMissingFields,
 		wantKey:     "processed:email_booking_reminder_user:booking-1:user-1:24:2031-05-01 10:00 (Europe/Warsaw)",
 		wantData: map[string]string{
 			"name": "Bob", "consultant_name": "Anna Nowak", "start": "2031-05-01 10:00 (Europe/Warsaw)", "duration": "01:00", "hours": "24",
@@ -129,7 +131,7 @@ func TestBookingReminderAdminWorker(t *testing.T) {
 		worker:      NewBookingReminderAdmin(EmailDeps{Logger: testutil.NewTestLogger(), BaseURL: testBaseURL}),
 		valid:       validBookingReminder(),
 		invalid:     events.BookingReminderPayload{},
-		wantMissing: []string{"RecipientID", "BookingID", "ConsultantName", "ClientName", "Email", "Start", "Duration", "HoursBefore"},
+		wantMissing: bookingReminderMissingFields,
 		wantKey:     "processed:email_booking_reminder_admin:booking-1:user-1:24:2031-05-01 10:00 (Europe/Warsaw)",
 		wantData: map[string]string{
 			"name": "Anna Nowak", "client_name": "Bob", "start": "2031-05-01 10:00 (Europe/Warsaw)", "duration": "01:00", "hours": "24",

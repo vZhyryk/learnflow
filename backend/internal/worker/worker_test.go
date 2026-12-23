@@ -56,3 +56,42 @@ func TestDLQWriterWrite(t *testing.T) {
 		})
 	})
 }
+
+func TestDLQWriterPersist(t *testing.T) {
+	Convey("Given a DLQWriter", t, func() {
+		persist := func(payload any, processErr error, execErr error) error {
+			runner := &testutil.MockQueryRunner{
+				ExecFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
+					return pgconn.CommandTag{}, execErr
+				},
+			}
+
+			return NewDLQ(runner, testutil.NewTestLogger()).Persist(context.Background(), "email.verify", "email_queue", payload, processErr, 3)
+		}
+
+		Convey("An empty process error is rejected", func() {
+			err := persist(map[string]string{"a": "b"}, nil, nil)
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "worker.DLQWriter.Persist")
+		})
+
+		Convey("A payload that cannot be marshaled is reported", func() {
+			err := persist(make(chan int), errors.New("process failed"), nil)
+
+			So(err, ShouldNotBeNil)
+			So(err.Error(), ShouldContainSubstring, "marshal")
+		})
+
+		Convey("A failing insert is reported, so the caller knows nothing was stored", func() {
+			err := persist(map[string]string{"a": "b"}, errors.New("process failed"), testutil.ErrDBUnexpected)
+
+			So(err, ShouldWrap, testutil.ErrDBUnexpected)
+			So(err.Error(), ShouldContainSubstring, "exec")
+		})
+
+		Convey("A stored event returns no error", func() {
+			So(persist(map[string]string{"a": "b"}, errors.New("process failed"), nil), ShouldBeNil)
+		})
+	})
+}

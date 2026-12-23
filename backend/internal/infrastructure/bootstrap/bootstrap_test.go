@@ -110,8 +110,7 @@ func TestLoadDatabaseConfig(t *testing.T) {
 }
 
 // TestMustInitInfraCrasher is the subprocess entry point of TestMustInitInfraExitsOnDatabaseFailure, not a real test:
-// MustInitInfra ends in os.Exit(1), which would kill the test binary in-process, so the binary is re-executed to observe
-// it.
+// MustInitInfra calls os.Exit(1), so the binary is re-executed to observe it.
 func TestMustInitInfraCrasher(t *testing.T) {
 	if os.Getenv("KB_MUST_INIT_INFRA_CRASH") != "1" {
 		return

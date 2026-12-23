@@ -23,13 +23,13 @@ jobs:
             - name: Set up Go
               uses: actions/setup-go@v6
               with:
-                  go-version: "1.26.9"
+                  go-version: "1.26.12"
                   cache-dependency-path: backend/go.sum
 
             - name: govulncheck
               uses: golang/govulncheck-action@v1
               with:
-                go-version-input: "1.26.9"
+                go-version-input: "1.26.12"
                 work-dir: backend
 
             - name: Vet
@@ -67,7 +67,7 @@ jobs:
             - name: Set up Go
               uses: actions/setup-go@v6
               with:
-                  go-version: "1.26.9"
+                  go-version: "1.26.12"
                   cache-dependency-path: backend/go.sum
 
             - name: Prepare test env

@@ -13,6 +13,10 @@ services:
             # Container-internal listen port is fixed; PORT in .env is only the host-side mapping above.
             PORT: "8080"
             GOMEMLIMIT: ${GOMEMLIMIT:-256MiB}
+            # /metrics for Prometheus on its own port; reachable inside the compose network only (not published to the host).
+            API_METRICS_ADDR: ":9092"
+        expose:
+            - "9092"
         volumes:
             - ../../backend:/app
         depends_on:

@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"learnflow_backend/internal/shared/testutil"
+
 	"github.com/prometheus/client_golang/prometheus"
 	. "github.com/smartystreets/goconvey/convey"
 )
@@ -19,9 +21,9 @@ func TestWorkerMetrics(t *testing.T) {
 			m.ObserveMessage("email_a", ResultSuccess, time.Second)
 			m.ObserveMessage("email_a", ResultFailed, time.Second)
 
-			success, _ := sample(t, reg, "worker_messages_total", map[string]string{"worker": "email_a", "result": "success"})
-			failed, _ := sample(t, reg, "worker_messages_total", map[string]string{"worker": "email_a", "result": "failed"})
-			observed, _ := sample(t, reg, "worker_process_duration_seconds", map[string]string{"worker": "email_a"})
+			success, _ := testutil.MetricValue(t, reg, "worker_messages_total", map[string]string{"worker": "email_a", "result": "success"})
+			failed, _ := testutil.MetricValue(t, reg, "worker_messages_total", map[string]string{"worker": "email_a", "result": "failed"})
+			observed, _ := testutil.MetricValue(t, reg, "worker_process_duration_seconds", map[string]string{"worker": "email_a"})
 			So(success, ShouldEqual, 2)
 			So(failed, ShouldEqual, 1)
 			So(observed, ShouldEqual, 3)
@@ -32,17 +34,17 @@ func TestWorkerMetrics(t *testing.T) {
 			m.AddRetries("email_a", 0)
 			m.AddRetries("email_a", -1)
 
-			retries, _ := sample(t, reg, "worker_retries_total", map[string]string{"worker": "email_a"})
+			retries, _ := testutil.MetricValue(t, reg, "worker_retries_total", map[string]string{"worker": "email_a"})
 			So(retries, ShouldEqual, 2)
 		})
 
 		Convey("A poller tick records its duration, its batch size and the published and failed rows", func() {
-			m.ObserveTick("outboxPoller", 50*time.Millisecond, 10, 7)
+			m.ObserveTick("outbox_poller", 50*time.Millisecond, 10, 7)
 
-			ticks, _ := sample(t, reg, "poller_tick_duration_seconds", map[string]string{"worker": "outboxPoller"})
-			batches, _ := sample(t, reg, "poller_batch_entries", map[string]string{"worker": "outboxPoller"})
-			published, _ := sample(t, reg, "worker_messages_total", map[string]string{"worker": "outboxPoller", "result": "published"})
-			failed, _ := sample(t, reg, "worker_messages_total", map[string]string{"worker": "outboxPoller", "result": "failed"})
+			ticks, _ := testutil.MetricValue(t, reg, "poller_tick_duration_seconds", map[string]string{"worker": "outbox_poller"})
+			batches, _ := testutil.MetricValue(t, reg, "poller_batch_entries", map[string]string{"worker": "outbox_poller"})
+			published, _ := testutil.MetricValue(t, reg, "worker_messages_total", map[string]string{"worker": "outbox_poller", "result": "published"})
+			failed, _ := testutil.MetricValue(t, reg, "worker_messages_total", map[string]string{"worker": "outbox_poller", "result": "failed"})
 			So(ticks, ShouldEqual, 1)
 			So(batches, ShouldEqual, 1)
 			So(published, ShouldEqual, 7)
@@ -51,12 +53,12 @@ func TestWorkerMetrics(t *testing.T) {
 
 		Convey("A job run counts by result, and only a successful one moves the last-success time", func() {
 			m.ObserveJob("digest", time.Second, errors.New("boom"))
-			_, seenAfterFailure := sample(t, reg, "job_last_success_timestamp_seconds", map[string]string{"task": "digest"})
+			_, seenAfterFailure := testutil.MetricValue(t, reg, "job_last_success_timestamp_seconds", map[string]string{"task": "digest"})
 
 			m.ObserveJob("digest", time.Second, nil)
-			lastSuccess, seenAfterSuccess := sample(t, reg, "job_last_success_timestamp_seconds", map[string]string{"task": "digest"})
-			ok, _ := sample(t, reg, "job_runs_total", map[string]string{"task": "digest", "result": "success"})
-			failed, _ := sample(t, reg, "job_runs_total", map[string]string{"task": "digest", "result": "failed"})
+			lastSuccess, seenAfterSuccess := testutil.MetricValue(t, reg, "job_last_success_timestamp_seconds", map[string]string{"task": "digest"})
+			ok, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "digest", "result": "success"})
+			failed, _ := testutil.MetricValue(t, reg, "job_runs_total", map[string]string{"task": "digest", "result": "failed"})
 
 			So(seenAfterFailure, ShouldBeFalse)
 			So(seenAfterSuccess, ShouldBeTrue)
@@ -73,11 +75,11 @@ func TestWorkerMetrics(t *testing.T) {
 			m.AddCleaned("outbox", 5)
 			m.AddCleaned("outbox", 0)
 
-			restarts, _ := sample(t, reg, "worker_restarts_total", map[string]string{"worker": "w"})
-			panics, _ := sample(t, reg, "worker_panics_total", map[string]string{"worker": "w"})
-			dlq, _ := sample(t, reg, "dlq_writes_total", map[string]string{"event_type": "booking.user.created"})
-			mails, _ := sample(t, reg, "mailer_send_duration_seconds", nil)
-			cleaned, _ := sample(t, reg, "cleanup_deleted_rows_total", map[string]string{"task": "outbox"})
+			restarts, _ := testutil.MetricValue(t, reg, "worker_restarts_total", map[string]string{"worker": "w"})
+			panics, _ := testutil.MetricValue(t, reg, "worker_panics_total", map[string]string{"worker": "w"})
+			dlq, _ := testutil.MetricValue(t, reg, "dlq_writes_total", map[string]string{"event_type": "booking.user.created"})
+			mails, _ := testutil.MetricValue(t, reg, "mailer_send_duration_seconds", nil)
+			cleaned, _ := testutil.MetricValue(t, reg, "cleanup_deleted_rows_total", map[string]string{"task": "outbox"})
 			So(restarts, ShouldEqual, 1)
 			So(panics, ShouldEqual, 1)
 			So(dlq, ShouldEqual, 1)
@@ -102,6 +104,24 @@ func TestWorkerMetricsNilReceiver(t *testing.T) {
 			m.WorkerPanicked("w")
 			m.ObserveJob("j", time.Second, nil)
 			m.AddCleaned("j", 3)
+		})
+	})
+}
+
+func TestWorkerMetricsInitWorker(t *testing.T) {
+	Convey("Given worker metrics", t, func() {
+		reg := prometheus.NewRegistry()
+		m := NewWorkerMetrics(reg)
+
+		Convey("InitWorker creates the restart and panic series at zero", func() {
+			m.InitWorker("w")
+
+			restarts, restartsOK := testutil.MetricValue(t, reg, "worker_restarts_total", map[string]string{"worker": "w"})
+			panics, panicsOK := testutil.MetricValue(t, reg, "worker_panics_total", map[string]string{"worker": "w"})
+			So(restartsOK, ShouldBeTrue)
+			So(panicsOK, ShouldBeTrue)
+			So(restarts, ShouldEqual, 0)
+			So(panics, ShouldEqual, 0)
 		})
 	})
 }

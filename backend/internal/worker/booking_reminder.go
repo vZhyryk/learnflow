@@ -89,7 +89,7 @@ func bookingReminderScanner(loc *time.Location) func(row repository.RowScanner) 
 		}
 
 		if payload.Duration, err = loctime.FormatDurationMinutes(durationMinutes); err != nil {
-			return entry, fmt.Errorf("worker.scanBookingReminder: %w", err)
+			return entry, fmt.Errorf("worker.bookingReminderScanner: %w", err)
 		}
 		payload.Start = loctime.FormatForEmail(scheduledAt, loc)
 
@@ -103,7 +103,7 @@ func bookingReminderScanner(loc *time.Location) func(row repository.RowScanner) 
 
 		data, err := json.Marshal(payload)
 		if err != nil {
-			return entry, fmt.Errorf("worker.scanBookingReminder: marshal: %w", err)
+			return entry, fmt.Errorf("worker.bookingReminderScanner: marshal: %w", err)
 		}
 		entry.PayloadJSON = string(data)
 
@@ -113,7 +113,7 @@ func bookingReminderScanner(loc *time.Location) func(row repository.RowScanner) 
 
 // NewBookingReminderPoller returns a Poller that publishes the due booking_reminders to Redis until ctx is cancelled.
 func NewBookingReminderPoller(queryRunner db.QueryRunner, publisher events.Publisher, jsonLogger *logger.Logger, transactor Transactor, loc *time.Location) *Poller[BookingReminderPoller] {
-	return NewPoller[BookingReminderPoller](queryRunner, publisher, jsonLogger, transactor, "bookingReminderPoller", bookingReminderPollInterval, bookingReminderMaxAttempts, SQLList[BookingReminderPoller]{
+	return NewPoller[BookingReminderPoller](queryRunner, publisher, jsonLogger, transactor, nameBookingReminderPoller, bookingReminderPollInterval, bookingReminderMaxAttempts, SQLList[BookingReminderPoller]{
 		selectSQL:      querySelectBookingReminders,
 		markSuccessSQL: queryMarkBookingReminderSent,
 		markFailedSQL:  queryMarkBookingReminderFailed,

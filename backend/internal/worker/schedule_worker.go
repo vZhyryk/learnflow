@@ -67,5 +67,5 @@ type SlotGenerator interface {
 
 // NewGenerateSlotsWorker returns a ScheduledWorker that tops up consultation slots on every interval (SLOT-01).
 func NewGenerateSlotsWorker(jsonLogger *logger.Logger, interval time.Duration, generator SlotGenerator) *ScheduledWorker[GenerateSlots] {
-	return NewScheduledWorker[GenerateSlots](jsonLogger, interval, "GenerateSlots", generator.GenerateSlots)
+	return NewScheduledWorker[GenerateSlots](jsonLogger, interval, nameGenerateSlots, generator.GenerateSlots)
 }

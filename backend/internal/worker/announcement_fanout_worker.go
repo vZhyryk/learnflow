@@ -77,7 +77,7 @@ type entityConfig struct {
 // AnnouncementFanOutWorker pops "announcement.approved", resolves the recipients for the announcement's
 // EntityType and bulk-inserts announcement_email_deliveries rows (status='pending').
 type AnnouncementFanOutWorker struct {
-	db               db.QueryRunner
+	txRunner
 	redisClient      *redis.Client
 	logger           *logger.Logger
 	eventType        string
@@ -100,7 +100,7 @@ func NewAnnouncementFanOutWorker(
 	articleRepo articledomain.ArticleRepository,
 ) *AnnouncementFanOutWorker {
 	return &AnnouncementFanOutWorker{
-		db:               queryRunner,
+		txRunner:         txRunner{db: queryRunner},
 		redisClient:      redisClient,
 		logger:           jsonLogger,
 		eventType:        string(events.EventAnnouncementApprove),
@@ -126,10 +126,6 @@ func NewAnnouncementFanOutWorker(
 	}
 }
 
-func (w *AnnouncementFanOutWorker) queryRunner(ctx context.Context) db.QueryRunner {
-	return db.FallbackQueryRunner(ctx, w.db)
-}
-
 // Run starts the BLPop event loop, processing messages until ctx is cancelled.
 func (w *AnnouncementFanOutWorker) Run(ctx context.Context) {
 	for {
@@ -145,17 +141,14 @@ func (w *AnnouncementFanOutWorker) Run(ctx context.Context) {
 		payload, announcement, key, msgErr := w.parseMessage(ctx, message)
 		if msgErr != nil {
 			w.handleMessageError(ctx, message, msgErr)
-			w.metrics.ObserveMessage(fanOutMetricName, messageErrorResult(msgErr), time.Since(start))
+			w.metrics.ObserveMessage(nameAnnouncementFanOut, messageErrorResult(msgErr), time.Since(start))
 			continue
 		}
 
 		result := w.processAndHandleFailure(ctx, payload, announcement, key)
-		w.metrics.ObserveMessage(fanOutMetricName, result, time.Since(start))
+		w.metrics.ObserveMessage(nameAnnouncementFanOut, result, time.Since(start))
 	}
 }
-
-// fanOutMetricName is the "worker" label value of the announcement fan-out worker.
-const fanOutMetricName = "announcement_fanout"
 
 func (w *AnnouncementFanOutWorker) attachMetrics(m *metrics.WorkerMetrics) {
 	w.metrics = m
@@ -164,7 +157,7 @@ func (w *AnnouncementFanOutWorker) attachMetrics(m *metrics.WorkerMetrics) {
 	}
 }
 
-func (w *AnnouncementFanOutWorker) metricName() string { return fanOutMetricName }
+func (w *AnnouncementFanOutWorker) metricName() string { return nameAnnouncementFanOut }
 
 func (w *AnnouncementFanOutWorker) parseMessage(ctx context.Context, message string) (*events.AnnouncementPayload, *admindomain.Announcement, string, error) {
 	var payload events.AnnouncementPayload
@@ -288,7 +281,7 @@ func (w *AnnouncementFanOutWorker) processAndHandleFailure(ctx context.Context, 
 		attempts++
 		return w.fanOut(ctx, announcement)
 	})
-	w.metrics.AddRetries(fanOutMetricName, attempts-1)
+	w.metrics.AddRetries(nameAnnouncementFanOut, attempts-1)
 	if err != nil {
 		w.logger.Error(err, nil)
 		w.dlq.Write(settleCtx, w.eventType, w.aggregationType, payload, err, attemptsCount)

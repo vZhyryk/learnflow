@@ -25,7 +25,7 @@ CODE_REVIEW_GRAPH_BIN := code-review-graph
 REPO_ROOT := $(CURDIR)
 MIGRATE_DIRECTION ?= up
 
-.PHONY: help tidy_and_verify cleanup run run_obs run_full stop logs migrate migrate_up migrate_down migrate_docker run_no_docker run_with_graph_watch run_no_docker_with_graph_watch run_dev_all run_init_sonar run_sonar_backend run_sonar_frontend run_sonar_all run_test_sonar test_integration_up test_integration_migrate test_integration test_integration_coverage test_integration_down run_graph_build run_graph_watch run_graph_status push_code lint_prometheus run_test_coverage_backend run_test_coverage_once_backend run_test_coverage_frontend run_test_coverage_once_frontend run_test_goconvey lint lint_backend lint_frontend backup backup_list restore
+.PHONY: help tidy_and_verify cleanup run run_obs run_full stop logs migrate migrate_up migrate_down migrate_docker run_no_docker run_with_graph_watch run_no_docker_with_graph_watch run_dev_all run_init_sonar run_sonar_backend run_sonar_frontend run_sonar_all run_test_sonar test_integration_up test_integration_migrate test_integration test_integration_coverage test_integration_down run_graph_build run_graph_watch run_graph_status push_code lint_prometheus run_rebuild lint_verify lint_repo_interfaces vuln run_test_coverage_backend run_test_coverage_once_backend run_test_coverage_frontend run_test_coverage_once_frontend run_test_goconvey lint lint_backend lint_frontend backup backup_list restore
 
 help:
 	@printf '%s\n' \
@@ -213,7 +213,7 @@ test_integration_coverage: test_integration_migrate
 		'/^total:/ { gsub("%", "", $$3); printf "total coverage: %s%% (min %s%%)\n", $$3, min; if ($$3 + 0 < min + 0) { print "FAIL: coverage below minimum"; exit 1 } }'
 
 test_integration_down:
-	$(DOCKER_COMPOSE) -f '$(TESTS_COMPOSE_FILE)' down
+	$(DOCKER_COMPOSE) -f '$(TESTS_COMPOSE_FILE)' --profile manual down
 
 push_code:
 	@test -n "$$MSG" || (echo "No MSG. Use: make push_code MSG='description'"; exit 1)
@@ -284,7 +284,7 @@ lint_frontend:
 
 # lint_prometheus validates the Prometheus config and the alert rules with promtool (runs in Docker).
 lint_prometheus:
-	docker run --rm --entrypoint promtool -v '$(CURDIR)/prometheus:/etc/prometheus:ro' prom/prometheus:v3.4.2 check config /etc/prometheus/prometheus.yml
+	docker run --rm --entrypoint promtool -v '$(CURDIR)/infrastructure/prometheus:/etc/prometheus:ro' prom/prometheus:v3.4.2 check config /etc/prometheus/prometheus.yml && docker run --rm --entrypoint amtool -v '$(CURDIR)/infrastructure/alertmanager:/etc/alertmanager:ro' prom/alertmanager:v0.35.1 check-config /etc/alertmanager/alertmanager.yml
 
 backup:
 	docker exec learnflow_backup backup.sh
