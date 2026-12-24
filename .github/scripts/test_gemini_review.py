@@ -212,6 +212,7 @@ class Http(unittest.TestCase):
 
     def test_retry_delay_comes_from_the_header_then_the_body(self) -> None:
         self.assertEqual(api.retry_delay({"Retry-After": "7"}, ""), 7)
+        self.assertEqual(api.retry_delay({"retry-after": "8"}, ""), 8)
         self.assertEqual(api.retry_delay({}, '{"retryDelay": "12s"}'), 12)
         self.assertEqual(api.retry_delay({}, ""), api.DEFAULT_RETRY_SECONDS)
 

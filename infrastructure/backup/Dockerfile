@@ -1,11 +1,8 @@
 FROM postgres:17-alpine
 
-ARG TARGETARCH=amd64
-
-RUN apk add --no-cache curl bash \
-    && curl -fsSL "https://dl.min.io/client/mc/release/linux-${TARGETARCH}/mc" \
-        -o /usr/local/bin/mc \
-    && chmod +x /usr/local/bin/mc
+# Alpine ships the MinIO client as mcli; the scripts call it mc.
+RUN apk add --no-cache bash minio-client \
+    && ln -s /usr/bin/mcli /usr/local/bin/mc
 
 COPY backup.sh    /usr/local/bin/backup.sh
 COPY restore.sh   /usr/local/bin/restore.sh

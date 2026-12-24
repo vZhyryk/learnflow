@@ -155,7 +155,8 @@ def http_post(url: str, body: bytes, headers: Headers, timeout: float) -> HttpRe
 
 def retry_delay(headers: Headers, body: str) -> int:
     """How long the API asks us to wait, in seconds."""
-    header = headers.get("Retry-After", "")
+    # HTTP header names are case-insensitive, a plain dict is not.
+    header = next((value for name, value in headers.items() if name.lower() == "retry-after"), "")
     if header.isdigit():
         return int(header)
     in_body = re.search(r'"retryDelay"\s*:\s*"(\d+)', body)

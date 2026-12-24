@@ -3,6 +3,7 @@ package authservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	authdomain "learnflow_backend/internal/auth/domain"
 	"learnflow_backend/internal/shared/testutil"
 	"testing"
@@ -89,6 +90,31 @@ func TestInitiatePasswordResetSuccess(t *testing.T) {
 			So(captured, ShouldNotBeEmpty)
 			So(captured[0], ShouldEqual, "password")
 			So(captured[1], ShouldEqual, TestUserID)
+		})
+	})
+}
+
+func TestInitiatePasswordResetWithoutProfile(t *testing.T) {
+	Convey("Given an auth service", t, func() {
+		Convey("When the user has no profile the reset is still issued", func() {
+			var captured []any
+			uRepo := &mockUserRepo{
+				getUserByEmail: validInitiateResetGetUserByEmail,
+				getUserProfileByUserID: func(_ context.Context, _ string) (*authdomain.UserProfile, error) {
+					return nil, authdomain.ErrUserNotFound
+				},
+			}
+			tRepo := &mockTokenRepo{
+				createPasswordResetToken: func(_ context.Context, t *authdomain.PasswordResetToken) (*authdomain.PasswordResetToken, error) {
+					return t, nil
+				},
+			}
+			srv := newTestService(uRepo, nil, tRepo, testutil.NewCapturingOutbox(&captured), nil)
+
+			err := srv.InitiatePasswordReset(context.Background(), authdomain.RequestPasswordResetRequest{Email: "user@example.com"})
+
+			So(err, ShouldBeNil)
+			So(fmt.Sprintf("%s", captured), ShouldContainSubstring, `"user_name":"User"`)
 		})
 	})
 }

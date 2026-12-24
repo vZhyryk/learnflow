@@ -29,6 +29,12 @@ func (s *Service) InitiatePasswordReset(ctx context.Context, req authdomain.Requ
 			return fmt.Errorf("init_password_reset: get user profile: %w", err)
 		}
 
+		// A missing profile must not stop the reset; the email payload requires a name.
+		firstName := "User"
+		if userProfile != nil {
+			firstName = userProfile.FirstName
+		}
+
 		return s.emitTokenEvent(ctx, user.ID, passwordResetTokenTTL, events.AggregationTypePassword, events.EventPasswordReset,
 			func(ctx context.Context, rawToken, hashToken string, expiresAt time.Time) (any, error) {
 				token := &authdomain.PasswordResetToken{
@@ -44,7 +50,7 @@ func (s *Service) InitiatePasswordReset(ctx context.Context, req authdomain.Requ
 					return nil, fmt.Errorf("init_password_reset: create token: %w", err)
 				}
 
-				return newTokenPayload(user.ID, user.Email, userProfile.FirstName, rawToken, expiresAt), nil
+				return newTokenPayload(user.ID, user.Email, firstName, rawToken, expiresAt), nil
 			},
 		)
 	})

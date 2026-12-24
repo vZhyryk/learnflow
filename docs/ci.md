@@ -4,13 +4,17 @@
 
 | Workflow | Runs on | Jobs |
 | --- | --- | --- |
-| `ci.yml` | pull requests to `main`, pushes to `main` | `backend` (govulncheck, interface checks, vet, golangci-lint, race tests, Sonar), `backend integration` (coverage gate), `frontend` (audit report only, lint, type check, build, Sonar), `config checks`, `secret scan`, `docker` (api, worker, migrate, frontend), `gemini` |
+| `ci.yml` | pull requests to `main`, pushes to `main` | `backend` (govulncheck, interface checks, golangci-lint with vet, race tests, Sonar), `backend integration` (coverage gate), `frontend` (audit report only, lint, type check, build, Sonar), `config checks`, `secret scan`, `docker` (api, worker, migrate, frontend), `gemini` |
 | `push.yml` | pushes to other branches without an open pull request | `backend (fast)`, `frontend (fast)`, `secret scan`, `gemini`; backend and frontend run only when the branch changes them |
 | `gemini-review.yml` | called by both | the review |
 
-`config checks`: actionlint, CI script tests, migration check (pull requests), Prometheus and Alertmanager config.
+`config checks`: actionlint, CI script tests and `mypy --strict`, migration check (pull requests), Prometheus and Alertmanager config.
 
 The migration check fails when an applied migration changes in anything but whitespace, or a new one comes without `init.sql`, `explain_init.sql` and `DATABASE_SCHEMA.dbml`.
+
+Both Sonar steps wait for the quality gate, so a red gate fails the job. Actions are pinned to commit SHAs. The frontend has no tests yet, so CI runs none.
+
+There is no CD: images are built to prove they build and are not published or deployed.
 
 ## Gemini review
 
