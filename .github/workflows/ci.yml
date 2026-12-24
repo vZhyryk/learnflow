@@ -6,6 +6,9 @@ permissions:
 on:
     pull_request:
         branches: [main]
+        types: [opened, synchronize, reopened, ready_for_review]
+    push:
+        branches: [main]
 
 concurrency:
     group: ${{ github.workflow }}-${{ github.ref }}
@@ -32,6 +35,9 @@ jobs:
                 go-version-input: "1.26.12"
                 work-dir: backend
 
+            - name: Repository interface checks
+              run: make lint_repo_interfaces
+
             - name: Vet
               working-directory: backend
               run: go vet ./...
@@ -48,9 +54,11 @@ jobs:
                   cd backend && go test ./... -race -count=1 -coverpkg=./... -coverprofile=../tests/coverage.out
 
             - name: Install Sonar
+              if: github.actor != 'dependabot[bot]'
               run: npm install -g @sonar/scan@4.3.8
 
             - name: SonarQube Scan
+              if: github.actor != 'dependabot[bot]'
               working-directory: backend
               run: sonar-scanner
               env:
@@ -112,7 +120,12 @@ jobs:
 
             - name: Install dependencies
               working-directory: frontend
-              run: npm install
+              run: npm ci
+
+            - name: Audit (report only)
+              working-directory: frontend
+              continue-on-error: true
+              run: npm audit
 
             - name: Lint
               working-directory: frontend
@@ -122,11 +135,100 @@ jobs:
               working-directory: frontend
               run: npm run type-check
 
+            - name: Build
+              working-directory: frontend
+              run: npm run build
+
             - name: Install Sonar
+              if: github.actor != 'dependabot[bot]'
               run: npm install -g @sonar/scan@4.3.8
 
             - name: SonarQube Scan
+              if: github.actor != 'dependabot[bot]'
               working-directory: frontend
               run: sonar-scanner
               env:
                   SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+    checks:
+        name: config checks
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  fetch-depth: 0
+
+            - name: Workflow lint
+              run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+
+            - name: CI script tests
+              run: python3 -m unittest discover -s .github/scripts
+
+            - name: Migrations
+              if: github.event_name == 'pull_request'
+              env:
+                  BASE_REF: ${{ github.base_ref }}
+              run: python3 .github/scripts/check_migrations.py --base "origin/$BASE_REF"
+
+            - name: Prometheus and Alertmanager config
+              run: make lint_prometheus
+
+    secrets:
+        name: secret scan
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  fetch-depth: 0
+
+            - name: gitleaks
+              env:
+                  RANGE: ${{ github.event_name == 'pull_request' && format('origin/{0}..HEAD', github.base_ref) || format('{0}..HEAD', github.event.before) }}
+              run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /repo --log-opts="$RANGE" --redact --no-banner
+
+    docker:
+        name: docker ${{ matrix.name }}
+        runs-on: ubuntu-latest
+        strategy:
+            fail-fast: false
+            matrix:
+                include:
+                    - { name: api, context: backend, target: api }
+                    - { name: worker, context: backend, target: worker }
+                    - { name: migrate, context: backend, target: migrate }
+                    - { name: frontend, context: frontend, target: prod }
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+            - name: Build image
+              env:
+                  CONTEXT: ${{ matrix.context }}
+                  TARGET: ${{ matrix.target }}
+              run: docker build --target "$TARGET" "$CONTEXT"
+
+    gemini:
+        name: gemini
+        needs: [backend, backend-integration, frontend, checks, secrets]
+        if: >-
+            github.event_name == 'pull_request' &&
+            !github.event.pull_request.draft &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.actor != 'dependabot[bot]'
+        permissions:
+            contents: read
+            pull-requests: write
+        uses: ./.github/workflows/gemini-review.yml
+        with:
+            mode: pr
+            scope: pr-${{ github.event.pull_request.number }}
+            base: origin/${{ github.base_ref }}
+            head: ${{ github.event.pull_request.head.sha }}
+            pr_number: ${{ github.event.pull_request.number }}
+        secrets:
+            GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

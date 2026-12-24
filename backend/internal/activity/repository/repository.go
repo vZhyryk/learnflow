@@ -1,6 +1,7 @@
 package activityrepository
 
 import (
+	activitydomain "learnflow_backend/internal/activity/domain"
 	"learnflow_backend/internal/shared/repository"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -10,6 +11,8 @@ import (
 type Repository struct {
 	repository.BaseRepository
 }
+
+var _ activitydomain.ActivityRepository = (*Repository)(nil)
 
 // NewRepository returns a new activity Repository.
 func NewRepository(pool *pgxpool.Pool) *Repository {

@@ -274,6 +274,7 @@ lint_verify:
 # internal/shared/repository/repository.go is excluded: it's the shared BaseRepository
 # embed helper (db.QueryRunner plumbing), not a domain module implementing a
 # domain.XRepository interface, so there is nothing for it to assert against.
+# audit is excluded too: its methods hang off Audit and serve consumer-side interfaces.
 lint_repo_interfaces:
 	@fail=0; \
 	while IFS= read -r -d '' f; do \
@@ -281,7 +282,7 @@ lint_repo_interfaces:
 			echo "missing compile-time interface check: $$f"; \
 			fail=1; \
 		fi; \
-	done < <(find $(BACKEND_DIR)/internal -path "*/repository/repository.go" -not -path "*/shared/repository/repository.go" -print0); \
+	done < <(find $(BACKEND_DIR)/internal -path "*/repository/repository.go" -not -path "*/shared/repository/repository.go" -not -path "*/audit/repository/repository.go" -print0); \
 	exit $$fail
 
 lint_frontend:

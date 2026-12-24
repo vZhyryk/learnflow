@@ -1,0 +1,72 @@
+name: Gemini review
+
+# Called by ci.yml (pr) and push.yml (push). Permissions come from the caller.
+on:
+    workflow_call:
+        inputs:
+            mode:
+                type: string
+                required: true
+            scope:
+                type: string
+                required: true
+            base:
+                type: string
+                required: true
+            head:
+                type: string
+                required: true
+            pr_number:
+                type: string
+                required: false
+        secrets:
+            GEMINI_API_KEY:
+                required: false
+
+jobs:
+    review:
+        name: gemini review (advisory)
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  ref: ${{ inputs.head }}
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: Restore reviewed files
+              uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                  path: .gemini-state.json
+                  key: gemini-state-${{ inputs.scope }}--${{ github.run_id }}-${{ github.run_attempt }}
+                  restore-keys: gemini-state-${{ inputs.scope }}--
+
+            - name: Review
+              continue-on-error: true
+              env:
+                  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+                  GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+                  GEMINI_PUSH_MODEL: ${{ vars.GEMINI_PUSH_MODEL }}
+                  GEMINI_MAX_BATCH_CHARS: ${{ vars.GEMINI_MAX_BATCH_CHARS }}
+                  MODE: ${{ inputs.mode }}
+                  BASE: ${{ inputs.base }}
+              run: python3 .github/scripts/gemini_review.py --mode "$MODE" --base "$BASE" --head HEAD
+
+            - name: Save reviewed files
+              if: hashFiles('.gemini-state.json') != ''
+              continue-on-error: true
+              uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+              with:
+                  path: .gemini-state.json
+                  key: gemini-state-${{ inputs.scope }}--${{ github.run_id }}-${{ github.run_attempt }}
+
+            - name: Comment on the pull request
+              if: inputs.mode == 'pr' && hashFiles('review.md') != ''
+              continue-on-error: true
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  PR_NUMBER: ${{ inputs.pr_number }}
+              run: gh pr comment "$PR_NUMBER" --body-file review.md
