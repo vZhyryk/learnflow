@@ -1,6 +1,7 @@
 package main
 
 import (
+	consultationsdomain "learnflow_backend/internal/consultations/domain"
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/env"
@@ -21,7 +22,7 @@ func setupObservability(reg prometheus.Registerer, gatherer prometheus.Gatherer,
 	metrics.RegisterDBMetrics(reg, dbInstance)
 	metrics.RegisterRedisPoolMetrics(reg, redisClient.Raw())
 	metrics.NewBacklogCollector(reg, metrics.RedisQueues{Client: redisClient.Raw()}, db.QueryRunner(dbInstance), queueNames(), log)
-	metrics.NewBusinessCollector(reg, dbInstance, log)
+	metrics.NewBusinessCollector(reg, dbInstance, env.GetStringEnv("SLOT_TIME_ZONE", consultationsdomain.SlotTimeZone), log)
 
 	stop = metrics.StartServer(env.GetStringEnv("WORKER_METRICS_ADDR", defaultMetricsAddr), gatherer, log)
 

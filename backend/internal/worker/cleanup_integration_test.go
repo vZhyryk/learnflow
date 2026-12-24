@@ -69,6 +69,20 @@ func TestAnnouncementCleanUpWorkerPendingRows_Integration(t *testing.T) {
 				So(rowExists(t, tx, "announcement_email_deliveries", staleDeliverable), ShouldBeTrue)
 			})
 		})
+
+		Convey("A stale one of an expired announcement is removed", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				w := NewAnnouncementCleanUpWorker(tx, testutil.NewTestLogger(), 24*time.Hour)
+				expired := seedAnnouncementDelivery(t, tx, "pending", 8*24*time.Hour)
+				_, err := tx.Exec(ctx, `UPDATE announcements SET expires_at = now() - interval '1 minute'
+					WHERE id = (SELECT announcement_id FROM announcement_email_deliveries WHERE id = $1)`, expired)
+				So(err, ShouldBeNil)
+
+				w.poll(ctx)
+
+				So(rowExists(t, tx, "announcement_email_deliveries", expired), ShouldBeFalse)
+			})
+		})
 	})
 }
 

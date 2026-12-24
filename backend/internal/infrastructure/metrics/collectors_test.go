@@ -166,7 +166,7 @@ func TestBusinessCollector(t *testing.T) {
 				businessRow{"bookings_created_24h", "", 3}, businessRow{"users_registered_24h", "", 2},
 			), nil
 		}}
-		NewBusinessCollector(reg, runner, nil)
+		NewBusinessCollector(reg, runner, "Europe/Warsaw", nil)
 
 		Convey("It exposes the counts by status, zero for statuses without rows, and the daily numbers", func() {
 			confirmed, _ := testutil.MetricValue(t, reg, "business_bookings", map[string]string{"status": "confirmed"})

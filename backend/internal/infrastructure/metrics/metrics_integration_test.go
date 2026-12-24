@@ -151,7 +151,7 @@ func TestBusinessCollector_Integration(t *testing.T) {
 		Convey("The business query runs on the real schema and reports every kind of entity", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				reg := prometheus.NewRegistry()
-				NewBusinessCollector(reg, tx, nil)
+				NewBusinessCollector(reg, tx, "Europe/Warsaw", nil)
 
 				names := testutil.MetricNames(t, reg)
 				for _, name := range []string{
@@ -172,7 +172,7 @@ func TestBusinessCollector_Integration(t *testing.T) {
 
 				newest := func() (total, today float64) {
 					reg := prometheus.NewRegistry()
-					NewBusinessCollector(reg, tx, nil)
+					NewBusinessCollector(reg, tx, "Europe/Warsaw", nil)
 					for _, status := range businessStatuses["users"] {
 						n, _ := testutil.MetricValue(t, reg, "business_users", map[string]string{"status": status})
 						total += n
@@ -188,6 +188,34 @@ func TestBusinessCollector_Integration(t *testing.T) {
 				totalAfter, todayAfter := newest()
 				So(totalAfter-totalBefore, ShouldEqual, 1)
 				So(todayAfter-todayBefore, ShouldEqual, 1)
+			})
+		})
+
+		Convey("A slot is upcoming by the schedule's wall clock, not the database session's", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				_, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+				So(err, ShouldBeNil)
+
+				upcoming := func() float64 {
+					reg := prometheus.NewRegistry()
+					NewBusinessCollector(reg, tx, "Europe/Warsaw", nil)
+					n, _ := testutil.MetricValue(t, reg, "business_consultation_slots_upcoming", map[string]string{"status": "available"})
+
+					return n
+				}
+				insert := func(offset string) {
+					_, err := tx.Exec(ctx, `INSERT INTO consultation_slots (consultant_id, date, start_time, duration_minutes, status)
+						SELECT $1, at::date, at::time, 120, 'available' FROM (SELECT (now() + $2::interval) AT TIME ZONE 'Europe/Warsaw') s(at)`,
+						testutil.InsertRandomTestUser(t, tx), offset)
+					So(err, ShouldBeNil)
+				}
+				before := upcoming()
+
+				insert("-30 minutes")
+				So(upcoming()-before, ShouldEqual, 0)
+
+				insert("30 minutes")
+				So(upcoming()-before, ShouldEqual, 1)
 			})
 		})
 	})

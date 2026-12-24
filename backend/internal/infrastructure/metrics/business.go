@@ -32,7 +32,7 @@ var queryBusiness = fmt.Sprintf(`
 	UNION ALL SELECT '%s', status, count(*) FROM users WHERE deleted_at IS NULL GROUP BY status
 	UNION ALL SELECT '%s', status, count(*) FROM courses WHERE deleted_at IS NULL GROUP BY status
 	UNION ALL SELECT '%s', status, count(*) FROM articles WHERE deleted_at IS NULL GROUP BY status
-	UNION ALL SELECT '%s', status, count(*) FROM consultation_slots WHERE date + start_time >= localtimestamp GROUP BY status
+	UNION ALL SELECT '%s', status, count(*) FROM consultation_slots WHERE (date + start_time) AT TIME ZONE $1 >= now() GROUP BY status
 	UNION ALL SELECT '%s', '%s', count(*) FROM consultation_bookings WHERE created_at > now() - interval '24 hours'
 	UNION ALL SELECT '%s', '%s', count(*) FROM users WHERE created_at > now() - interval '24 hours'
 `, kindBookings, kindUsers, kindCourses, kindArticles, kindSlotsUpcoming,
@@ -54,18 +54,20 @@ type businessSnapshot struct {
 
 // BusinessCollector exposes entity counts by status and the last day's activity at scrape time, cached for a minute.
 type BusinessCollector struct {
-	runner db.QueryRunner
-	fail   *collectFailures
-	cache  *snapshotCache[businessSnapshot]
-	byKind map[string]*prometheus.Desc
-	daily  map[string]*prometheus.Desc
+	runner       db.QueryRunner
+	slotTimeZone string
+	fail         *collectFailures
+	cache        *snapshotCache[businessSnapshot]
+	byKind       map[string]*prometheus.Desc
+	daily        map[string]*prometheus.Desc
 }
 
-// NewBusinessCollector creates the collector and registers it, with its error counter, with reg.
-func NewBusinessCollector(reg prometheus.Registerer, runner db.QueryRunner, log *logger.Logger) *BusinessCollector {
+// NewBusinessCollector creates the collector and registers it, with its error counter, with reg; slotTimeZone is the
+// zone the slot schedule is written in.
+func NewBusinessCollector(reg prometheus.Registerer, runner db.QueryRunner, slotTimeZone string, log *logger.Logger) *BusinessCollector {
 	status := []string{"status"}
 	c := &BusinessCollector{
-		runner: runner, fail: newCollectFailures(reg, log),
+		runner: runner, slotTimeZone: slotTimeZone, fail: newCollectFailures(reg, log),
 		byKind: map[string]*prometheus.Desc{
 			kindBookings:      prometheus.NewDesc("business_bookings", "Consultation bookings by status.", status, nil),
 			kindUsers:         prometheus.NewDesc("business_users", "Users by status, soft-deleted ones excluded.", status, nil),
@@ -85,7 +87,7 @@ func NewBusinessCollector(reg prometheus.Registerer, runner db.QueryRunner, log 
 }
 
 func (c *BusinessCollector) load(ctx context.Context) businessSnapshot {
-	rows, err := c.runner.Query(ctx, queryBusiness)
+	rows, err := c.runner.Query(ctx, queryBusiness, c.slotTimeZone)
 	if err != nil {
 		c.fail.record("business", err)
 		return businessSnapshot{}

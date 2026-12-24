@@ -107,8 +107,8 @@ func NewOutboxCleanupWorker(queryRunner db.QueryRunner, jsonLogger *logger.Logge
 	return NewCleanupWorker[OutboxCleanupWorker](queryRunner, jsonLogger, pollInterval, queryDeletePublishedOutbox, nameOutboxCleanup)
 }
 
-// queryDeleteAnnouncementDeliveries also drops pending rows the delivery poller can no longer pick up (recipient deleted,
-// blocked or opted out since the fan-out), so they do not stay pending forever.
+// queryDeleteAnnouncementDeliveries also drops pending rows the delivery poller can no longer pick up (announcement
+// expired, or recipient deleted, blocked or opted out since the fan-out), so they do not stay pending forever.
 var queryDeleteAnnouncementDeliveries = fmt.Sprintf(`
 	DELETE FROM announcement_email_deliveries
 	WHERE id IN (
@@ -121,6 +121,7 @@ var queryDeleteAnnouncementDeliveries = fmt.Sprintf(`
                 JOIN announcements an ON an.id = aed.announcement_id
                 LEFT JOIN notification_preferences np ON np.user_id = u.id
                 WHERE u.id = aed.user_id AND u.deleted_at IS NULL AND u.status = 'active'
+                AND (an.expires_at IS NULL OR an.expires_at > now())
                 AND (an.entity_type IN ('course', 'content_item') OR COALESCE(np.email_on_announcement, true))
             )
         )

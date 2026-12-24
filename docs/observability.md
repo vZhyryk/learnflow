@@ -51,7 +51,7 @@ The label is `task`, not `job`: `job` is Prometheus's own scrape label and a cla
 
 ### Business (read from Postgres, cached 60 s)
 
-`business_bookings{status}`, `business_users{status}`, `business_courses{status}`, `business_articles{status}`, `business_consultation_slots_upcoming{status}`, `business_bookings_created_24h`, `business_users_registered_24h`.
+`business_bookings{status}`, `business_users{status}`, `business_courses{status}`, `business_articles{status}`, `business_consultation_slots_upcoming{status}`, `business_bookings_created_24h`, `business_users_registered_24h`. Upcoming slots are counted by the `SLOT_TIME_ZONE` wall clock.
 
 ### API
 

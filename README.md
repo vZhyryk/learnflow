@@ -260,6 +260,12 @@ The metric catalog, the scaling signals and the alert rules are described in [do
 
 ---
 
+## CI/CD
+
+GitHub Actions runs tests, linters, coverage gates, migration and config checks, a secret scan and image builds. An advisory Gemini review comments on pull requests after they pass. Details: [docs/ci.md](docs/ci.md).
+
+---
+
 ## Getting Started
 
 ### Prerequisites
@@ -303,6 +309,7 @@ Key variables from `.env.example`:
 | `JWT_SECRET`        | — (empty)        | Must be set; no built-in default  |
 | `CORS_TRUSTED_ORIGINS` | `http://localhost:3000` outside production | Required and https-only in production |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_SENDER` | `SMTP_HOST` = `stub` | Email delivery (worker); the `stub` host needs no credentials and is refused in production, any other host needs username, password and sender |
+| `SLOT_TIME_ZONE` | `Europe/Warsaw` | Time zone the consultation slot schedule is written in |
 | `FAILED_JOB_DIGEST_INTERVAL` | `3h`    | How often the worker emails the admins the new dead-letter queue failures (Go duration; nothing new, no email) |
 | `API_METRICS_ADDR` | `:9092`        | Where the API serves `/metrics` for Prometheus, apart from the public port; keep it off the public network |
 | `WORKER_METRICS_ADDR` | `:9091`        | Where the worker serves `/metrics` for Prometheus; keep it off the public network |
@@ -414,8 +421,10 @@ learnflow/
 │   ├── grafana/            # Provisioning and dashboards
 │   ├── postgres/init/      # Annotated reference schema
 │   └── prometheus/         # Prometheus scrape config and alert rules
+├── .github/                # Workflows, CI scripts and review rules
 ├── docs/
 │   ├── adr/                # Architecture Decision Records
+│   ├── ci.md               # CI workflows and the Gemini review
 │   └── DATABASE_SCHEMA.dbml
 └── makefile
 ```

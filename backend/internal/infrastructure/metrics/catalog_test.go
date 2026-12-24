@@ -49,7 +49,7 @@ func exportedMetricNames() map[string]bool {
 	NewWorkerMetrics(c)
 	NewHTTPMetrics(c)
 	NewBacklogCollector(c, nil, nil, nil, nil)
-	NewBusinessCollector(c, nil, nil)
+	NewBusinessCollector(c, nil, "", nil)
 	RegisterDBMetrics(c, nil)
 	RegisterRedisPoolMetrics(c, nil)
 
