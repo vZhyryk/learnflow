@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 
 	. "github.com/smartystreets/goconvey/convey"
@@ -256,6 +257,37 @@ func TestAnnouncementFanOutWorkerParseMessageIdempotency_Integration(t *testing.
 			_, _, _, err = w.parseMessage(context.Background(), message)
 
 			So(err, ShouldEqual, errAlreadyProcessed)
+		})
+	})
+}
+
+func TestAnnouncementFanOutWorkerMoveToDLQ_Integration(t *testing.T) {
+	Convey("Given a fan-out that holds its idempotency key", t, func() {
+		ctx := context.Background()
+		client := testutil.NewTestRedisClient(t)
+		key := "processed:announcement:move-to-dlq"
+		So(client.Set(ctx, key, "1", time.Minute).Err(), ShouldBeNil)
+		var persistErr error
+		runner := &testutil.MockQueryRunner{ExecFn: func(context.Context, string, ...any) (pgconn.CommandTag, error) {
+			return pgconn.NewCommandTag("INSERT 0 1"), persistErr
+		}}
+		w := newTestAnnouncementFanOutWorker(runner, client, &testutil.MockAnnouncementRepo{}, defaultTestEntityConfigs())
+		move := func() {
+			w.moveToDLQ(ctx, &events.AnnouncementPayload{AnnouncementID: "ann-1"}, key, testutil.ErrDBUnexpected)
+		}
+
+		Convey("A stored failed job releases the key, so a replay runs", func() {
+			move()
+
+			So(client.Exists(ctx, key).Val(), ShouldEqual, 0)
+		})
+
+		Convey("A failed job that cannot be stored keeps the key", func() {
+			persistErr = testutil.ErrDBUnexpected
+			move()
+
+			So(client.Exists(ctx, key).Val(), ShouldEqual, 1)
+			So(client.Del(ctx, key).Err(), ShouldBeNil)
 		})
 	})
 }

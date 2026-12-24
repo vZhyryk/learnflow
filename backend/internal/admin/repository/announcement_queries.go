@@ -80,7 +80,7 @@ const (
 		SELECT a.id, a.title, a.body, a.approved_at, a.expires_at, a.entity_id, a.entity_type
 		FROM announcements a
 		` + publicAnnouncementsWhereSQL + `
-		ORDER BY a.created_at DESC
+		ORDER BY a.created_at DESC, a.id
 		LIMIT $2 OFFSET $3
 	`
 
@@ -94,7 +94,9 @@ const (
 		WHERE a.approved_at IS NOT NULL AND (a.expires_at IS NULL OR a.expires_at > now()) AND 'banner' = ANY(a.channels)
 			AND (
 				a.entity_type IS NULL
-				OR a.entity_type = 'article'
+				OR (a.entity_type = 'article' AND EXISTS (
+					SELECT 1 FROM articles ar WHERE ar.id = a.entity_id AND ar.status = 'published' AND ar.deleted_at IS NULL
+				))
 				OR (a.entity_type = 'course' AND EXISTS (
 					SELECT 1 FROM user_course_access uca
 					WHERE uca.user_id = $1 AND uca.course_id = a.entity_id AND uca.status = 'active'

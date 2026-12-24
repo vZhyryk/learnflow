@@ -42,4 +42,4 @@ EMAIL_FROM=noreply@learnflow.com
 
 - Transport: SMTP mailer (`internal/shared/mailer`). No stub provider exists; the `SMTP_HOST` stub default is only a startup placeholder refused in production. Resend for prod is still open.
 - Notifications: no `NotificationWorker` and no `send_notification` event. Each per-event email worker checks `notification_preferences` and writes its `notifications` row once with the final status (`skipped`, `sent`, or `failed` after 3 retries). `in_app` rows are inserted in the business transaction with `delivery_status = sent`.
-- Reminders and re-engagement: `ScheduledWorker` in `cmd/worker` finds candidates on the fly and dedupes via `NOT EXISTS` on `notifications`.
+- Reminders and re-engagement: booking reminders are planned as `booking_reminders` rows with the booking and published by `BookingReminderPoller`.

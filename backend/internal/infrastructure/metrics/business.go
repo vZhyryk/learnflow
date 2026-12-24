@@ -32,7 +32,7 @@ var queryBusiness = fmt.Sprintf(`
 	UNION ALL SELECT '%s', status, count(*) FROM users WHERE deleted_at IS NULL GROUP BY status
 	UNION ALL SELECT '%s', status, count(*) FROM courses WHERE deleted_at IS NULL GROUP BY status
 	UNION ALL SELECT '%s', status, count(*) FROM articles WHERE deleted_at IS NULL GROUP BY status
-	UNION ALL SELECT '%s', status, count(*) FROM consultation_slots WHERE date >= current_date GROUP BY status
+	UNION ALL SELECT '%s', status, count(*) FROM consultation_slots WHERE date + start_time >= localtimestamp GROUP BY status
 	UNION ALL SELECT '%s', '%s', count(*) FROM consultation_bookings WHERE created_at > now() - interval '24 hours'
 	UNION ALL SELECT '%s', '%s', count(*) FROM users WHERE created_at > now() - interval '24 hours'
 `, kindBookings, kindUsers, kindCourses, kindArticles, kindSlotsUpcoming,
@@ -71,7 +71,7 @@ func NewBusinessCollector(reg prometheus.Registerer, runner db.QueryRunner, log 
 			kindUsers:         prometheus.NewDesc("business_users", "Users by status, soft-deleted ones excluded.", status, nil),
 			kindCourses:       prometheus.NewDesc("business_courses", "Courses by status, soft-deleted ones excluded.", status, nil),
 			kindArticles:      prometheus.NewDesc("business_articles", "Articles by status, soft-deleted ones excluded.", status, nil),
-			kindSlotsUpcoming: prometheus.NewDesc("business_consultation_slots_upcoming", "Consultation slots from today on, by status.", status, nil),
+			kindSlotsUpcoming: prometheus.NewDesc("business_consultation_slots_upcoming", "Consultation slots that have not started yet, by status.", status, nil),
 		},
 		daily: map[string]*prometheus.Desc{
 			kindBookingsCreated24h: prometheus.NewDesc("business_bookings_created_24h", "Bookings created in the last 24 hours.", nil, nil),

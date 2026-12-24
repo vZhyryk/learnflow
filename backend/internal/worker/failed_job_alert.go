@@ -255,8 +255,15 @@ type FailedJobDigest string
 // FailedJobBurst tags the ScheduledWorker instantiation that checks for a burst of failed jobs.
 type FailedJobBurst string
 
+const defaultFailedJobDigestInterval = 3 * time.Hour
+
 // NewFailedJobDigestWorker returns a ScheduledWorker that sends the failed-job digest on every interval.
 func NewFailedJobDigestWorker(jsonLogger *logger.Logger, interval time.Duration, alerter *FailedJobAlerter) *ScheduledWorker[FailedJobDigest] {
+	// A ticker panics on a non-positive interval, which would restart the worker forever.
+	if interval <= 0 {
+		interval = defaultFailedJobDigestInterval
+	}
+
 	return NewScheduledWorker[FailedJobDigest](jsonLogger, interval, nameFailedJobDigest, alerter.SendDigest)
 }
 

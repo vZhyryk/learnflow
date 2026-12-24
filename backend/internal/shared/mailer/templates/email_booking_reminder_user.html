@@ -1,9 +1,9 @@
-{{define "subject"}}Reminder: your consultation starts in {{.hours}} hours — LearnFlow{{end}}
+{{define "subject"}}Reminder: your consultation starts in less than {{.hours}} hours — LearnFlow{{end}}
 
 {{define "plainBody"}}
 Hello {{.name}},
 
-Your consultation starts in {{.hours}} hours.
+Your consultation starts in less than {{.hours}} hours.
 
 Time: {{.start}}
 Duration: {{.duration}}
@@ -22,6 +22,7 @@ Consultant: {{.consultant_name}}
   <title>Consultation reminder — LearnFlow</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f4f6f9;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">Your consultation starts in less than {{.hours}} hours</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f6f9;padding:40px 0;">
     <tr>
       <td align="center">
@@ -66,14 +67,14 @@ Consultant: {{.consultant_name}}
                     </table>
 
                     <h1 style="margin:0 0 8px;font-size:24px;font-weight:700;color:#111827;letter-spacing:-0.5px;">
-                      Your consultation starts in {{.hours}} hours
+                      Your consultation starts in less than {{.hours}} hours
                     </h1>
                     <p style="margin:0 0 20px;font-size:15px;color:#6b7280;line-height:1.6;">
                       Hi <strong style="color:#111827;">{{.name}}</strong>, this is a reminder of your upcoming consultation.
                     </p>
 
                     <!-- Details -->
-                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #f3f4f6;border-bottom:1px solid #f3f4f6;">
+                    <table width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #f3f4f6;border-bottom:1px solid #f3f4f6;">
                       <tr>
                         <td style="padding:8px 0;font-size:13px;color:#6b7280;width:140px;">Time</td>
                         <td style="padding:8px 0;font-size:14px;color:#111827;font-weight:600;">{{.start}}</td>
@@ -96,7 +97,7 @@ Consultant: {{.consultant_name}}
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="padding:8px 48px 32px;">
-                    <p style="margin:0;font-size:12px;color:#9ca3af;line-height:1.6;">
+                    <p style="margin:0;font-size:12px;color:#6b7280;line-height:1.6;">
                       Please be ready a few minutes before the start.
                     </p>
                   </td>
@@ -109,7 +110,7 @@ Consultant: {{.consultant_name}}
           <!-- Footer -->
           <tr>
             <td style="padding:24px 0 8px;text-align:center;">
-              <p style="margin:0;font-size:12px;color:#9ca3af;">
+              <p style="margin:0;font-size:12px;color:#6b7280;">
                 © 2026 LearnFlow. All rights reserved.
               </p>
             </td>

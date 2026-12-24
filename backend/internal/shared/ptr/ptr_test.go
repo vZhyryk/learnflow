@@ -20,15 +20,3 @@ func TestStringOrNil(t *testing.T) {
 		})
 	})
 }
-
-func TestStringOrEmpty(t *testing.T) {
-	Convey("StringOrEmpty", t, func() {
-		Convey("nil returns empty string", func() {
-			So(ptr.StringOrEmpty(nil), ShouldEqual, "")
-		})
-		Convey("non-nil returns the pointed-to value", func() {
-			s := "Alice"
-			So(ptr.StringOrEmpty(&s), ShouldEqual, "Alice")
-		})
-	})
-}

@@ -91,3 +91,13 @@ type Service interface {
 	GetFailedJobs(ctx context.Context, params pagination.Params) (failedJobs []*auditdomain.FailedJob, count int, err error)
 	SetExpiredNowAnnouncement(ctx context.Context, announcementID, userID string) error
 }
+
+// BookingCanceller cancels the upcoming consultations of a user who can no longer take part; it joins the caller's transaction.
+type BookingCanceller interface {
+	CancelBookingsOfUser(ctx context.Context, userID string) error
+}
+
+// CourseProgressSyncer records a course as completed when access is granted and its items are already done.
+type CourseProgressSyncer interface {
+	SyncCourseCompletion(ctx context.Context, userID, courseID string) error
+}

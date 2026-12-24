@@ -4,6 +4,8 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -47,10 +49,16 @@ func TestOutboxPollerPollConcurrentSkipLocked(t *testing.T) {
 			}
 		})
 
+		// The table is shared with parallel tests, so only publishes of this row are counted.
+		_, err := pool.Exec(context.Background(), `UPDATE event_outbox SET payload_json = jsonb_build_object('marker', $1::text) WHERE id = $1::uuid`, id)
+		So(err, ShouldBeNil)
+
 		var publishCount atomic.Int64
 		publisher := &mockPublisher{
-			publish: func(_ context.Context, _ events.EventType, _ any) error {
-				publishCount.Add(1)
+			publish: func(_ context.Context, _ events.EventType, payload any) error {
+				if raw, ok := payload.(json.RawMessage); ok && strings.Contains(string(raw), id) {
+					publishCount.Add(1)
+				}
 				return nil
 			},
 		}
@@ -104,7 +112,7 @@ func TestOutboxPollerPublishFailureRetries(t *testing.T) {
 			}
 		})
 
-		poller := NewOutboxPoller(pool, unAvailablePublisher(), testutil.NewTestLogger(), transactor)
+		poller := NewOutboxPoller(pool, rejectingPublisher(), testutil.NewTestLogger(), transactor)
 
 		Convey("When the first publish fails, the row stays pending with a backoff delay", func() {
 			poller.poll(context.Background())

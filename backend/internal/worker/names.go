@@ -15,6 +15,8 @@ const (
 	nameBookingReminderCleanup = "booking_reminder_cleanup"
 	nameSessionCleanup         = "session_cleanup"
 	nameNotificationCleanup    = "notification_cleanup"
+	nameFailedJobCleanup       = "failed_job_cleanup"
+	nameExpireBookings         = "expire_bookings"
 	nameTokenCleanupPrefix     = "token_cleanup:"
 	nameGenerateSlots          = "generate_slots"
 	nameFailedJobDigest        = "failed_job_digest"

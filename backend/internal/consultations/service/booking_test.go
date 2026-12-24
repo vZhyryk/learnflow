@@ -30,6 +30,9 @@ type bookingFixture struct {
 	emits          [][]any
 	reminders      *reminderCall
 	reminderErr    error
+	upcoming       int
+	upcomingErr    error
+	countedFor     string
 }
 
 func newBookingFixture() *bookingFixture {
@@ -44,7 +47,7 @@ func newBookingFixture() *bookingFixture {
 		},
 		users: map[string]*consultationsdomain.User{
 			userID:       {ID: userID, FirstName: "Bob", LastName: "Kowalski", Email: "bob@example.com", Active: true},
-			consultantID: {ID: consultantID, FirstName: "Anna", LastName: "Nowak", Email: "anna@example.com", Active: true},
+			consultantID: {ID: consultantID, FirstName: "Anna", LastName: "Nowak", Email: "anna@example.com", Active: true, Admin: true},
 		},
 	}
 
@@ -77,6 +80,10 @@ func newBookingFixture() *bookingFixture {
 		},
 	}
 	bookings := &mockBookingRepo{
+		lockAndCountUpcoming: func(_ context.Context, userID string) (int, error) {
+			f.countedFor = userID
+			return f.upcoming, f.upcomingErr
+		},
 		createBooking: func(_ context.Context, booking *consultationsdomain.Booking) (*consultationsdomain.Booking, error) {
 			f.calls = append(f.calls, "create_booking")
 			f.gotBooking = booking
@@ -128,6 +135,42 @@ func TestCreateBooking(t *testing.T) {
 			So(f.gotBooking.BriefID, ShouldEqual, briefID)
 			So(f.gotBooking.SlotID, ShouldEqual, slotA)
 			So(f.gotBooking.UserID, ShouldEqual, userID)
+		})
+
+		Convey("A user at the limit of upcoming bookings gets no other one", func() {
+			f.upcoming = consultationsdomain.MaxUpcomingBookings
+
+			_, err := f.svc.CreateBooking(context.Background(), req)
+
+			So(err, ShouldWrap, consultationsdomain.ErrTooManyBookings)
+			So(f.countedFor, ShouldEqual, userID)
+			So(f.calls, ShouldBeEmpty)
+		})
+
+		Convey("Below the limit the booking is made", func() {
+			f.upcoming = consultationsdomain.MaxUpcomingBookings - 1
+
+			_, err := f.svc.CreateBooking(context.Background(), req)
+
+			So(err, ShouldBeNil)
+		})
+
+		Convey("A failed count books nothing", func() {
+			f.upcomingErr = testutil.ErrDBUnexpected
+
+			_, err := f.svc.CreateBooking(context.Background(), req)
+
+			So(err, ShouldWrap, testutil.ErrDBUnexpected)
+			So(f.calls, ShouldBeEmpty)
+		})
+
+		Convey("A consultant who is no longer an admin cannot be booked", func() {
+			f.users[consultantID].Admin = false
+
+			_, err := f.svc.CreateBooking(context.Background(), req)
+
+			So(err, ShouldWrap, consultationsdomain.ErrSlotNotAvailable)
+			So(f.calls, ShouldResemble, []string{"get_slot"})
 		})
 
 		Convey("The consultation time is the slot date and start time in the schedule zone", func() {

@@ -170,6 +170,12 @@ func (s *Service) runUserOperation(ctx context.Context, operationName admindomai
 		return fmt.Errorf("service.ChangeUserField: %s: send email: %w", operationName, err)
 	}
 
+	if blocksUser(operation.action) {
+		if err = s.bookings.CancelBookingsOfUser(ctx, userID); err != nil {
+			return fmt.Errorf("service.ChangeUserField: %s: cancel bookings: %w", operationName, err)
+		}
+	}
+
 	if err = s.applyChangeEffects(ctx, operation.action, userID, adminID); err != nil {
 		return fmt.Errorf("service.ChangeUserField: %s: apply effects: %w", operationName, err)
 	}
@@ -270,8 +276,21 @@ func (s *Service) GrantUserCourseAccess(ctx context.Context, userID, courseID, a
 		itemID:     courseID,
 		detailsKey: "course_id",
 		lookup:     s.courseRepo.GetCourseTitleByID,
-		grant:      s.userRepo.GrantUserCourseAccess,
+		grant:      s.grantCourse,
 	})
+}
+
+// grantCourse writes the course access and then records the course completion it may already amount to.
+func (s *Service) grantCourse(ctx context.Context, userID, courseID string) error {
+	if err := s.userRepo.GrantUserCourseAccess(ctx, userID, courseID); err != nil {
+		return err
+	}
+
+	if err := s.progress.SyncCourseCompletion(ctx, userID, courseID); err != nil {
+		return fmt.Errorf("sync course completion: %w", err)
+	}
+
+	return nil
 }
 
 // GrantUserContentAccess gives a user free access to a content item, audits it and queues the notification email.

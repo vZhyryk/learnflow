@@ -55,7 +55,8 @@ const queryBacklog = `
 		(SELECT count(*) FROM booking_reminders r JOIN consultation_bookings b ON b.id = r.booking_id AND b.status = 'confirmed'
 			JOIN users ru ON ru.id = r.recipient_id AND ru.deleted_at IS NULL AND ru.status = 'active'
 			WHERE r.status = 'pending' AND r.remind_at <= now() - interval '5 minutes' AND r.send_until > now()),
-		(SELECT count(*) FROM announcement_email_deliveries WHERE status = 'pending')
+		(SELECT count(*) FROM announcement_email_deliveries d JOIN announcements a ON a.id = d.announcement_id
+			WHERE d.status = 'pending' AND (a.expires_at IS NULL OR a.expires_at > now()))
 `
 
 type backlogStats struct {

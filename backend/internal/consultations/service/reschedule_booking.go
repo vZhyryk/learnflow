@@ -71,6 +71,11 @@ func (s *Service) RescheduleBooking(ctx context.Context, req consultationsdomain
 // moveBooking moves the brief and the booking onto the new slot, books it and frees the old slot, which it returns.
 // Rows are locked in the project-wide order booking → brief → slot (the booking was locked when it was loaded).
 func (s *Service) moveBooking(ctx context.Context, booking *consultationsdomain.Booking, slot *consultationsdomain.Slot, startsAt time.Time) (*consultationsdomain.Slot, error) {
+	// Both slots are locked in ID order, as the admin bulk update does, so the two cannot deadlock.
+	if _, err := s.slotRepo.GetSlotsByIDsForUpdate(ctx, []string{booking.SlotID, slot.ID}); err != nil {
+		return nil, fmt.Errorf("service.moveBooking: lock slots: %w", err)
+	}
+
 	if err := s.briefRepo.UpdateSlotBrief(ctx, booking.BriefID, booking.UserID, slot.ID); err != nil {
 		return nil, fmt.Errorf("service.moveBooking: %w", err)
 	}
@@ -145,7 +150,7 @@ func (s *Service) emitTo(ctx context.Context, recipient *consultationsdomain.Use
 }
 
 func (s *Service) generatePayloads(client, admin *consultationsdomain.User, bookingID string, freeSlot, newSlot *consultationsdomain.Slot) (*events.BookingRescheduleAdminPayload, *events.BookingRescheduleUserPayload, error) {
-	duration, err := loctime.FormatDurationMinutes(freeSlot.DurationMinutes)
+	duration, err := loctime.FormatDurationMinutes(newSlot.DurationMinutes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("service.generatePayloads: %w", err)
 	}

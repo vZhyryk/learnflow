@@ -133,32 +133,36 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 
 	route.registerUserDataRoutes(router, chains.StaticWithAuth, activityRepo)
 
-	route.registerProgressRoutes(router, accessChecker, activityRepo, transactor, chains.StaticWithAuth, adminStaticWithAuth)
+	progressSvc := route.registerProgressRoutes(router, contentRepo, accessChecker, activityRepo, transactor, chains.StaticWithAuth, adminStaticWithAuth)
 
-	// Admin Routes
-	adminRepo := adminrepository.NewRepository(a.DB)
-	adminSvc := adminservice.New(
-		adminservice.Repos{
-			AnnounRepo:      adminRepo,
-			UserRepo:        adminRepo,
-			ActionRepo:      adminAction,
-			SessionRepo:     authRepo,
-			CourseRepo:      courseRepo,
-			ContentItemRepo: contentRepo,
-		}, adminservice.Utils{
-			Transactor: transactor,
-			Outbox:     outbox,
-			Blocklist:  a.Redis,
-		})
-	admin.RegisterAdminRoutes(router, adminSvc, adminStaticWithAuth, chains.StaticWithAuth, a.Logger)
-
-	if err = route.registerConsultationRoutes(router, adminAction, activityRepo, transactor, outbox, chains.StaticWithAuth, adminStaticWithAuth, onlyAdminStaticWithAuth); err != nil {
+	consultationSvc, err := route.registerConsultationRoutes(router, adminAction, activityRepo, transactor, outbox, chains.StaticWithAuth, adminStaticWithAuth, onlyAdminStaticWithAuth)
+	if err != nil {
 		return nil, fmt.Errorf("router: NewRouter: %w", err)
 	}
+
+	route.registerAdminRoutes(router, adminservice.Repos{
+		ActionRepo:      adminAction,
+		SessionRepo:     authRepo,
+		CourseRepo:      courseRepo,
+		ContentItemRepo: contentRepo,
+	}, adminservice.Utils{
+		Transactor: transactor,
+		Outbox:     outbox,
+		Blocklist:  a.Redis,
+		Bookings:   consultationSvc,
+		Progress:   progressSvc,
+	}, adminStaticWithAuth, chains.StaticWithAuth)
 
 	route.registerHelperRoutes(router, chains.Static)
 
 	return route, nil
+}
+
+// registerAdminRoutes wires the admin module; repos carries everything but its own repository.
+func (route *RouteHandler) registerAdminRoutes(router *http.ServeMux, repos adminservice.Repos, utils adminservice.Utils, adminChain, userChain alice.Chain) {
+	adminRepo := adminrepository.NewRepository(route.App.DB)
+	repos.AnnounRepo, repos.UserRepo = adminRepo, adminRepo
+	admin.RegisterAdminRoutes(router, adminservice.New(repos, utils), adminChain, userChain, route.App.Logger)
 }
 
 // registerCatalogRoutes wires the courses, content and articles modules and returns the repositories other modules reuse.
@@ -187,16 +191,18 @@ func (route *RouteHandler) registerUserDataRoutes(router *http.ServeMux, authCha
 }
 
 // registerProgressRoutes wires the progress module: userChain for the signed-in user, adminChain for admins and subadmins.
-func (route *RouteHandler) registerProgressRoutes(router *http.ServeMux, accessChecker *access.Checker, activityRepo *activityrepository.Repository, transactor *db.PgxTransactor, userChain, adminChain alice.Chain) {
-	svc := progressservice.New(progressrepository.NewRepository(route.App.DB), accessChecker, activityRepo, transactor)
+func (route *RouteHandler) registerProgressRoutes(router *http.ServeMux, contentRepo *contentrepository.Repository, accessChecker *access.Checker, activityRepo *activityrepository.Repository, transactor *db.PgxTransactor, userChain, adminChain alice.Chain) *progressservice.Service {
+	svc := progressservice.New(progressrepository.NewRepository(route.App.DB), contentRepo, accessChecker, activityRepo, transactor)
 	progress.RegisterProgressRoutes(router, svc, userChain, adminChain, route.App.Logger)
+
+	return svc
 }
 
 // registerConsultationRoutes wires the consultations module: userChain for clients, adminChain for admins and subadmins, onlyAdminChain for admin-only actions.
-func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adminAction consultationsdomain.AdminActionRepository, activityRecorder consultationsdomain.ActivityRecorder, transactor consultationsdomain.Transactor, outbox *events.OutboxWriter, userChain, adminChain, onlyAdminChain alice.Chain) error {
+func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adminAction consultationsdomain.AdminActionRepository, activityRecorder consultationsdomain.ActivityRecorder, transactor consultationsdomain.Transactor, outbox *events.OutboxWriter, userChain, adminChain, onlyAdminChain alice.Chain) (*consultationsservice.Service, error) {
 	slotSchedule, err := consultations.LoadSlotSchedule()
 	if err != nil {
-		return fmt.Errorf("registerConsultationRoutes: %w", err)
+		return nil, fmt.Errorf("registerConsultationRoutes: %w", err)
 	}
 
 	repo := consultationsrepository.NewRepository(route.App.DB)
@@ -211,7 +217,7 @@ func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adm
 		transactor, slotSchedule, outbox)
 	consultations.RegisterConsultationsRoutes(router, svc, userChain, adminChain, onlyAdminChain, route.App.Logger)
 
-	return nil
+	return svc, nil
 }
 
 // registerHelperRoutes registers the JSON 404 fallback (behind the standard chain) and the health and readiness
@@ -354,9 +360,10 @@ func (route *RouteHandler) writeReadiness(w http.ResponseWriter, status int, env
 
 // SetChain builds the standard middleware chain, inserting the limiters (in order) for rate limiting.
 // RecoverPanic sits right after the request-scoped setup so a recovered panic carries the request ID and IP,
-// and RequestMetrics and RequestLogger still see the resulting 500.
+// and RequestMetrics and RequestLogger still see the resulting 500. CORS precedes the limiters so a 429 is readable.
 func (route *RouteHandler) SetChain(limiters ...alice.Constructor) alice.Chain {
 	return alice.New(route.SetIPAddress, route.SetRequestID, route.RequestMetrics, route.RequestLogger, route.RecoverPanic).
+		Append(route.EnableCORS, route.RejectNULBytes).
 		Append(limiters...).
-		Append(route.EnableCORS, route.Timeout, route.SetSecurityHeaders)
+		Append(route.Timeout, route.SetSecurityHeaders)
 }

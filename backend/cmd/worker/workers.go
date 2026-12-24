@@ -20,6 +20,7 @@ import (
 const (
 	cleanUpPollInterval    = 24 * time.Hour
 	slotGenerationInterval = 24 * time.Hour
+	bookingExpiryInterval  = time.Hour
 )
 
 // workerDeps are the shared dependencies every worker is built from.
@@ -53,8 +54,10 @@ func buildWorkers(d workerDeps) []worker.Worker {
 		worker.NewSessionCleanupWorker(d.db, log, cleanUpPollInterval),
 		worker.NewNotificationCleanupWorker(d.db, log, cleanUpPollInterval),
 		worker.NewBookingReminderCleanupWorker(d.db, log, cleanUpPollInterval),
+		worker.NewFailedJobCleanupWorker(d.db, log, cleanUpPollInterval),
 		worker.NewAnnouncementFanOutWorker(d.db, d.redis.Raw(), log, adminRepo, contentRepo, courseRepo, articleRepo),
 		worker.NewGenerateSlotsWorker(log, slotGenerationInterval, d.consultationSvc),
+		worker.NewExpireBookingsWorker(log, bookingExpiryInterval, d.consultationSvc),
 		worker.NewFailedJobDigestWorker(log, env.GetDurationEnv("FAILED_JOB_DIGEST_INTERVAL", 3*time.Hour), d.alerter),
 		worker.NewFailedJobBurstWorker(log, d.alerter),
 	}

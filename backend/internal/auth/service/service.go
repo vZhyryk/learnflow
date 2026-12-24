@@ -18,6 +18,7 @@ const (
 	emailVerificationTokenTTL = 24 * time.Hour
 	passwordResetTokenTTL     = 1 * time.Hour
 	emailChangeTokenTTL       = 1 * time.Hour
+	emailChangeCooldown       = time.Minute
 	accountRecoverTokenTTL    = 24 * time.Hour
 
 	hashDefaultCost = 12

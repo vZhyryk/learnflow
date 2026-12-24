@@ -92,6 +92,21 @@ func TestReadJSON(t *testing.T) {
 			testReadJSONEmpty("{bad", "badly-formed JSON")
 		})
 
+		Convey("When a string or key holds a null character", func() {
+			testReadJSONEmpty(`{"name":"a\u0000b"}`, "null characters")
+			testReadJSONEmpty(`{"a\u0000":"x"}`, "null characters")
+			testReadJSONEmpty(`{"name":["ok",{"deep":"\u0000"}]}`, "null characters")
+		})
+
+		Convey("When the text only spells the escape, it is kept", func() {
+			var dst struct {
+				Name string `json:"name"`
+			}
+
+			So(helpers.ReadJSON(httptest.NewRecorder(), newPostRequest(`{"name":"\\u0000"}`), &dst), ShouldBeNil)
+			So(dst.Name, ShouldEqual, `\u0000`)
+		})
+
 		Convey("When body has unknown field", func() {
 			testReadJSONEmpty(`{"unknown":"x"}`, "unknown key")
 		})

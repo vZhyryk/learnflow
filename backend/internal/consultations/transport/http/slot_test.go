@@ -114,7 +114,7 @@ func TestUpdateSlotsRoute(t *testing.T) {
 
 			code := testutil.ServeHTTP(f.Mux, withAdmin(f.NewReq(bad, nil))).Code
 
-			So(code, ShouldBeBetweenOrEqual, 400, 422)
+			So(code, ShouldEqual, http.StatusBadRequest)
 			So(gotReq.AdminUserID, ShouldBeEmpty)
 		})
 

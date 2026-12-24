@@ -122,7 +122,7 @@ func (m *mockUserRepo) IncrementFailedLogin(ctx context.Context, userID, lockInt
 
 func (m *mockUserRepo) ResetFailedLogin(ctx context.Context, userID string) error {
 	if m.resetFailedLogin == nil {
-		panic("mockUserRepo.resetFailedLogin not set")
+		return nil // unset: clearing the lock is a side effect most tests do not inspect
 	}
 	return m.resetFailedLogin(ctx, userID)
 }
@@ -223,14 +223,25 @@ type mockTokenRepo struct {
 	createAccountRecoveryToken     func(ctx context.Context, t *authdomain.AccountRecoveryToken) (*authdomain.AccountRecoveryToken, error)
 	getAccountRecoveryToken        func(ctx context.Context, token string) (*authdomain.AccountRecoveryToken, error)
 	markAccountRecoveryTokenUsed   func(ctx context.Context, hash string) error
-	deleteExpiredTokens            func(ctx context.Context) (int, error)
+	// Both are optional: unset means no earlier token.
+	invalidatePasswordResetTokens func(ctx context.Context, userID string) error
+	hasRecentEmailChangeToken     func(ctx context.Context, userID string, within time.Duration) (bool, error)
 }
 
-func (m *mockTokenRepo) DeleteExpiredTokens(ctx context.Context) (int, error) {
-	if m.deleteExpiredTokens == nil {
-		panic("mockTokenRepo.deleteExpiredTokens not set")
+func (m *mockTokenRepo) InvalidatePasswordResetTokens(ctx context.Context, userID string) error {
+	if m.invalidatePasswordResetTokens == nil {
+		return nil
 	}
-	return m.deleteExpiredTokens(ctx)
+
+	return m.invalidatePasswordResetTokens(ctx, userID)
+}
+
+func (m *mockTokenRepo) HasRecentEmailChangeToken(ctx context.Context, userID string, within time.Duration) (bool, error) {
+	if m.hasRecentEmailChangeToken == nil {
+		return false, nil
+	}
+
+	return m.hasRecentEmailChangeToken(ctx, userID, within)
 }
 
 func (m *mockTokenRepo) CreateEmailVerificationToken(ctx context.Context, token *authdomain.EmailVerificationToken) (*authdomain.EmailVerificationToken, error) {

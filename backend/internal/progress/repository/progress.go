@@ -15,11 +15,6 @@ import (
 
 var _ progressdomain.Repository = (*Repository)(nil)
 
-// ContentExists reports whether the content item is published and not deleted.
-func (rep *Repository) ContentExists(ctx context.Context, contentID string) (bool, error) {
-	return rep.exists(ctx, contentExistsSQL, "ContentExists", contentID)
-}
-
 // UserExists reports whether the user exists and is not deleted.
 func (rep *Repository) UserExists(ctx context.Context, userID string) (bool, error) {
 	return rep.exists(ctx, userExistsSQL, "UserExists", userID)
@@ -54,15 +49,16 @@ func (rep *Repository) CompleteContent(ctx context.Context, userID, contentID st
 	return done, nil
 }
 
-// RecalculateCourses recomputes the progress of every course the user can access that contains the item.
-func (rep *Repository) RecalculateCourses(ctx context.Context, userID, contentID string) ([]progressdomain.CourseChange, error) {
-	rows, err := rep.QueryRunner(ctx).Query(ctx, recalculateCoursesSQL, userID, contentID)
-	if err != nil {
-		return nil, fmt.Errorf("repository.RecalculateCourses: %w", err)
-	}
-	defer rows.Close()
+// RecalculateCoursesByContent recomputes the progress of every course the user can access that contains the item.
+func (rep *Repository) RecalculateCoursesByContent(ctx context.Context, userID, contentID string) ([]progressdomain.CourseChange, error) {
+	return repository.GetAndParseListWithArgs(ctx, &rep.BaseRepository, recalculateCoursesByContentSQL,
+		"RecalculateCoursesByContent", nil, scanCourseChange, []any{userID, contentID})
+}
 
-	return repository.CollectRows(rows, "repository.RecalculateCourses", scanCourseChange)
+// RecalculateCourseByID stores the progress of one accessible course only when all its required items are completed.
+func (rep *Repository) RecalculateCourseByID(ctx context.Context, userID, courseID string) ([]progressdomain.CourseChange, error) {
+	return repository.GetAndParseListWithArgs(ctx, &rep.BaseRepository, recalculateCourseByIDSQL,
+		"RecalculateCourseByID", nil, scanCourseChange, []any{userID, courseID})
 }
 
 // ListUserCourses returns the courses the user has active access to and their total count.
@@ -91,13 +87,8 @@ func (rep *Repository) GetUserCourse(ctx context.Context, userID, slug string) (
 
 // GetCourseItems returns the items of the courses with the user's state, keyed by course id.
 func (rep *Repository) GetCourseItems(ctx context.Context, userID string, courseIDs []string) (map[string][]progressdomain.ItemProgress, error) {
-	rows, err := rep.QueryRunner(ctx).Query(ctx, getCourseItemsSQL, userID, courseIDs)
-	if err != nil {
-		return nil, fmt.Errorf("repository.GetCourseItems: %w", err)
-	}
-	defer rows.Close()
-
-	items, err := repository.CollectRows(rows, "repository.GetCourseItems", scanCourseItem)
+	items, err := repository.GetAndParseListWithArgs(ctx, &rep.BaseRepository, getCourseItemsSQL,
+		"GetCourseItems", nil, scanCourseItem, []any{userID, courseIDs})
 	if err != nil {
 		return nil, err
 	}

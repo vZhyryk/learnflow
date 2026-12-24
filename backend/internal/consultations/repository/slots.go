@@ -13,9 +13,9 @@ import (
 
 // GetAvailableSlots returns the free slots with from <= date <= to, ordered by date and start time, with their count.
 // A non-nil consultantID narrows the list to that consultant.
-func (rep *Repository) GetAvailableSlots(ctx context.Context, from, to time.Time, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error) {
+func (rep *Repository) GetAvailableSlots(ctx context.Context, from, to, notBefore time.Time, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error) {
 	return repository.GetCountAndParseListWithArgs(ctx, &rep.BaseRepository,
-		getAvailableSlotsSQL, countAvailableSlotsSQL, "GetAvailableSlots", nil, scanPublicSlot, []any{from, to, consultantID})
+		getAvailableSlotsSQL, countAvailableSlotsSQL, "GetAvailableSlots", nil, scanPublicSlot, []any{from, to, consultantID, notBefore})
 }
 
 // GetAllSlots returns every slot with from <= date <= to for the admin calendar, with the holder of booked slots.

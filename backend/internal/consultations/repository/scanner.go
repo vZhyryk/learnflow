@@ -91,6 +91,7 @@ func scanUser(row repository.RowScanner) (*consultationsdomain.User, error) {
 		&user.Bio,
 		&user.Email,
 		&user.Active,
+		&user.Admin,
 	)
 	if err != nil {
 		return nil, err

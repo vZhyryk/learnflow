@@ -15,6 +15,7 @@ var (
 
 	ErrEntityDataMisMatch   = errors.New("entity data mismatch")
 	ErrAnnouncementNotFound = errors.New("announcement not found")
+	ErrEmailTaken           = errors.New("another account uses this email")
 	ErrAnnouncementApproved = errors.New("announcement already approved")
 
 	ErrUserNotFound        = errors.New("user not found")

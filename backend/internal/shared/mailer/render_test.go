@@ -242,8 +242,8 @@ func TestRenderEmailBookingReminderTemplates(t *testing.T) {
 		cases := []struct {
 			file, subject, other string
 		}{
-			{"email_booking_reminder_user.html", "Reminder: your consultation starts in 24 hours", "Anna Nowak"},
-			{"email_booking_reminder_admin.html", "Reminder: consultation with Bob Kowalski in 24 hours", "Bob Kowalski"},
+			{"email_booking_reminder_user.html", "Reminder: your consultation starts in less than 24 hours", "Anna Nowak"},
+			{"email_booking_reminder_admin.html", "Reminder: consultation with Bob Kowalski in less than 24 hours", "Bob Kowalski"},
 		}
 
 		for _, c := range cases {
@@ -253,7 +253,7 @@ func TestRenderEmailBookingReminderTemplates(t *testing.T) {
 				So(err, ShouldBeNil)
 				So(subject, ShouldContainSubstring, c.subject)
 				for _, body := range []string{plainBody, htmlBody} {
-					So(body, ShouldContainSubstring, "starts in 24 hours")
+					So(body, ShouldContainSubstring, "starts in less than 24 hours")
 					So(body, ShouldContainSubstring, "2031-05-01 09:00 (Europe/Warsaw)")
 					So(body, ShouldContainSubstring, "01:00")
 					So(body, ShouldContainSubstring, c.other)

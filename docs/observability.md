@@ -59,7 +59,7 @@ The label is `task`, not `job`: `job` is Prometheus's own scrape label and a cla
 
 ### Resources (both processes, free)
 
-`go_*` (heap, goroutines, GC, `go_gc_gomemlimit_bytes`), `process_*` (resident memory, CPU, descriptors), the database pool `db_*` and the Redis pool `redis_pool_*`; containers from cAdvisor (`container_*`, memory, CPU, throttling, OOM kills).
+`go_*` (heap, goroutines, GC, `go_gc_gomemlimit_bytes`), `process_*` (resident memory, CPU, descriptors), the database pool `db_*` (saturation is measured against `db_max_connections`) and the Redis pool `redis_pool_*`; containers from cAdvisor (`container_*`, memory, CPU, throttling, OOM kills).
 
 ## Deciding to scale
 

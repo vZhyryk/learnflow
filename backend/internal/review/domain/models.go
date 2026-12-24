@@ -30,7 +30,7 @@ func validateComment(comment *string) error {
 	}
 
 	trimmed := strings.TrimSpace(*comment)
-	if trimmed == "" || utf8.RuneCountInString(trimmed) > maxCommentLength {
+	if trimmed == "" || utf8.RuneCountInString(*comment) > maxCommentLength {
 		return ErrInvalidComment
 	}
 

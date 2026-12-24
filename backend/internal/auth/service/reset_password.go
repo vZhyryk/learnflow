@@ -74,14 +74,8 @@ func (s *Service) ResetPassword(ctx context.Context, req authdomain.ResetPasswor
 			return fmt.Errorf("reset_password: hash password: %w", err)
 		}
 
-		err = s.userRepo.UpdatePasswordHash(ctx, user.ID, string(passwordHash))
-		if err != nil {
-			return fmt.Errorf("reset_password: update hash: %w", err)
-		}
-
-		err = s.tokenRepo.MarkPasswordResetTokenUsed(ctx, tokenHash)
-		if err != nil {
-			return fmt.Errorf("reset_password: mark token used: %w", err)
+		if err := s.applyNewPassword(ctx, user.ID, string(passwordHash), tokenHash); err != nil {
+			return err
 		}
 
 		revokeErr := s.sessionRepo.RevokeAllUserSessions(ctx, user.ID, nil, authdomain.RevokeReasonPasswordReset)
@@ -91,4 +85,21 @@ func (s *Service) ResetPassword(ctx context.Context, req authdomain.ResetPasswor
 
 		return s.revokeAllUserTokens(ctx, "reset_password", user.ID)
 	})
+}
+
+// applyNewPassword stores the hash, consumes the token and lifts any login lock: the owner proved control of the mailbox.
+func (s *Service) applyNewPassword(ctx context.Context, userID, passwordHash, tokenHash string) error {
+	if err := s.userRepo.UpdatePasswordHash(ctx, userID, passwordHash); err != nil {
+		return fmt.Errorf("reset_password: update hash: %w", err)
+	}
+
+	if err := s.tokenRepo.MarkPasswordResetTokenUsed(ctx, tokenHash); err != nil {
+		return fmt.Errorf("reset_password: mark token used: %w", err)
+	}
+
+	if err := s.userRepo.ResetFailedLogin(ctx, userID); err != nil {
+		return fmt.Errorf("reset_password: reset failed logins: %w", err)
+	}
+
+	return nil
 }

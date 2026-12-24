@@ -26,7 +26,8 @@ type ActivityRecorder interface {
 // SlotRepository persists consultation slots.
 type SlotRepository interface {
 	// GetAvailableSlots and GetAllSlots list the range; a non-nil consultantID narrows it to one consultant.
-	GetAvailableSlots(ctx context.Context, from, to time.Time, consultantID *string) ([]*PublicSlot, int, error)
+	// notBefore is wall-clock time in the schedule's time zone; earlier slots cannot be booked any more.
+	GetAvailableSlots(ctx context.Context, from, to, notBefore time.Time, consultantID *string) ([]*PublicSlot, int, error)
 	GetAllSlots(ctx context.Context, from, to time.Time, consultantID *string) ([]*Slot, int, error)
 	UpdateSlotsStatus(ctx context.Context, ids []string, status SlotStatus, updatedBy string) error
 	GetSlotsByIDsForUpdate(ctx context.Context, ids []string) ([]*Slot, error)
@@ -73,6 +74,8 @@ type BriefRepository interface {
 // BookingRepository persists consultation bookings.
 type BookingRepository interface {
 	CreateBooking(ctx context.Context, booking *Booking) (*Booking, error)
+	// LockAndCountUpcomingBookings serializes the user's bookings until the transaction ends and counts the live future ones.
+	LockAndCountUpcomingBookings(ctx context.Context, userID string) (int, error)
 	UpdateBookingSlot(ctx context.Context, id, slotID string, scheduledAt time.Time) error
 	ConfirmBooking(ctx context.Context, id, handledBy string) error
 	CancelBookingByUser(ctx context.Context, id, userID string) error
@@ -87,6 +90,12 @@ type BookingRepository interface {
 	SetNoShowBooking(ctx context.Context, id, adminID string) error
 	// ReplaceReminders drops the booking's pending reminders and plans the given ones for the client and the consultant.
 	ReplaceReminders(ctx context.Context, bookingID, clientID, consultantID string, plans []ReminderPlan) error
+	// CancelBooking cancels a live booking whoever owns it, for cancellations the system makes itself.
+	CancelBooking(ctx context.Context, id string) error
+	// GetUpcomingBookingsOfUser locks and returns the live future bookings where the user is the client or the consultant.
+	GetUpcomingBookingsOfUser(ctx context.Context, userID string) ([]*Booking, error)
+	// GetUnconfirmedBookings locks and returns bookings nobody confirmed for UnconfirmedBookingTTL.
+	GetUnconfirmedBookings(ctx context.Context, olderThan time.Time) ([]*Booking, error)
 	// CancelReminders drops the booking's pending reminders.
 	CancelReminders(ctx context.Context, bookingID string) error
 }

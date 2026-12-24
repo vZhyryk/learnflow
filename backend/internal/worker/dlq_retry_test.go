@@ -133,7 +133,7 @@ func TestHandleFailedJobEntryPublishFails(t *testing.T) {
 			runner := &testutil.MockQueryRunner{ExecFn: capturingExecFn(&gotQuery, &gotArgs)}
 			publisher := &mockPublisher{
 				publish: func(_ context.Context, _ events.EventType, _ any) error {
-					return testutil.ErrRedisUnavailable
+					return errQueueRejected
 				},
 			}
 			w := newTestDLQRetryWorker(runner, publisher)
@@ -156,7 +156,7 @@ func TestHandleFailedJobEntryMarkFailedItselfFails(t *testing.T) {
 			}
 			publisher := &mockPublisher{
 				publish: func(_ context.Context, _ events.EventType, _ any) error {
-					return testutil.ErrRedisUnavailable
+					return errQueueRejected
 				},
 			}
 			w := newTestDLQRetryWorker(runner, publisher)

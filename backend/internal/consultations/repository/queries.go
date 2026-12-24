@@ -7,12 +7,14 @@ const (
 	bookingColumns     = `id, brief_id, user_id, slot_id, payment_id, status, scheduled_at, confirmed_at, cancelled_at, completed_at, handled_by_user_id, notes, created_at, updated_at`
 
 	// $3 is an optional consultant filter: NULL lists every consultant.
-	// Slots of a blocked or deleted consultant are not offered (the EXISTS filter in both queries).
+	// $4 is the earliest bookable wall-clock time of the schedule's time zone. Slots of a consultant who is blocked,
+	// deleted or no longer an admin are not offered (the EXISTS filter in both queries).
 	getAvailableSlotsSQL = `
 		SELECT ` + publicSlotsColumns + `
 		FROM consultation_slots
 		WHERE status = 'available' AND date BETWEEN $1 AND $2 AND ($3::uuid IS NULL OR consultant_id = $3)
-			AND EXISTS (SELECT 1 FROM users u WHERE u.id = consultant_id AND u.status = 'active' AND u.deleted_at IS NULL)
+			AND date + start_time >= $4::timestamp
+			AND EXISTS (SELECT 1 FROM users u WHERE u.id = consultant_id AND u.role = 'admin' AND u.status = 'active' AND u.deleted_at IS NULL)
 		ORDER BY date, start_time, consultant_id
 	`
 
@@ -20,7 +22,8 @@ const (
 		SELECT COUNT(*)
 		FROM consultation_slots
 		WHERE status = 'available' AND date BETWEEN $1 AND $2 AND ($3::uuid IS NULL OR consultant_id = $3)
-			AND EXISTS (SELECT 1 FROM users u WHERE u.id = consultant_id AND u.status = 'active' AND u.deleted_at IS NULL)
+			AND date + start_time >= $4::timestamp
+			AND EXISTS (SELECT 1 FROM users u WHERE u.id = consultant_id AND u.role = 'admin' AND u.status = 'active' AND u.deleted_at IS NULL)
 	`
 
 	// The join condition matches idx_consultation_bookings_slot_id_active_unique, so a slot has at most
@@ -82,10 +85,20 @@ const (
 
 	getUserByIDSQL = `
 		SELECT u.id, COALESCE(up.first_name, ''), COALESCE(up.last_name, ''), COALESCE(up.avatar_url, ''), COALESCE(up.bio, ''), u.email,
-			u.status = 'active' AND u.deleted_at IS NULL
+			u.status = 'active' AND u.deleted_at IS NULL, u.role = 'admin'
 		FROM users u
 		LEFT JOIN user_profiles up ON up.user_id = u.id
 		WHERE u.id = $1
+	`
+
+	lockUserBookingsSQL = `
+		SELECT pg_advisory_xact_lock(hashtextextended('booking:' || $1::text, 0))
+	`
+
+	countUpcomingBookingsSQL = `
+		SELECT COUNT(*)
+		FROM consultation_bookings
+		WHERE user_id = $1 AND status IN ('created', 'confirmed') AND scheduled_at > now()
 	`
 
 	insertBriefSQL = `
@@ -145,7 +158,33 @@ const (
 		confirmed_at = now(),
 		handled_by_user_id = $2,
 		updated_at = now()
-		WHERE id = $1 AND status = 'created'
+		WHERE id = $1 AND status = 'created' AND scheduled_at > now()
+	`
+
+	cancelBookingSQL = `
+		UPDATE consultation_bookings
+		SET status = 'cancelled',
+		cancelled_at = now(),
+		updated_at = now()
+		WHERE id = $1 AND status IN ('created', 'confirmed')
+	`
+
+	getUpcomingBookingsOfUserSQL = `
+		SELECT ` + bookingColumns + `
+		FROM consultation_bookings
+		WHERE status IN ('created', 'confirmed') AND scheduled_at > now()
+		AND (user_id = $1 OR slot_id IN (SELECT id FROM consultation_slots WHERE consultant_id = $1))
+		ORDER BY id
+		FOR UPDATE
+	`
+
+	getUnconfirmedBookingsSQL = `
+		SELECT ` + bookingColumns + `
+		FROM consultation_bookings
+		WHERE status = 'created' AND scheduled_at > now() AND updated_at < $1
+		ORDER BY id
+		LIMIT 100
+		FOR UPDATE SKIP LOCKED
 	`
 
 	cancelBookingByUserSQL = `
@@ -163,7 +202,7 @@ const (
           handled_by_user_id = $2,
           updated_at = now()
       WHERE id = $1
-        AND status IN ('created', 'confirmed')
+        AND status IN ('created', 'confirmed') AND scheduled_at > now()
         AND (status = 'created' OR handled_by_user_id = $2)
         AND slot_id IN (SELECT id FROM consultation_slots WHERE consultant_id = $2)`
 
@@ -191,13 +230,13 @@ const (
 			COALESCE(up.first_name, ''),
 			COALESCE(up.last_name, ''),
 			COALESCE(up.avatar_url, ''),
-			COALESCE(up.phone_number, ''),
+			COALESCE(CASE WHEN cb.status = 'confirmed' THEN up.phone_number END, ''),
 			COALESCE(u.email, '')
 		FROM consultation_bookings cb
 		JOIN consultation_briefs cbr ON cbr.id = cb.brief_id
 		JOIN consultation_slots cs ON cs.id = cb.slot_id
-		LEFT JOIN user_profiles up ON up.user_id = cs.consultant_id
 		LEFT JOIN users u ON u.id = cs.consultant_id AND u.deleted_at IS NULL
+		LEFT JOIN user_profiles up ON up.user_id = u.id
 		WHERE cb.user_id = $1
 		ORDER BY cs.date DESC, cs.start_time DESC, cb.id
 		LIMIT $2 OFFSET $3
@@ -240,8 +279,8 @@ const (
 		FROM consultation_bookings cb
 		JOIN consultation_briefs cbr ON cbr.id = cb.brief_id
 		JOIN consultation_slots cs ON cs.id = cb.slot_id
-		LEFT JOIN user_profiles up ON up.user_id = cb.user_id
 		LEFT JOIN users u ON u.id = cb.user_id AND u.deleted_at IS NULL
+		LEFT JOIN user_profiles up ON up.user_id = u.id
 		` + adminBookingFilterSQL + `
 		ORDER BY cs.date DESC, cs.start_time DESC, cb.id
 		LIMIT $5 OFFSET $6`

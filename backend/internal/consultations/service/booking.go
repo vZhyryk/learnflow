@@ -15,7 +15,7 @@ import (
 )
 
 // bookableSlot reads the slot and returns it with its consultant and start time when it is available, belongs to an
-// active consultant and starts at least BookingMinNotice from now; otherwise it returns ErrSlotNotAvailable.
+// active admin and starts at least BookingMinNotice from now; otherwise it returns ErrSlotNotAvailable.
 func (s *Service) bookableSlot(ctx context.Context, slotID string) (*consultationsdomain.Slot, *consultationsdomain.User, time.Time, error) {
 	slot, err := s.slotRepo.GetSlotByID(ctx, slotID)
 	if err != nil {
@@ -33,7 +33,7 @@ func (s *Service) bookableSlot(ctx context.Context, slotID string) (*consultatio
 	if err != nil {
 		return nil, nil, time.Time{}, fmt.Errorf("service.bookableSlot: %w", err)
 	}
-	if !consultant.Active {
+	if !consultant.Active || !consultant.Admin {
 		return nil, nil, time.Time{}, consultationsdomain.ErrSlotNotAvailable
 	}
 
@@ -49,54 +49,76 @@ func (s *Service) bookableSlot(ctx context.Context, slotID string) (*consultatio
 	return slot, consultant, startsAt, nil
 }
 
+// checkBookingLimit returns ErrTooManyBookings when the user already holds MaxUpcomingBookings future consultations.
+func (s *Service) checkBookingLimit(ctx context.Context, userID string) error {
+	count, err := s.bookingRepo.LockAndCountUpcomingBookings(ctx, userID)
+	if err != nil {
+		return err
+	}
+
+	if count >= consultationsdomain.MaxUpcomingBookings {
+		return consultationsdomain.ErrTooManyBookings
+	}
+
+	return nil
+}
+
 // CreateBooking books the slot, stores the brief and creates the booking in one transaction; it returns the booking ID.
 func (s *Service) CreateBooking(ctx context.Context, req consultationsdomain.CreateBookingRequest) (string, error) {
 	req.Normalize()
 
 	var id string
-	err := s.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		slot, consultant, startsAt, err := s.bookableSlot(ctx, req.SlotID)
-		if err != nil {
-			return fmt.Errorf("service.CreateBooking: %w", err)
-		}
-
-		err = s.slotRepo.ScheduleBookSlot(ctx, slot.ID, req.UserID)
-		if err != nil {
-			return fmt.Errorf("service.CreateBooking: %w", err)
-		}
-
-		brief, err := s.briefRepo.CreateBrief(ctx, req.GetBrief(slot.ID))
-		if err != nil {
-			return fmt.Errorf("service.CreateBooking: %w", err)
-		}
-
-		booking, err := s.bookingRepo.CreateBooking(ctx, req.GetBooking(brief.ID, startsAt))
-		if err != nil {
-			return fmt.Errorf("service.CreateBooking: %w", err)
-		}
-
-		id = booking.ID
-
-		if err = s.notifyCreated(ctx, booking.ID, slot, consultant, &req); err != nil {
-			return fmt.Errorf("service.CreateBooking: %w", err)
-		}
-
-		if err = s.planReminders(ctx, booking.ID, booking.UserID, consultant.ID, startsAt); err != nil {
-			return fmt.Errorf("service.CreateBooking: %w", err)
-		}
-
-		err = s.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCreate, booking.ID)
-		if err != nil {
-			return fmt.Errorf("service.CreateBooking: activity log: %w", err)
-		}
-
-		return nil
+	err := s.transactor.InTransaction(ctx, func(ctx context.Context) (err error) {
+		id, err = s.createBooking(ctx, &req)
+		return err
 	})
 	if err != nil {
 		return "", err
 	}
 
 	return id, nil
+}
+
+// createBooking does the writes of CreateBooking inside its transaction.
+func (s *Service) createBooking(ctx context.Context, req *consultationsdomain.CreateBookingRequest) (string, error) {
+	if err := s.checkBookingLimit(ctx, req.UserID); err != nil {
+		return "", fmt.Errorf("service.CreateBooking: %w", err)
+	}
+
+	slot, consultant, startsAt, err := s.bookableSlot(ctx, req.SlotID)
+	if err != nil {
+		return "", fmt.Errorf("service.CreateBooking: %w", err)
+	}
+
+	err = s.slotRepo.ScheduleBookSlot(ctx, slot.ID, req.UserID)
+	if err != nil {
+		return "", fmt.Errorf("service.CreateBooking: %w", err)
+	}
+
+	brief, err := s.briefRepo.CreateBrief(ctx, req.GetBrief(slot.ID))
+	if err != nil {
+		return "", fmt.Errorf("service.CreateBooking: %w", err)
+	}
+
+	booking, err := s.bookingRepo.CreateBooking(ctx, req.GetBooking(brief.ID, startsAt))
+	if err != nil {
+		return "", fmt.Errorf("service.CreateBooking: %w", err)
+	}
+
+	if err = s.notifyCreated(ctx, booking.ID, slot, consultant, req); err != nil {
+		return "", fmt.Errorf("service.CreateBooking: %w", err)
+	}
+
+	if err = s.planReminders(ctx, booking.ID, booking.UserID, consultant.ID, startsAt); err != nil {
+		return "", fmt.Errorf("service.CreateBooking: %w", err)
+	}
+
+	err = s.recordActivity(ctx, booking.UserID, activitydomain.EventTypeCreate, booking.ID)
+	if err != nil {
+		return "", fmt.Errorf("service.CreateBooking: activity log: %w", err)
+	}
+
+	return booking.ID, nil
 }
 
 // notifyCreated emails the consultant (already loaded with the slot) about the new booking and confirms it to the client;
@@ -192,16 +214,7 @@ func (s *Service) CancelBookingByUser(ctx context.Context, id, userID string) er
 			return fmt.Errorf("service.CancelBookingByUser: %w", err)
 		}
 
-		slot, err := s.freeBookedSlot(ctx, booking.SlotID, userID)
-		if err != nil {
-			return fmt.Errorf("service.CancelBookingByUser: %w", err)
-		}
-
-		if err = s.notifyCancelled(ctx, booking, slot, cancelledByClient); err != nil {
-			return fmt.Errorf("service.CancelBookingByUser: %w", err)
-		}
-
-		if err = s.bookingRepo.CancelReminders(ctx, booking.ID); err != nil {
+		if _, err = s.releaseBooking(ctx, booking, userID, cancelledByClient); err != nil {
 			return fmt.Errorf("service.CancelBookingByUser: %w", err)
 		}
 
@@ -227,20 +240,32 @@ func (s *Service) CancelBookingByAdmin(ctx context.Context, id, adminID string) 
 			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
 		}
 
-		slot, err := s.freeBookedSlot(ctx, booking.SlotID, adminID)
+		slot, err := s.releaseBooking(ctx, booking, adminID, cancelledByConsultant)
 		if err != nil {
 			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
 		}
 
-		if err = s.notifyCancelled(ctx, booking, slot, cancelledByConsultant); err != nil {
-			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
-		}
-
-		if err = s.bookingRepo.CancelReminders(ctx, booking.ID); err != nil {
-			return fmt.Errorf("service.CancelBookingByAdmin: %w", err)
-		}
 		return s.auditBooking(ctx, "CancelBookingByAdmin", auditdomain.ActionCancelBooking, id, adminID, map[string]any{"slotID": slot.ID})
 	})
+}
+
+// releaseBooking does what every cancellation needs after the status change: frees the slot, notifies the other party
+// and drops the reminders.
+func (s *Service) releaseBooking(ctx context.Context, booking *consultationsdomain.Booking, actorID string, by cancelledBy) (*consultationsdomain.Slot, error) {
+	slot, err := s.freeBookedSlot(ctx, booking.SlotID, actorID)
+	if err != nil {
+		return nil, fmt.Errorf("service.releaseBooking: %w", err)
+	}
+
+	if err = s.notifyCancelled(ctx, booking, slot, by); err != nil {
+		return nil, fmt.Errorf("service.releaseBooking: %w", err)
+	}
+
+	if err = s.bookingRepo.CancelReminders(ctx, booking.ID); err != nil {
+		return nil, fmt.Errorf("service.releaseBooking: %w", err)
+	}
+
+	return slot, nil
 }
 
 // cancelledBy says who cancelled a booking; only the other party is notified.

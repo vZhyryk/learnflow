@@ -78,6 +78,9 @@ func TestCreateBookingRoute(t *testing.T) {
 		Convey("A brief that is already used by another booking → 409", func() {
 			svcErr = consultationsdomain.ErrBriefIsUsed
 			So(serve(valid), ShouldEqual, http.StatusConflict)
+
+			svcErr = consultationsdomain.ErrTooManyBookings
+			So(serve(valid), ShouldEqual, http.StatusConflict)
 		})
 
 		Convey("An unexpected service error → 500", func() {

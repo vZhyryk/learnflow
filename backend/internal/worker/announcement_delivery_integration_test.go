@@ -34,8 +34,8 @@ func TestAnnouncementDeliveryPollerGetList_Integration(t *testing.T) {
 			})
 		})
 
-		// user_profiles may have no row or a NULL first_name; COALESCE(up.first_name, '') keeps the scan into a plain string working.
-		Convey("When the recipient has no user_profiles row, getList still scans (empty first name)", func() {
+		// user_profiles may have no row or a NULL first_name; COALESCE(up.first_name, 'User') keeps the scan into a plain string working.
+		Convey("When the recipient has no user_profiles row, getList still scans, with a placeholder name", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				userID := testutil.InsertTestUser(t, tx, testutil.RandomTestEmail(t, "delivery-poller-noprofile"))
 				announcementID := insertTestAnnouncement(t, tx, userID)
@@ -86,7 +86,7 @@ func TestAnnouncementDeliveryPollerPublishFailure_Integration(t *testing.T) {
 				announcementID := insertTestAnnouncement(t, tx, userID)
 				deliveryID := insertAnnouncementDelivery(t, tx, announcementID, userID, "pending", nil)
 
-				publisher := &mockPublisher{publish: func(_ context.Context, _ events.EventType, _ any) error { return testutil.ErrRedisUnavailable }}
+				publisher := &mockPublisher{publish: func(_ context.Context, _ events.EventType, _ any) error { return errQueueRejected }}
 				p := NewAnnouncementDeliveryPoller(tx, publisher, testutil.NewTestLogger(), testutil.NoopTransactor{})
 				state := func() (status string, attempts int, lastError *string) {
 					So(tx.QueryRow(ctx, `SELECT status, attempt_count, last_error FROM announcement_email_deliveries WHERE id = $1`, deliveryID).

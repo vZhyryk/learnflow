@@ -192,6 +192,12 @@ func (w *EmailWorker[T]) handleMessageError(ctx context.Context, raw string, err
 		return
 	}
 
+	// The idempotency check failed: the message itself is fine, so it goes back to the queue, secret included.
+	if w.requeue(ctx, []byte(raw)) {
+		waitAfterBLPopError(ctx, blpopErrorBackoff)
+		return
+	}
+
 	payload, attempts := w.rawDLQPayload(raw)
 	w.dlq.Write(ctx, w.cfg.EventType, w.cfg.AggregationType, payload, err, attempts)
 }
@@ -271,6 +277,9 @@ func (w *EmailWorker[T]) processAndHandleFailure(ctx context.Context, payload *T
 		return w.send(ctx, *payload)
 	})
 	w.metrics.AddRetries(w.cfg.Name, attempts-1)
+	if err != nil && ctx.Err() != nil && w.requeueOnShutdown(ctx, payload, key) {
+		return metrics.ResultFailed
+	}
 	if err != nil {
 		w.moveToDLQ(ctx, payload, key, err)
 		return metrics.ResultFailed
@@ -279,6 +288,34 @@ func (w *EmailWorker[T]) processAndHandleFailure(ctx context.Context, payload *T
 	w.settle(ctx, payload, key, deliverySent)
 
 	return metrics.ResultSuccess
+}
+
+// requeue puts a message back on its queue and reports whether Redis took it.
+func (w *EmailWorker[T]) requeue(ctx context.Context, message []byte) bool {
+	if err := w.redisClient.LPush(ctx, w.cfg.EventType, message).Err(); err != nil {
+		w.logger.Error(fmt.Errorf("%s: requeue: %w", w.cfg.EventType, err), nil)
+		return false
+	}
+
+	return true
+}
+
+// requeueOnShutdown returns a message whose send was cut off by shutdown, so the next start delivers it instead of
+// leaving it in the DLQ, where a one-time secret is redacted and lost.
+func (w *EmailWorker[T]) requeueOnShutdown(ctx context.Context, payload *T, key string) bool {
+	ctx, cancel := settleContext(ctx)
+	defer cancel()
+
+	message, err := json.Marshal(payload)
+	if err != nil {
+		return false
+	}
+	if err = w.redisClient.Del(ctx, key).Err(); err != nil {
+		w.logger.Error(fmt.Errorf("%s: idempotency key cleanup: %w", w.cfg.EventType, err), nil)
+		return false
+	}
+
+	return w.requeue(ctx, message)
 }
 
 // settle records the outcome and keeps the idempotency key, on a context that outlives shutdown.

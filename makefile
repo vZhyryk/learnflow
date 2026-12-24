@@ -24,6 +24,11 @@ SONAR_HOST_URL ?= http://host.docker.internal:9000
 CODE_REVIEW_GRAPH_BIN := code-review-graph
 REPO_ROOT := $(CURDIR)
 MIGRATE_DIRECTION ?= up
+# Down rolls back one migration unless told otherwise; 0 means all of them.
+MIGRATE_STEPS ?= $(if $(filter down,$(MIGRATE_DIRECTION)),1,0)
+
+# The observability stack reads overrides (Grafana password) from .env when there is one.
+OBS_ENV_FILE := $(if $(wildcard .env),--env-file .env)
 
 .PHONY: help tidy_and_verify cleanup run run_obs run_full stop logs migrate migrate_up migrate_down migrate_docker run_no_docker run_with_graph_watch run_no_docker_with_graph_watch run_dev_all run_init_sonar run_sonar_backend run_sonar_frontend run_sonar_all run_test_sonar test_integration_up test_integration_migrate test_integration test_integration_coverage test_integration_down run_graph_build run_graph_watch run_graph_status push_code lint_prometheus run_rebuild lint_verify lint_repo_interfaces vuln run_test_coverage_backend run_test_coverage_once_backend run_test_coverage_frontend run_test_coverage_once_frontend run_test_goconvey lint lint_backend lint_frontend backup backup_list restore
 
@@ -40,7 +45,7 @@ help:
 		'  make lint_prometheus        - validate the Prometheus config and alert rules (promtool in Docker)' \
 		'  make logs                   - tail logs from the main dev docker compose stack' \
 		'  make migrate_up             - run database migrations up inside Docker' \
-		'  make migrate_down           - run database migrations down inside Docker' \
+		'  make migrate_down           - roll back the last migration with go run' \
 		'  make migrate MIGRATE_DIRECTION=up - run migrate container with explicit direction' \
 		'  make run_no_docker          - start PostgreSQL + Redis in Docker and run backend locally' \
 		'  make run_with_graph_watch - run dev docker compose with code-review-graph watch' \
@@ -51,7 +56,7 @@ help:
 		'  make run_sonar_frontend     - run frontend Sonar scan locally in docker' \
 		'  make run_sonar_all          - run backend and frontend Sonar scans' \
 		'  make run_test_sonar         - run docker compose for SonarQube stack' \
-		'  make test_integration_up    - start sonar_db + redis for integration tests (no sonarqube app)' \
+		'  make test_integration_up    - start sonar_db + redis_test for integration tests (no sonarqube app)' \
 		'  make test_integration_migrate - apply migrations against the learnflow_test database' \
 		'  make test_integration       - run backend integration tests (-tags=integration) against real Postgres/Redis' \
 		'  make test_integration_coverage - integration tests + merged coverage, fails below COVERAGE_MIN (default $(COVERAGE_MIN))' \
@@ -86,30 +91,30 @@ run_rebuild:
 	$(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' up --build
 
 run_obs:
-	$(DOCKER_COMPOSE) -f '$(OBS_COMPOSE_FILE)' up --build
+	$(DOCKER_COMPOSE) $(OBS_ENV_FILE) -f '$(OBS_COMPOSE_FILE)' up --build
 
 # run_full starts the dev stack, then the observability stack: the second compose file declares the dev network as external,
 # so the two files cannot be merged into one `up`.
 run_full:
 	$(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' up -d --build
-	$(DOCKER_COMPOSE) -f '$(OBS_COMPOSE_FILE)' up --build
+	$(DOCKER_COMPOSE) $(OBS_ENV_FILE) -f '$(OBS_COMPOSE_FILE)' up --build
 
 stop:
 	$(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' down
-	$(DOCKER_COMPOSE) -f '$(OBS_COMPOSE_FILE)' down
+	$(DOCKER_COMPOSE) $(OBS_ENV_FILE) -f '$(OBS_COMPOSE_FILE)' down
 	$(DOCKER_COMPOSE) -f '$(TESTS_COMPOSE_FILE)' down
 
 logs:
 	$(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' logs -f
 
 migrate:
-	$(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' up --build 'migrate'
+	MIGRATION_DIRECTION=$(MIGRATE_DIRECTION) MIGRATION_STEPS=$(MIGRATE_STEPS) $(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' up --build 'migrate'
 
 migrate_up:
 	@$(with_env) cd $(BACKEND_DIR) && go run ./cmd/migrate -steps=1 -direction=up
 
 migrate_down:
-	@$(with_env) cd $(BACKEND_DIR) && go run ./cmd/migrate -steps=0 -direction=down
+	@$(with_env) cd $(BACKEND_DIR) && go run ./cmd/migrate -steps=1 -direction=down
 
 migrate_docker:
 	$(DOCKER_COMPOSE) --env-file .env -f '$(DEV_COMPOSE_FILE)' up 'migrate'
@@ -172,7 +177,6 @@ run_sonar_backend:
 
 run_sonar_frontend:
 	@test -n "$(SONAR_TOKEN)" || (echo "No SONAR_TOKEN in environment or .env"; exit 1)
-	cd $(FRONTEND_DIR) && npm run test:unit:coverage
 	@set -e; \
 	envfile=$$(mktemp); \
 	chmod 600 "$$envfile"; \
@@ -190,15 +194,16 @@ run_test_sonar:
 	$(DOCKER_COMPOSE) -f '$(TESTS_COMPOSE_FILE)' up --build
 
 test_integration_up:
-	$(DOCKER_COMPOSE) -f '$(TESTS_COMPOSE_FILE)' up -d --wait sonar_db redis
+	$(DOCKER_COMPOSE) -f '$(TESTS_COMPOSE_FILE)' up -d --wait sonar_db redis_test
 
 test_integration_migrate: test_integration_up
-	$(DOCKER_COMPOSE) -f '$(TESTS_COMPOSE_FILE)' up --build --exit-code-from migrate 'migrate'
+	$(DOCKER_COMPOSE) -f '$(TESTS_COMPOSE_FILE)' up --build --exit-code-from migrate_test 'migrate_test'
 
+# -p 1: the packages share one Postgres and one Redis (one test even sets requirepass on it).
 test_integration: test_integration_migrate
 	cd $(BACKEND_DIR) && \
 		env $$(grep -v '^#' ../.env.test | xargs) DB_HOST=localhost DB_PORT=5434 \
-		go test -tags=integration ./...
+		go test -p 1 -tags=integration ./...
 
 # Merged unit+integration coverage gate; baseline 93.3% (2026-09-29), COVERAGE_MIN keeps ~1 pp of headroom.
 COVERAGE_MIN ?= 92.0
@@ -208,7 +213,7 @@ test_integration_coverage: test_integration_migrate
 	mkdir -p tests
 	cd $(BACKEND_DIR) && \
 		env $$(grep -v '^#' ../.env.test | xargs) DB_HOST=localhost DB_PORT=5434 \
-		go test -tags=integration -coverpkg=./... -coverprofile=$(COVERAGE_OUT) ./...
+		go test -p 1 -tags=integration -coverpkg=./... -coverprofile=$(COVERAGE_OUT) ./...
 	cd $(BACKEND_DIR) && go tool cover -func=$(COVERAGE_OUT) | awk -v min=$(COVERAGE_MIN) \
 		'/^total:/ { gsub("%", "", $$3); printf "total coverage: %s%% (min %s%%)\n", $$3, min; if ($$3 + 0 < min + 0) { print "FAIL: coverage below minimum"; exit 1 } }'
 

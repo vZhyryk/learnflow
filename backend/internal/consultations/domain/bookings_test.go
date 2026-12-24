@@ -209,39 +209,6 @@ func TestCreateBookingRequestNormalizeAndBuild(t *testing.T) {
 	})
 }
 
-func TestUpdateBookingSlotRequestValidate(t *testing.T) {
-	Convey("Given an update booking slot request", t, func() {
-		valid := func() *consultationsdomain.UpdateBookingSlotRequest {
-			return &consultationsdomain.UpdateBookingSlotRequest{BookingID: bookingID1, SlotID: slotID1, ScheduledAt: time.Date(2031, 5, 1, 9, 0, 0, 0, time.UTC)}
-		}
-
-		Convey("When it is valid", func() {
-			So(valid().Validate(), ShouldBeNil)
-		})
-
-		Convey("When the booking ID is invalid", func() {
-			req := valid()
-			req.BookingID = "x"
-
-			So(req.Validate(), ShouldEqual, consultationsdomain.ErrInvalidBookingID)
-		})
-
-		Convey("When the slot ID is invalid", func() {
-			req := valid()
-			req.SlotID = "x"
-
-			So(req.Validate(), ShouldEqual, consultationsdomain.ErrInvalidSlotID)
-		})
-
-		Convey("When the scheduled time is not set", func() {
-			req := valid()
-			req.ScheduledAt = time.Time{}
-
-			So(req.Validate(), ShouldEqual, consultationsdomain.ErrInvalidScheduledAt)
-		})
-	})
-}
-
 func TestBookingActionRequestValidate(t *testing.T) {
 	Convey("Given a booking action request", t, func() {
 		Convey("When it is valid", func() {

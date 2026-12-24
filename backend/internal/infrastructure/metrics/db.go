@@ -14,6 +14,11 @@ func RegisterDBMetrics(reg prometheus.Registerer, pool *pgxpool.Pool) {
 		}, func() float64 { return float64(pool.Stat().TotalConns()) }),
 
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "db_max_connections",
+			Help: "Maximum size of the pool.",
+		}, func() float64 { return float64(pool.Stat().MaxConns()) }),
+
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "db_acquired_connections",
 			Help: "Number of connections currently acquired.",
 		}, func() float64 { return float64(pool.Stat().AcquiredConns()) }),

@@ -134,7 +134,8 @@ func TestRescheduleSwapConcurrency_Integration(t *testing.T) {
 		f := newCommittedFixture(t)
 		ctx := context.Background()
 
-		Convey("Two users swapping their slots never deadlock", func() {
+		// A swap is refused before any slot is locked (the target is booked); lock ordering is covered by the bulk update test below.
+		Convey("Two users cannot take each other's booked slot", func() {
 			for i := range raceIterations {
 				slotX, slotY := f.freeSlot(t, i, "09:00"), f.freeSlot(t, i, "10:00")
 				ownerA, bookingA := f.bookNew(t, slotX)
@@ -286,6 +287,43 @@ func TestBriefUpdateConcurrency_Integration(t *testing.T) {
 				So(goalType, ShouldEqual, "check_partner")
 				So(text, ShouldEqual, update.Context)
 				So(slotID, ShouldEqual, newSlot)
+			}
+		})
+	})
+}
+
+func TestRescheduleVsSlotUpdateConcurrency_Integration(t *testing.T) {
+	Convey("Given committed bookings and a real transactor", t, func() {
+		f := newCommittedFixture(t)
+		ctx := context.Background()
+
+		Convey("An admin blocking both slots while the booking moves between them never deadlocks", func() {
+			for i := range raceIterations {
+				oldSlot, newSlot := f.freeSlot(t, i, "09:00"), f.freeSlot(t, i, "10:00")
+				owner, bookingID := f.bookNew(t, oldSlot)
+
+				errs := runTogether(
+					func() error {
+						return f.svc.RescheduleBooking(ctx, consultationsdomain.RescheduleBookingRequest{BookingID: bookingID, UserID: owner, SlotID: newSlot})
+					},
+					func() error {
+						_, err := f.svc.UpdateSlots(ctx, consultationsdomain.UpdateSlotsRequest{AdminUserID: f.consultantID, Slots: []consultationsdomain.SlotStatusChange{
+							{SlotID: newSlot, Status: consultationsdomain.SlotStatusBlocked},
+							{SlotID: oldSlot, Status: consultationsdomain.SlotStatusBlocked},
+						}})
+						return err
+					},
+				)
+
+				assertNoDeadlock(errs)
+				So(errs[1], ShouldBeNil)
+				if errs[0] != nil {
+					So(errors.Is(errs[0], consultationsdomain.ErrSlotNotAvailable), ShouldBeTrue)
+					So(f.slotStatus(oldSlot), ShouldEqual, "booked")
+					So(f.slotStatus(newSlot), ShouldEqual, "blocked")
+				} else {
+					So(f.slotStatus(newSlot), ShouldEqual, "booked")
+				}
 			}
 		})
 	})

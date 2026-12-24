@@ -133,12 +133,15 @@ func TestHandleMessage(t *testing.T) {
 			So(idempotencyKey, ShouldBeEmpty)
 		})
 
-		Convey("No redis (broken SetNX)", func() {
+		Convey("An unreachable Redis fails the idempotency check and keeps the message to requeue", func() {
 			w := newTestEmailWorker()
+			w.redisClient = testutil.UnreachableRedis()
+			defer func() { So(w.redisClient.Close(), ShouldBeNil) }()
 
-			So(func() {
-				_, _, _ = w.handleMessage(context.Background(), `{"value": "value"}`) //nolint:errcheck // panics before returning; asserted via ShouldPanic
-			}, ShouldPanic)
+			result, _, err := w.handleMessage(context.Background(), `{"value": "value"}`)
+
+			So(err, ShouldNotBeNil)
+			So(result, ShouldBeNil)
 		})
 	})
 }

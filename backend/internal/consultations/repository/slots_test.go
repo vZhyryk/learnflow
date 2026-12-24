@@ -54,6 +54,7 @@ func fakeUserScan(u *consultationsdomain.User) func(dest ...any) error {
 		}
 		*testutil.CastStr(dest[5], 5) = u.Email
 		*testutil.CastBool(dest[6], 6) = u.Active
+		*testutil.CastBool(dest[7], 7) = u.Admin
 
 		return nil
 	}
@@ -67,7 +68,7 @@ func TestGetAvailableSlots(t *testing.T) {
 	testutil.TestCountListMethod(t, "GetAvailableSlots",
 		func(runner *testutil.MockQueryRunner) func(context.Context, pagination.Params) ([]*consultationsdomain.PublicSlot, int, error) {
 			return func(ctx context.Context, _ pagination.Params) ([]*consultationsdomain.PublicSlot, int, error) {
-				return newTestRepo(runner).GetAvailableSlots(ctx, rangeFrom, rangeTo, nil)
+				return newTestRepo(runner).GetAvailableSlots(ctx, rangeFrom, rangeTo, rangeFrom, nil)
 			}
 		}, fakePublicSlot, fakePublicSlotScan)
 }
@@ -88,22 +89,22 @@ func TestGetAvailableSlotsQueryArgs(t *testing.T) {
 		})
 
 		Convey("When no consultant is given, the range and a nil consultant are passed and only available slots are queried", func() {
-			got, total, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, nil)
+			got, total, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, rangeFrom, nil)
 
 			So(err, ShouldBeNil)
 			So(total, ShouldEqual, 2)
 			So(got, ShouldResemble, []*consultationsdomain.PublicSlot{fakePublicSlot(1), fakePublicSlot(2)})
-			So(gotArgs, ShouldResemble, []any{rangeFrom, rangeTo, (*string)(nil)})
+			So(gotArgs, ShouldResemble, []any{rangeFrom, rangeTo, (*string)(nil), rangeFrom})
 			So(gotQuery, ShouldContainSubstring, "status = 'available'")
 		})
 
 		Convey("When a consultant is given, it is passed as the third arg", func() {
 			consultantID := "consultant-1"
 
-			_, _, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, &consultantID)
+			_, _, err := repo.GetAvailableSlots(context.Background(), rangeFrom, rangeTo, rangeFrom, &consultantID)
 
 			So(err, ShouldBeNil)
-			So(gotArgs, ShouldResemble, []any{rangeFrom, rangeTo, &consultantID})
+			So(gotArgs, ShouldResemble, []any{rangeFrom, rangeTo, &consultantID, rangeFrom})
 		})
 	})
 }

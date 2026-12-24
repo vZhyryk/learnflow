@@ -50,13 +50,14 @@ type SessionRepository interface {
 
 // TokenRepository defines persistence operations for single-use auth tokens.
 type TokenRepository interface {
-	DeleteExpiredTokens(ctx context.Context) (int, error)
 	CreateEmailVerificationToken(ctx context.Context, token *EmailVerificationToken) (*EmailVerificationToken, error)
 	GetEmailVerificationToken(ctx context.Context, tokenHash string) (*EmailVerificationToken, error)
 	MarkEmailVerificationTokenUsed(ctx context.Context, tokenHash string) error
 	CreatePasswordResetToken(ctx context.Context, token *PasswordResetToken) (*PasswordResetToken, error)
 	GetPasswordResetToken(ctx context.Context, tokenHash string) (*PasswordResetToken, error)
 	MarkPasswordResetTokenUsed(ctx context.Context, tokenHash string) error
+	InvalidatePasswordResetTokens(ctx context.Context, userID string) error
+	HasRecentEmailChangeToken(ctx context.Context, userID string, within time.Duration) (bool, error)
 	CreateEmailChangeToken(ctx context.Context, token *EmailChangeToken) (*EmailChangeToken, error)
 	GetEmailChangeToken(ctx context.Context, tokenHash string) (*EmailChangeToken, error)
 	MarkEmailChangeTokenUsed(ctx context.Context, tokenHash string) error

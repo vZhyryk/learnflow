@@ -27,8 +27,7 @@ The platform sells courses and consultations. It needs to support international 
 
 ```
 payments.payment_method = 'card'          → Stripe
-payments.payment_method = 'blik'          → Przelewy24
-payments.payment_method = 'bank_transfer' → Przelewy24
+payments.payment_method = 'bank_transfer' → Przelewy24 (BLIK needs a new CHECK value when payments are built)
 ```
 
 The backend implements a `PaymentProvider` interface:

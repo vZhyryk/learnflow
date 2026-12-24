@@ -17,6 +17,8 @@ type Service struct {
 	transactor      admindomain.Transactor
 	outbox          *events.OutboxWriter
 	blocklist       admindomain.UserBlockList
+	bookings        admindomain.BookingCanceller
+	progress        admindomain.CourseProgressSyncer
 	operations      map[admindomain.UserAdminOperation]userOperation
 }
 
@@ -35,6 +37,8 @@ type Utils struct {
 	Transactor admindomain.Transactor
 	Outbox     *events.OutboxWriter
 	Blocklist  admindomain.UserBlockList
+	Bookings   admindomain.BookingCanceller
+	Progress   admindomain.CourseProgressSyncer
 }
 
 var _ admindomain.Service = (*Service)(nil)
@@ -54,6 +58,8 @@ func New(
 		transactor:      utils.Transactor,
 		outbox:          utils.Outbox,
 		blocklist:       utils.Blocklist,
+		bookings:        utils.Bookings,
+		progress:        utils.Progress,
 	}
 	s.operations = map[admindomain.UserAdminOperation]userOperation{
 		admindomain.RevokeUserRole: {s.userRepo.RevokeUserRole, auditdomain.ActionRevokeSubadmin},

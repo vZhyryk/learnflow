@@ -2,8 +2,8 @@ package activityrepository
 
 const (
 	insertActivitySQL = `
-		INSERT INTO activity_log (user_id, event_type, resource_type, resource_id, metadata_json)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO activity_log (user_id, event_type, resource_type, resource_id, metadata_json, created_at)
+		VALUES ($1, $2, $3, $4, $5, clock_timestamp())
 	`
 
 	getUserActivitySQL = `

@@ -9,6 +9,7 @@ import (
 
 	"learnflow_backend/internal/access"
 	activityrepository "learnflow_backend/internal/activity/repository"
+	contentrepository "learnflow_backend/internal/content/repository"
 	"learnflow_backend/internal/infrastructure/db"
 	progressdomain "learnflow_backend/internal/progress/domain"
 	progressrepository "learnflow_backend/internal/progress/repository"
@@ -34,7 +35,7 @@ func newCommittedFixture(t *testing.T, itemCount int) *committedFixture {
 	pool := testutil.NewTestPool(t)
 	f := &committedFixture{
 		pool:     pool,
-		svc:      New(progressrepository.NewRepository(pool), access.New(pool), activityrepository.NewRepository(pool), db.NewTransactor(pool)),
+		svc:      New(progressrepository.NewRepository(pool), contentrepository.NewRepository(pool), access.New(pool), activityrepository.NewRepository(pool), db.NewTransactor(pool)),
 		userID:   testutil.InsertTestUser(t, pool, testutil.RandomTestEmail(t, "progress-user")),
 		courseID: testutil.InsertTestCourse(t, pool),
 	}
@@ -144,9 +145,33 @@ func TestCompleteContent_Integration(t *testing.T) {
 			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM user_content_progress WHERE user_id = $1`, stranger), ShouldEqual, 0)
 		})
 
+		Convey("The percent follows the course as it is now, without another completion", func() {
+			_, err := f.svc.CompleteContent(ctx, f.userID, f.items[0])
+			So(err, ShouldBeNil)
+			slug := ""
+			So(f.pool.QueryRow(ctx, `SELECT slug FROM courses WHERE id = $1`, f.courseID).Scan(&slug), ShouldBeNil)
+			_, err = f.pool.Exec(ctx, `DELETE FROM user_course_progress WHERE user_id = $1`, f.userID)
+			So(err, ShouldBeNil)
+
+			course, err := f.svc.GetMyCourse(ctx, f.userID, slug)
+			So(err, ShouldBeNil)
+			So(course.ProgressPercent, ShouldEqual, 50)
+			So(course.Status, ShouldEqual, progressdomain.StatusInProgress)
+
+			_, err = f.pool.Exec(ctx, `UPDATE content_items SET status = 'archived' WHERE id = $1`, f.items[1])
+			So(err, ShouldBeNil)
+			course, err = f.svc.GetMyCourse(ctx, f.userID, slug)
+			So(err, ShouldBeNil)
+			So(course.ProgressPercent, ShouldEqual, 100)
+			So(course.Status, ShouldEqual, progressdomain.StatusCompleted)
+		})
+
 		Convey("A draft item is not found", func() {
 			draft := testutil.InsertTestContentItem(t, f.pool)
-			testutil.CleanupExec(t, f.pool, `DELETE FROM content_items WHERE id = $1`, draft)
+			var author string
+			So(f.pool.QueryRow(ctx, `SELECT created_by_user_id FROM content_items WHERE id = $1`, draft).Scan(&author), ShouldBeNil)
+			testutil.CleanupExec(t, f.pool, `DELETE FROM users WHERE id = $1`, author)
+			testutil.CleanupExec(t, f.pool, `DELETE FROM content_items WHERE id = $1`, draft) // cleanups run last-in first-out
 
 			_, err := f.svc.CompleteContent(ctx, f.userID, draft)
 
@@ -190,3 +215,38 @@ func TestCompleteContentConcurrently_Integration(t *testing.T) {
 }
 
 func testPage() pagination.Params { return pagination.NewParams(1, 20) }
+
+func TestSyncCourseCompletion_Integration(t *testing.T) {
+	Convey("Given a user who finished every item before the course was granted", t, func() {
+		f := newCommittedFixture(t, 2)
+		ctx := context.Background()
+		for _, item := range f.items {
+			_, err := f.pool.Exec(ctx, `INSERT INTO user_content_progress (user_id, content_item_id, status, progress_percent, started_at, completed_at)
+				VALUES ($1, $2, 'completed', 100, now(), now())`, f.userID, item)
+			So(err, ShouldBeNil)
+		}
+		sync := func() error {
+			return f.svc.transactor.InTransaction(ctx, func(ctx context.Context) error {
+				return f.svc.SyncCourseCompletion(ctx, f.userID, f.courseID)
+			})
+		}
+
+		Convey("A course that is not fully done gets no progress row and no event", func() {
+			_, err := f.pool.Exec(ctx, `DELETE FROM user_content_progress WHERE user_id = $1 AND content_item_id = $2`, f.userID, f.items[1])
+			So(err, ShouldBeNil)
+
+			So(sync(), ShouldBeNil)
+
+			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM user_course_progress WHERE user_id = $1`, f.userID), ShouldEqual, 0)
+			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM activity_log WHERE user_id = $1`, f.userID), ShouldEqual, 0)
+		})
+
+		Convey("The completion is recorded once, however often it is checked", func() {
+			So(sync(), ShouldBeNil)
+			So(sync(), ShouldBeNil)
+
+			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM activity_log WHERE user_id = $1 AND resource_type = 'course' AND event_type = 'complete'`, f.userID), ShouldEqual, 1)
+			So(testutil.CountRows(t, f.pool, `SELECT COUNT(*) FROM user_course_progress WHERE user_id = $1 AND status = 'completed'`, f.userID), ShouldEqual, 1)
+		})
+	})
+}

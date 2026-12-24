@@ -10,17 +10,19 @@ import (
 )
 
 type mockRepo struct {
-	contentExists      func(ctx context.Context, contentID string) (bool, error)
-	lockUserProgress   func(ctx context.Context, userID string) error
-	completeContent    func(ctx context.Context, userID, contentID string) (progressdomain.CompletedContent, error)
-	recalculateCourses func(ctx context.Context, userID, contentID string) ([]progressdomain.CourseChange, error)
-	listUserCourses    func(ctx context.Context, userID string, params pagination.Params) ([]*progressdomain.CourseProgress, int, error)
-	getUserCourse      func(ctx context.Context, userID, slug string) (*progressdomain.CourseDetail, error)
-	getCourseItems     func(ctx context.Context, userID string, courseIDs []string) (map[string][]progressdomain.ItemProgress, error)
-	userExists         func(ctx context.Context, userID string) (bool, error)
+	recalculateCourseByID       func(ctx context.Context, userID, courseID string) ([]progressdomain.CourseChange, error)
+	contentExists               func(ctx context.Context, contentID string) (bool, error)
+	lockUserProgress            func(ctx context.Context, userID string) error
+	completeContent             func(ctx context.Context, userID, contentID string) (progressdomain.CompletedContent, error)
+	recalculateCoursesByContent func(ctx context.Context, userID, contentID string) ([]progressdomain.CourseChange, error)
+	listUserCourses             func(ctx context.Context, userID string, params pagination.Params) ([]*progressdomain.CourseProgress, int, error)
+	getUserCourse               func(ctx context.Context, userID, slug string) (*progressdomain.CourseDetail, error)
+	getCourseItems              func(ctx context.Context, userID string, courseIDs []string) (map[string][]progressdomain.ItemProgress, error)
+	userExists                  func(ctx context.Context, userID string) (bool, error)
 }
 
-func (m *mockRepo) ContentExists(ctx context.Context, contentID string) (bool, error) {
+// CheckIfContentItemExistsActiveByID lets mockRepo stand in for the content checker too.
+func (m *mockRepo) CheckIfContentItemExistsActiveByID(ctx context.Context, contentID string) (bool, error) {
 	if m.contentExists == nil {
 		panic("mockRepo.contentExists not set")
 	}
@@ -44,12 +46,20 @@ func (m *mockRepo) CompleteContent(ctx context.Context, userID, contentID string
 	return m.completeContent(ctx, userID, contentID)
 }
 
-func (m *mockRepo) RecalculateCourses(ctx context.Context, userID, contentID string) ([]progressdomain.CourseChange, error) {
-	if m.recalculateCourses == nil {
-		panic("mockRepo.recalculateCourses not set")
+func (m *mockRepo) RecalculateCoursesByContent(ctx context.Context, userID, contentID string) ([]progressdomain.CourseChange, error) {
+	if m.recalculateCoursesByContent == nil {
+		panic("mockRepo.recalculateCoursesByContent not set")
 	}
 
-	return m.recalculateCourses(ctx, userID, contentID)
+	return m.recalculateCoursesByContent(ctx, userID, contentID)
+}
+
+func (m *mockRepo) RecalculateCourseByID(ctx context.Context, userID, courseID string) ([]progressdomain.CourseChange, error) {
+	if m.recalculateCourseByID == nil {
+		panic("mockRepo.recalculateCourseByID not set")
+	}
+
+	return m.recalculateCourseByID(ctx, userID, courseID)
 }
 
 func (m *mockRepo) ListUserCourses(ctx context.Context, userID string, params pagination.Params) ([]*progressdomain.CourseProgress, int, error) {
@@ -123,7 +133,7 @@ func allowedRepo(done progressdomain.CompletedContent, changes []progressdomain.
 		completeContent: func(context.Context, string, string) (progressdomain.CompletedContent, error) {
 			return done, nil
 		},
-		recalculateCourses: func(context.Context, string, string) ([]progressdomain.CourseChange, error) {
+		recalculateCoursesByContent: func(context.Context, string, string) ([]progressdomain.CourseChange, error) {
 			return changes, nil
 		},
 	}
@@ -134,5 +144,5 @@ func grantAccess() *mockAccess {
 }
 
 func newTestService(repo *mockRepo, access *mockAccess, activity *mockActivity) *Service {
-	return New(repo, access, activity, testutil.NoopTransactor{})
+	return New(repo, repo, access, activity, testutil.NoopTransactor{})
 }

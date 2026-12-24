@@ -166,6 +166,10 @@ func TestBusinessCollector_Integration(t *testing.T) {
 
 		Convey("A new user raises the user counts and the registered-today number by one", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				// A fixed snapshot: parallel tests add and delete users in the same table.
+				_, err := tx.Exec(ctx, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+				So(err, ShouldBeNil)
+
 				newest := func() (total, today float64) {
 					reg := prometheus.NewRegistry()
 					NewBusinessCollector(reg, tx, nil)

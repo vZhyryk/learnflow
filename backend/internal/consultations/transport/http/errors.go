@@ -39,14 +39,15 @@ func (h *Handler) handleErrorResponse(w http.ResponseWriter, r *http.Request, er
 	case errors.Is(err, consultationsdomain.ErrRescheduleTooLate),
 		errors.Is(err, consultationsdomain.ErrCancelTooLate),
 		errors.Is(err, consultationsdomain.ErrBookingNotReschedulable):
-		h.handleErrorRespond(r, "booking_not_reschedulable", func() error {
+		h.handleErrorRespond(r, tooLateLabel(err), func() error {
 			return helpers.ErrorResponse(w, http.StatusConflict, helpers.RootError(err).Error())
 		})
 
 	case errors.Is(err, consultationsdomain.ErrCanceledBooking),
 		errors.Is(err, consultationsdomain.ErrBookingNotEditable),
 		errors.Is(err, consultationsdomain.ErrBookingInvalidState),
-		errors.Is(err, consultationsdomain.ErrBriefIsUsed):
+		errors.Is(err, consultationsdomain.ErrBriefIsUsed),
+		errors.Is(err, consultationsdomain.ErrTooManyBookings):
 		h.handleErrorRespond(r, "booking_conflict", func() error {
 			return helpers.ErrorResponse(w, http.StatusConflict, helpers.RootError(err).Error())
 		})
@@ -99,4 +100,13 @@ func (h *Handler) handleBadRequest(w http.ResponseWriter, r *http.Request, err e
 // by this point the handler has nothing left to do about it.
 func (h *Handler) handleErrorRespond(r *http.Request, caseName string, fn func() error) {
 	helpers.LogRespondError(h.jsonLogger, r, caseName, nil, fn)
+}
+
+// tooLateLabel names a refused cancellation apart from a refused reschedule in the logs.
+func tooLateLabel(err error) string {
+	if errors.Is(err, consultationsdomain.ErrCancelTooLate) {
+		return "booking_cancel_too_late"
+	}
+
+	return "booking_not_reschedulable"
 }

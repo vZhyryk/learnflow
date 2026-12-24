@@ -77,9 +77,20 @@ func TestCompleteContent(t *testing.T) {
 		svc := newTestService(repo, grantAccess(), activity)
 
 		Convey("The first completion returns the courses and logs the item and the course that just finished", func() {
+			var written []string
+			repo.completeContent = func(_ context.Context, user, content string) (progressdomain.CompletedContent, error) {
+				written = append(written, user+":"+content)
+				return progressdomain.CompletedContent{CompletedAt: completedAt}, nil
+			}
+			repo.recalculateCoursesByContent = func(_ context.Context, user, content string) ([]progressdomain.CourseChange, error) {
+				written = append(written, user+":"+content)
+				return changes, nil
+			}
+
 			result, err := svc.CompleteContent(context.Background(), userID, contentID)
 
 			So(err, ShouldBeNil)
+			So(written, ShouldResemble, []string{userID + ":" + contentID, userID + ":" + contentID})
 			So(result.ContentItemID, ShouldEqual, contentID)
 			So(result.Status, ShouldEqual, progressdomain.StatusCompleted)
 			So(result.CompletedAt, ShouldEqual, completedAt)
@@ -94,7 +105,7 @@ func TestCompleteContent(t *testing.T) {
 			repo.completeContent = func(context.Context, string, string) (progressdomain.CompletedContent, error) {
 				return progressdomain.CompletedContent{CompletedAt: completedAt, AlreadyCompleted: true}, nil
 			}
-			repo.recalculateCourses = func(context.Context, string, string) ([]progressdomain.CourseChange, error) {
+			repo.recalculateCoursesByContent = func(context.Context, string, string) ([]progressdomain.CourseChange, error) {
 				return []progressdomain.CourseChange{{CourseID: courseID, ProgressPercent: 50, Status: progressdomain.StatusInProgress}}, nil
 			}
 
@@ -106,7 +117,7 @@ func TestCompleteContent(t *testing.T) {
 		})
 
 		Convey("An item outside every accessible course returns an empty list, not null", func() {
-			repo.recalculateCourses = func(context.Context, string, string) ([]progressdomain.CourseChange, error) { return nil, nil }
+			repo.recalculateCoursesByContent = func(context.Context, string, string) ([]progressdomain.CourseChange, error) { return nil, nil }
 
 			result, err := svc.CompleteContent(context.Background(), userID, contentID)
 
@@ -146,7 +157,7 @@ func TestCompleteContentFailures(t *testing.T) {
 		})
 
 		Convey("A failing recalculation is wrapped", func() {
-			repo.recalculateCourses = func(context.Context, string, string) ([]progressdomain.CourseChange, error) {
+			repo.recalculateCoursesByContent = func(context.Context, string, string) ([]progressdomain.CourseChange, error) {
 				return nil, testutil.ErrDBUnexpected
 			}
 

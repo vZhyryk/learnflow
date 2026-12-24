@@ -10,4 +10,4 @@ ALTER TABLE consultation_slots
 
 ALTER TABLE admin_actions
     DROP CONSTRAINT admin_actions_target_type_check,
-    ADD CONSTRAINT admin_actions_target_type_check CHECK (target_type IN ('user', 'booking', 'course', 'failed_job', 'payment', 'support_chat', 'review', 'announcement', 'article', 'gift_coupon')) NOT VALID;
+    ADD CONSTRAINT admin_actions_target_type_check CHECK (target_type IN ('user', 'booking', 'course', 'failed_job', 'payment', 'support_chat', 'review', 'announcement', 'article', 'gift_coupon', 'content_item', 'expense')) NOT VALID;

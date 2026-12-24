@@ -36,6 +36,7 @@ const (
       	attempt_count = attempt_count + 1,
       	available_at  = NOW() + make_interval(secs => power(2, attempt_count)),
       	last_error    = $2,
+      	payload_json  = CASE WHEN attempt_count + 1 >= $3 THEN payload_json - 'raw_token' ELSE payload_json END,
       	updated_at    = NOW()
     	WHERE id = $1
 	`

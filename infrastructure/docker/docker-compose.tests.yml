@@ -40,7 +40,8 @@ services:
         networks:
             - sonar_network
 
-    redis:
+    # Service names differ from the dev stack: both files share the compose project.
+    redis_test:
         image: redis:7-alpine
         container_name: learnflow_redis_test
         ports:
@@ -56,7 +57,7 @@ services:
         networks:
             - sonar_network
 
-    migrate:
+    migrate_test:
         build:
             context: ../../backend
             dockerfile: Dockerfile.dev

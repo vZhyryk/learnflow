@@ -4,10 +4,12 @@ package progressrepository
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	progressdomain "learnflow_backend/internal/progress/domain"
+	apperrors "learnflow_backend/internal/shared/errors"
 	"learnflow_backend/internal/shared/pagination"
 	"learnflow_backend/internal/shared/repository"
 	"learnflow_backend/internal/shared/testutil"
@@ -54,7 +56,7 @@ func newCourseFixture(ctx context.Context, t *testing.T, tx pgx.Tx) courseFixtur
 func complete(ctx context.Context, repo *Repository, userID, contentID string) (progressdomain.CompletedContent, []progressdomain.CourseChange) {
 	done, err := repo.CompleteContent(ctx, userID, contentID)
 	So(err, ShouldBeNil)
-	changes, err := repo.RecalculateCourses(ctx, userID, contentID)
+	changes, err := repo.RecalculateCoursesByContent(ctx, userID, contentID)
 	So(err, ShouldBeNil)
 
 	return done, changes
@@ -195,22 +197,9 @@ func TestRecalculateScope_Integration(t *testing.T) {
 func TestExistence_Integration(t *testing.T) {
 	pool := testutil.NewTestPool(t)
 
-	Convey("Given content items and users in several states", t, func() {
+	Convey("Given users in several states", t, func() {
 		testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 			repo := newIntegrationRepo(tx)
-			published := insertPublishedItem(ctx, t, tx)
-			draft := testutil.InsertTestContentItem(t, tx)
-			deleted := insertPublishedItem(ctx, t, tx)
-			_, err := tx.Exec(ctx, `UPDATE content_items SET deleted_at = now(), deleted_by_user_id = created_by_user_id WHERE id = $1`, deleted)
-			So(err, ShouldBeNil)
-
-			Convey("Only a published, not deleted item exists for completion", func() {
-				for id, want := range map[string]bool{published: true, draft: false, deleted: false} {
-					got, err := repo.ContentExists(ctx, id)
-					So(err, ShouldBeNil)
-					So(got, ShouldEqual, want)
-				}
-			})
 
 			Convey("A user exists until deleted", func() {
 				live, gone := testutil.InsertRandomTestUser(t, tx), testutil.InsertRandomTestUser(t, tx)
@@ -288,7 +277,7 @@ func TestReadModel_Integration(t *testing.T) {
 
 				_, err := repo.GetUserCourse(ctx, f.userID, slug)
 
-				So(err, ShouldNotBeNil)
+				So(errors.Is(err, apperrors.ErrNotFound), ShouldBeTrue)
 			})
 
 			Convey("GetCourseItems returns the items of several courses at once", func() {

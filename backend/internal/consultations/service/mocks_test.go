@@ -13,7 +13,7 @@ import (
 )
 
 type mockSlotRepo struct {
-	getAvailableSlots      func(ctx context.Context, from, to time.Time, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error)
+	getAvailableSlots      func(ctx context.Context, from, to, notBefore time.Time, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error)
 	getAllSlots            func(ctx context.Context, from, to time.Time, consultantID *string) ([]*consultationsdomain.Slot, int, error)
 	updateSlotsStatus      func(ctx context.Context, ids []string, status consultationsdomain.SlotStatus, updatedBy string) error
 	getSlotsByIDsForUpdate func(ctx context.Context, ids []string) ([]*consultationsdomain.Slot, error)
@@ -25,12 +25,12 @@ type mockSlotRepo struct {
 	getUserByID            func(ctx context.Context, id string) (*consultationsdomain.User, error)
 }
 
-func (m *mockSlotRepo) GetAvailableSlots(ctx context.Context, from, to time.Time, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error) {
+func (m *mockSlotRepo) GetAvailableSlots(ctx context.Context, from, to, notBefore time.Time, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error) {
 	if m.getAvailableSlots == nil {
 		panic("mockSlotRepo.GetAvailableSlots: not set")
 	}
 
-	return m.getAvailableSlots(ctx, from, to, consultantID)
+	return m.getAvailableSlots(ctx, from, to, notBefore, consultantID)
 }
 
 func (m *mockSlotRepo) GetAllSlots(ctx context.Context, from, to time.Time, consultantID *string) ([]*consultationsdomain.Slot, int, error) {
@@ -51,7 +51,7 @@ func (m *mockSlotRepo) UpdateSlotsStatus(ctx context.Context, ids []string, stat
 
 func (m *mockSlotRepo) GetSlotsByIDsForUpdate(ctx context.Context, ids []string) ([]*consultationsdomain.Slot, error) {
 	if m.getSlotsByIDsForUpdate == nil {
-		panic("mockSlotRepo.GetSlotsByIDsForUpdate: not set")
+		return nil, nil // unset: a reschedule only locks with it, the rows are not used
 	}
 
 	return m.getSlotsByIDsForUpdate(ctx, ids)
@@ -186,21 +186,25 @@ func (m *mockBriefRepo) GetBriefByID(ctx context.Context, briefID string) (*cons
 }
 
 type mockBookingRepo struct {
-	createBooking         func(ctx context.Context, booking *consultationsdomain.Booking) (*consultationsdomain.Booking, error)
-	updateBookingSlot     func(ctx context.Context, id, slotID string, scheduledAt time.Time) error
-	confirmBooking        func(ctx context.Context, id, handledBy string) error
-	cancelBookingByUser   func(ctx context.Context, id, userID string) error
-	cancelBookingByAdmin  func(ctx context.Context, id, adminID string) error
-	completeBooking       func(ctx context.Context, id, handledBy string) error
-	setNoShowBooking      func(ctx context.Context, id, handledBy string) error
-	getUserBookings       func(ctx context.Context, userID string, params pagination.Params) ([]*consultationsdomain.UserBooking, int, error)
-	getAdminBookings      func(ctx context.Context, filters consultationsdomain.GetAdminBookingFilters, params pagination.Params) ([]*consultationsdomain.AdminBooking, int, error)
-	addNotesToBooking     func(ctx context.Context, notes, id string) error
-	getBookingByIDByUser  func(ctx context.Context, id, userID string) (*consultationsdomain.Booking, error)
-	getBookingByIDByAdmin func(ctx context.Context, id, adminID string) (*consultationsdomain.Booking, error)
-	getBookingByBriefID   func(ctx context.Context, briefID string) (*consultationsdomain.Booking, error)
-	replaceReminders      func(ctx context.Context, bookingID, clientID, consultantID string, plans []consultationsdomain.ReminderPlan) error
-	cancelReminders       func(ctx context.Context, bookingID string) error
+	cancelBooking             func(ctx context.Context, id string) error
+	getUpcomingBookingsOfUser func(ctx context.Context, userID string) ([]*consultationsdomain.Booking, error)
+	getUnconfirmedBookings    func(ctx context.Context, olderThan time.Time) ([]*consultationsdomain.Booking, error)
+	lockAndCountUpcoming      func(ctx context.Context, userID string) (int, error)
+	createBooking             func(ctx context.Context, booking *consultationsdomain.Booking) (*consultationsdomain.Booking, error)
+	updateBookingSlot         func(ctx context.Context, id, slotID string, scheduledAt time.Time) error
+	confirmBooking            func(ctx context.Context, id, handledBy string) error
+	cancelBookingByUser       func(ctx context.Context, id, userID string) error
+	cancelBookingByAdmin      func(ctx context.Context, id, adminID string) error
+	completeBooking           func(ctx context.Context, id, handledBy string) error
+	setNoShowBooking          func(ctx context.Context, id, handledBy string) error
+	getUserBookings           func(ctx context.Context, userID string, params pagination.Params) ([]*consultationsdomain.UserBooking, int, error)
+	getAdminBookings          func(ctx context.Context, filters consultationsdomain.GetAdminBookingFilters, params pagination.Params) ([]*consultationsdomain.AdminBooking, int, error)
+	addNotesToBooking         func(ctx context.Context, notes, id string) error
+	getBookingByIDByUser      func(ctx context.Context, id, userID string) (*consultationsdomain.Booking, error)
+	getBookingByIDByAdmin     func(ctx context.Context, id, adminID string) (*consultationsdomain.Booking, error)
+	getBookingByBriefID       func(ctx context.Context, briefID string) (*consultationsdomain.Booking, error)
+	replaceReminders          func(ctx context.Context, bookingID, clientID, consultantID string, plans []consultationsdomain.ReminderPlan) error
+	cancelReminders           func(ctx context.Context, bookingID string) error
 }
 
 func (m *mockBookingRepo) CreateBooking(ctx context.Context, booking *consultationsdomain.Booking) (*consultationsdomain.Booking, error) {
@@ -209,6 +213,14 @@ func (m *mockBookingRepo) CreateBooking(ctx context.Context, booking *consultati
 	}
 
 	return m.createBooking(ctx, booking)
+}
+
+func (m *mockBookingRepo) LockAndCountUpcomingBookings(ctx context.Context, userID string) (int, error) {
+	if m.lockAndCountUpcoming == nil {
+		panic("mockBookingRepo.LockAndCountUpcomingBookings: not set")
+	}
+
+	return m.lockAndCountUpcoming(ctx, userID)
 }
 
 func (m *mockBookingRepo) UpdateBookingSlot(ctx context.Context, id, slotID string, scheduledAt time.Time) error {
@@ -369,6 +381,30 @@ func (m *mockBookingRepo) ReplaceReminders(ctx context.Context, bookingID, clien
 	}
 
 	return m.replaceReminders(ctx, bookingID, clientID, consultantID, plans)
+}
+
+func (m *mockBookingRepo) CancelBooking(ctx context.Context, id string) error {
+	if m.cancelBooking == nil {
+		panic("mockBookingRepo.CancelBooking: not set")
+	}
+
+	return m.cancelBooking(ctx, id)
+}
+
+func (m *mockBookingRepo) GetUpcomingBookingsOfUser(ctx context.Context, userID string) ([]*consultationsdomain.Booking, error) {
+	if m.getUpcomingBookingsOfUser == nil {
+		panic("mockBookingRepo.GetUpcomingBookingsOfUser: not set")
+	}
+
+	return m.getUpcomingBookingsOfUser(ctx, userID)
+}
+
+func (m *mockBookingRepo) GetUnconfirmedBookings(ctx context.Context, olderThan time.Time) ([]*consultationsdomain.Booking, error) {
+	if m.getUnconfirmedBookings == nil {
+		panic("mockBookingRepo.GetUnconfirmedBookings: not set")
+	}
+
+	return m.getUnconfirmedBookings(ctx, olderThan)
 }
 
 func (m *mockBookingRepo) CancelReminders(ctx context.Context, bookingID string) error {

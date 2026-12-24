@@ -27,9 +27,19 @@ type Mailer interface {
 }
 
 const (
+	// A job that failed again after the DLQ retry inherits that row's attempts, so dlqMaxAttempts is reachable.
+	// A row at the ceiling is never retried, so it is stored already resolved.
 	queryInsertDLQ = `
-    	INSERT INTO failed_jobs (event_type, queue_name, payload_json, error_message, attempt_count)
-    	VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO failed_jobs (event_type, queue_name, payload_json, error_message, attempt_count, resolved_at, resolution_note)
+		SELECT $1, $2, $3::jsonb, $4, n,
+			CASE WHEN n >= 6 THEN now() END,
+			CASE WHEN n >= 6 THEN 'max_retries_exceeded' END
+		FROM (
+			SELECT CASE WHEN count(*) = 0 THEN $5::int ELSE LEAST(6, max(attempt_count) + GREATEST($5::int, 1)) END AS n
+			FROM failed_jobs
+			WHERE event_type = $1 AND resolution_note = 'retried_successfully' AND resolved_at > now() - interval '1 day'
+				AND payload_json = $3::jsonb - 'raw_token'
+		) AS previous
 	`
 )
 

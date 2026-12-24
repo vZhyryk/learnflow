@@ -83,8 +83,13 @@ func execFixture(t *testing.T, q db.QueryRunner, name, sql string, args ...any) 
 
 // InsertTestConsultationSlot stores a consultation slot of 120 minutes and returns its id; the caller owns the
 // uniqueness of (consultantID, date, startTime). Use dates far in the future so other tests cannot collide.
+// The consultant is made an admin, as only an admin conducts consultations.
 func InsertTestConsultationSlot(t *testing.T, q db.QueryRunner, consultantID, date, startTime, status string) string {
 	t.Helper()
+
+	if _, err := q.Exec(context.Background(), `UPDATE users SET role = 'admin' WHERE id = $1`, consultantID); err != nil {
+		t.Fatalf("testutil.InsertTestConsultationSlot: consultant role: %v", err)
+	}
 
 	var id string
 	err := q.QueryRow(context.Background(),

@@ -5,7 +5,7 @@ services:
             dockerfile: Dockerfile.dev
         container_name: learnflow_api_dev
         ports:
-            - "${PORT:-8080}:8080"
+            - "127.0.0.1:${PORT:-8080}:8080"
         env_file:
             - ../../.env
         environment:
@@ -110,9 +110,7 @@ services:
             dockerfile: Dockerfile.dev
         container_name: learnflow_frontend_dev
         ports:
-            - "${FRONTEND_PORT:-3000}:3000"
-        env_file:
-            - ../../.env
+            - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
         environment:
             ENVIRONMENT: ${ENVIRONMENT:-dev}
             NUXT_PUBLIC_API_BASE_URL: ${NUXT_PUBLIC_API_BASE_URL:-http://localhost:8080}

@@ -156,10 +156,10 @@ func TestListMyCoursesRoute(t *testing.T) {
 
 func TestGetMyCourseRoute(t *testing.T) {
 	Convey("GET "+myCoursePath, t, func() {
-		var gotSlug string
+		var gotUser, gotSlug string
 		var svcErr error
-		svc := &mockService{getMyCourse: func(_ context.Context, _, slug string) (*progressdomain.CourseDetail, error) {
-			gotSlug = slug
+		svc := &mockService{getMyCourse: func(_ context.Context, userID, slug string) (*progressdomain.CourseDetail, error) {
+			gotUser, gotSlug = userID, slug
 			if svcErr != nil {
 				return nil, svcErr
 			}
@@ -173,6 +173,7 @@ func TestGetMyCourseRoute(t *testing.T) {
 		Convey("The course comes flat with its items, for the slug in the path", func() {
 			w := testutil.ServeHTTP(f.Mux, withUser(f.NewReq("", nil)))
 
+			So(gotUser, ShouldEqual, testUserID)
 			So(w.Code, ShouldEqual, http.StatusOK)
 			result, ok := testutil.DecodeBody(t, w.Body.Bytes())["result"].(map[string]any)
 			So(ok, ShouldBeTrue)

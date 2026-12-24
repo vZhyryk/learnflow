@@ -14,6 +14,7 @@ import (
 // Service implements progressdomain.Service.
 type Service struct {
 	repo       progressdomain.Repository
+	content    progressdomain.ContentChecker
 	access     progressdomain.AccessChecker
 	activity   progressdomain.ActivityRecorder
 	transactor progressdomain.Transactor
@@ -22,14 +23,14 @@ type Service struct {
 var _ progressdomain.Service = (*Service)(nil)
 
 // New returns a new Service wired to the given repository, access checker, activity log and transactor.
-func New(repo progressdomain.Repository, access progressdomain.AccessChecker, activity progressdomain.ActivityRecorder, transactor progressdomain.Transactor) *Service {
-	return &Service{repo: repo, access: access, activity: activity, transactor: transactor}
+func New(repo progressdomain.Repository, content progressdomain.ContentChecker, access progressdomain.AccessChecker, activity progressdomain.ActivityRecorder, transactor progressdomain.Transactor) *Service {
+	return &Service{repo: repo, content: content, access: access, activity: activity, transactor: transactor}
 }
 
 // CompleteContent marks a content item completed for the user and recalculates every course of the user that holds it.
 // Completing an item again changes nothing and logs nothing new.
 func (s *Service) CompleteContent(ctx context.Context, userID, contentID string) (*progressdomain.CompleteResult, error) {
-	exists, err := s.repo.ContentExists(ctx, contentID)
+	exists, err := s.content.CheckIfContentItemExistsActiveByID(ctx, contentID)
 	if err != nil {
 		return nil, fmt.Errorf("service.CompleteContent: content: %w", err)
 	}
@@ -69,7 +70,7 @@ func (s *Service) completeInTx(ctx context.Context, userID, contentID string) (*
 		return nil, fmt.Errorf("service.CompleteContent: complete: %w", err)
 	}
 
-	changes, err := s.repo.RecalculateCourses(ctx, userID, contentID)
+	changes, err := s.repo.RecalculateCoursesByContent(ctx, userID, contentID)
 	if err != nil {
 		return nil, fmt.Errorf("service.CompleteContent: recalculate: %w", err)
 	}
@@ -79,13 +80,8 @@ func (s *Service) completeInTx(ctx context.Context, userID, contentID string) (*
 			return nil, fmt.Errorf("service.CompleteContent: activity log: %w", err)
 		}
 	}
-	for _, change := range changes {
-		if !change.JustCompleted {
-			continue
-		}
-		if err = s.recordCompleted(ctx, userID, activitydomain.ResourceTypeCourse, change.CourseID); err != nil {
-			return nil, fmt.Errorf("service.CompleteContent: activity log: %w", err)
-		}
+	if err = s.recordCompletedCourses(ctx, userID, changes); err != nil {
+		return nil, fmt.Errorf("service.CompleteContent: activity log: %w", err)
 	}
 
 	return &progressdomain.CompleteResult{
@@ -164,4 +160,36 @@ func nonNil[T any](list []T) []T {
 	}
 
 	return list
+}
+
+// SyncCourseCompletion records a course the user has just gained access to as completed when every required item
+// was already done. It must run inside the caller's transaction, after the access is written.
+func (s *Service) SyncCourseCompletion(ctx context.Context, userID, courseID string) error {
+	if err := s.repo.LockUserProgress(ctx, userID); err != nil {
+		return fmt.Errorf("service.SyncCourseCompletion: lock: %w", err)
+	}
+
+	changes, err := s.repo.RecalculateCourseByID(ctx, userID, courseID)
+	if err != nil {
+		return fmt.Errorf("service.SyncCourseCompletion: recalculate: %w", err)
+	}
+
+	if err = s.recordCompletedCourses(ctx, userID, changes); err != nil {
+		return fmt.Errorf("service.SyncCourseCompletion: activity log: %w", err)
+	}
+
+	return nil
+}
+
+func (s *Service) recordCompletedCourses(ctx context.Context, userID string, changes []progressdomain.CourseChange) error {
+	for _, change := range changes {
+		if !change.JustCompleted {
+			continue
+		}
+		if err := s.recordCompleted(ctx, userID, activitydomain.ResourceTypeCourse, change.CourseID); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }

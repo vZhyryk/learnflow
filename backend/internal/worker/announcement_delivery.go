@@ -44,7 +44,7 @@ const (
 			u.email
     	FROM announcement_email_deliveries aed
 		JOIN users u ON u.id = aed.user_id AND u.deleted_at IS NULL AND u.status = 'active'
-		JOIN announcements an ON an.id = aed.announcement_id
+		JOIN announcements an ON an.id = aed.announcement_id AND (an.expires_at IS NULL OR an.expires_at > now())
 		LEFT JOIN user_profiles up ON up.user_id = aed.user_id
 		LEFT JOIN notification_preferences np ON np.user_id = aed.user_id
 		WHERE aed.status = 'pending'

@@ -1,12 +1,12 @@
 Project LearnFlowDatabase {
   database_type: "PostgreSQL"
-  Note: 'Synchronized with backend/migrations through migration 000024. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
+  Note: 'Synchronized with backend/migrations through migration 000025. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
 }
 
 Table users {
   id uuid [pk]
   email varchar(254) [not null, note: 'Case-insensitive unique among non-deleted users via partial unique index on LOWER(email)']
-  password_hash text [not null, note: 'bcrypt hash']
+  password_hash varchar(60) [not null, note: 'bcrypt hash']
   role text [not null, note: 'CHECK: user | subadmin | admin']
   status text [not null, default: 'pending_verification', note: 'CHECK: active | blocked | pending_verification | deleted']
   email_verified_at timestamptz
@@ -30,7 +30,7 @@ Table user_profiles {
   user_id uuid [pk, ref: > users.id]
   first_name text [not null]
   last_name text
-  phone_number text
+  phone_number varchar(20)
   country text
   city text
   date_of_birth date
@@ -46,7 +46,7 @@ Table user_profiles {
 Table email_verification_tokens {
   id uuid [pk]
   user_id uuid [not null, ref: > users.id]
-  token_hash text [not null, unique]
+  token_hash varchar(64) [not null, unique]
   expires_at timestamptz [not null]
   used_at timestamptz
   invalidated_at timestamptz [note: 'Explicit admin/system invalidation; NULL = not invalidated']
@@ -62,7 +62,7 @@ Table email_verification_tokens {
 Table password_reset_tokens {
   id uuid [pk]
   user_id uuid [not null, ref: > users.id]
-  token_hash text [not null, unique]
+  token_hash varchar(64) [not null, unique]
   expires_at timestamptz [not null]
   used_at timestamptz
   invalidated_at timestamptz
@@ -79,7 +79,7 @@ Table email_change_tokens {
   id uuid [pk]
   user_id uuid [not null, ref: > users.id]
   new_email varchar(254) [not null]
-  token_hash text [not null, unique]
+  token_hash varchar(64) [not null, unique]
   expires_at timestamptz [not null]
   used_at timestamptz
   invalidated_at timestamptz
@@ -95,14 +95,14 @@ Table email_change_tokens {
 Table user_sessions {
   id uuid [pk]
   user_id uuid [not null, ref: > users.id]
-  refresh_hash text [not null, unique, note: 'SHA-256 hash of the raw refresh token — never store raw']
-  user_agent text [note: 'Nullable — some clients omit this header']
+  refresh_hash varchar(64) [not null, unique, note: 'SHA-256 hash of the raw refresh token — never store raw']
+  user_agent varchar(255) [note: 'Nullable — some clients omit this header']
   ip varchar(45) [note: 'Nullable; varchar(45) covers IPv4, IPv6, IPv6-mapped IPv4']
   expires_at timestamptz [not null, note: 'CHECK: expires_at > created_at']
   revoked_at timestamptz [note: 'NULL = active; NOT NULL = revoked']
   created_at timestamptz [not null, default: `now()`]
   token_version integer [not null, default: 1, note: 'CHECK: > 0; incremented on each rotation to detect replay attacks']
-  previous_refresh_hash text [note: 'Short-lived sliding window: allows the previous hash during rotation grace period']
+  previous_refresh_hash varchar(64) [note: 'Short-lived sliding window: allows the previous hash during rotation grace period']
   failed_attempt_count integer [not null, default: 0, note: 'CHECK: >= 0; per-session/device brute-force counter']
   locked_until timestamptz [note: 'Per-session lock after too many failed refresh attempts']
   last_attempt_at timestamptz
@@ -734,7 +734,7 @@ Table monthly_pnl {
 Table account_recovery_tokens {
   id uuid [pk]
   user_id uuid [not null, ref: > users.id, note: 'ON DELETE RESTRICT']
-  token_hash text [not null, unique, note: 'SHA-256 of raw token; raw token sent to user via email']
+  token_hash varchar(64) [not null, unique, note: 'SHA-256 of raw token; raw token sent to user via email']
   expires_at timestamptz [not null]
   used_at timestamptz
   invalidated_at timestamptz

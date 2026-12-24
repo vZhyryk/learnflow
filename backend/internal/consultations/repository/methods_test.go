@@ -51,6 +51,7 @@ func TestGetUserByID(t *testing.T) {
 	user := fakeConsultant(5)
 	user.Email = "anna5@example.com"
 	user.Active = true
+	user.Admin = true
 
 	testutil.TestQueryRowMethod(t, "GetUserByID", user, fakeUserScan,
 		func(runner *testutil.MockQueryRunner) func(context.Context) (*consultationsdomain.User, error) {

@@ -89,7 +89,7 @@ func newService(
 			CourseRepo:      &mockCourseRepo{},
 			ContentItemRepo: &mockContentItemRepo{},
 		},
-		Utils{Transactor: transactor, Outbox: outbox, Blocklist: blocklist},
+		Utils{Transactor: transactor, Outbox: outbox, Blocklist: blocklist, Bookings: &mockBookings{}, Progress: &mockProgress{}},
 	)
 }
 
@@ -308,4 +308,26 @@ func (m *mockSessionRepo) RevokeAllUserSessionsAdmin(ctx context.Context, userID
 
 func noopSessions() *mockSessionRepo {
 	return &mockSessionRepo{revokeAllUserSessionsAdmin: func(_ context.Context, _, _ string) error { return nil }}
+}
+
+// mockBookings records whose bookings were cancelled; err makes the cancellation fail.
+type mockBookings struct {
+	cancelled []string
+	err       error
+}
+
+func (m *mockBookings) CancelBookingsOfUser(_ context.Context, userID string) error {
+	m.cancelled = append(m.cancelled, userID)
+	return m.err
+}
+
+// mockProgress records the course completions the service asked to check; err makes the check fail.
+type mockProgress struct {
+	synced []string
+	err    error
+}
+
+func (m *mockProgress) SyncCourseCompletion(_ context.Context, userID, courseID string) error {
+	m.synced = append(m.synced, userID+":"+courseID)
+	return m.err
 }

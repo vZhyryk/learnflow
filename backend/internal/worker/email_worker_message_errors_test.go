@@ -6,7 +6,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/shared/testutil"
@@ -80,7 +83,8 @@ func TestHandleMessageError(t *testing.T) {
 			So(call.args[4], ShouldEqual, dlqMaxAttempts)
 		})
 
-		Convey("An idempotency check failure goes to the DLQ with the payload and zero attempts, so it is retried", func() {
+		Convey("An idempotency check failure with Redis unable to take the message back goes to the DLQ with zero attempts", func() {
+			w.redisClient = redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 			raw := `{"value":"v"}`
 			w.handleMessageError(context.Background(), raw, errors.New("test.event: idempotency check: redis down"))
 

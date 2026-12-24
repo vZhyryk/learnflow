@@ -204,3 +204,35 @@ func TestDLQRetryWorkerPoll_Integration(t *testing.T) {
 		})
 	})
 }
+
+func TestDLQPersistInheritsRetriedAttempts_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a job that the DLQ retry has published again", t, func() {
+		testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			dlq := NewDLQ(tx, testutil.NewTestLogger())
+			persist := func(attempts int) (stored int) {
+				payload := map[string]string{"id": "inherit-1", "raw_token": "secret"}
+				So(dlq.Persist(ctx, "user.registered", "user", payload, errors.New("boom"), attempts), ShouldBeNil)
+				So(tx.QueryRow(ctx, `SELECT attempt_count FROM failed_jobs WHERE payload_json->>'id' = 'inherit-1' AND resolution_note IS DISTINCT FROM 'retried_successfully'`).Scan(&stored), ShouldBeNil)
+				return stored
+			}
+			retried := func() {
+				_, err := tx.Exec(ctx, `UPDATE failed_jobs SET resolved_at = now(), resolution_note = 'retried_successfully', payload_json = payload_json - 'raw_token' WHERE resolved_at IS NULL AND payload_json->>'id' = 'inherit-1'`)
+				So(err, ShouldBeNil)
+			}
+
+			Convey("The next failure adds to the earlier attempts until the ceiling", func() {
+				So(persist(attemptsCount), ShouldEqual, attemptsCount)
+				retried()
+				So(persist(attemptsCount), ShouldEqual, dlqMaxAttempts)
+			})
+
+			Convey("A failure that used no attempt still counts one", func() {
+				So(persist(0), ShouldEqual, 0)
+				retried()
+				So(persist(0), ShouldEqual, 1)
+			})
+		})
+	})
+}

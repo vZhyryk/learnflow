@@ -11,6 +11,8 @@ import (
 	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/shared/repository"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 )
 
 // failImmediately makes markFailedSQL terminal on the first attempt (non-retryable errors).
@@ -35,8 +37,8 @@ type SQLList[T any] struct {
 	scanEntry      func(row repository.RowScanner) (PollerEntry[T], error)
 }
 
-// Poller selects a batch under FOR UPDATE SKIP LOCKED each tick, publishes each row to Redis and marks it sent or
-// failed (retried until maxAttemptsCount); the table and queries come from SQLList[T].
+// Poller selects a batch under FOR UPDATE SKIP LOCKED each tick, publishes each row to Redis and marks it sent; only a
+// rejected row counts an attempt (until maxAttemptsCount), an unavailable Redis leaves the rows as they were.
 type Poller[T any] struct {
 	txRunner
 	publisher        events.Publisher
@@ -111,7 +113,11 @@ func (p *Poller[T]) getList(ctx context.Context) ([]PollerEntry[T], error) {
 func (p *Poller[T]) handleEntries(ctx context.Context, entries []PollerEntry[T]) int {
 	published := make([]string, 0, len(entries))
 	for _, entry := range entries {
-		if p.handleEntry(ctx, entry) {
+		ok, unavailable := p.handleEntry(ctx, entry)
+		if unavailable {
+			break
+		}
+		if ok {
 			published = append(published, entry.ID)
 		}
 	}
@@ -121,20 +127,25 @@ func (p *Poller[T]) handleEntries(ctx context.Context, entries []PollerEntry[T])
 	return len(published)
 }
 
-// handleEntry publishes one entry and reports whether it must be marked as published.
-// Failures are recorded via markEntryFailed.
-func (p *Poller[T]) handleEntry(ctx context.Context, entry PollerEntry[T]) bool {
+// handleEntry publishes one entry and reports whether it must be marked as published, or that Redis cannot take any.
+// Only a failure of the row itself is recorded: an outage must not use up its attempts.
+func (p *Poller[T]) handleEntry(ctx context.Context, entry PollerEntry[T]) (published, unavailable bool) {
 	if !events.IsKnownEventType(entry.EventType) {
 		p.markEntryFailed(ctx, fmt.Errorf("%s.poll: unknown event_type: %s", p.actionName, entry.EventType), entry.ID, failImmediately)
-		return false
+		return false, false
 	}
 
 	if err := p.publisher.Publish(ctx, entry.EventType, json.RawMessage(entry.PayloadJSON)); err != nil {
-		p.markEntryFailed(ctx, fmt.Errorf("%s.poll publish: %w", p.actionName, err), entry.ID, p.maxAttemptsCount)
-		return false
+		err = fmt.Errorf("%s.poll publish: %w", p.actionName, err)
+		if !redis.HasErrorPrefix(err, "WRONGTYPE") {
+			p.logger.Error(err, map[string]any{"entry_id": entry.ID})
+			return false, true
+		}
+		p.markEntryFailed(ctx, err, entry.ID, p.maxAttemptsCount)
+		return false, false
 	}
 
-	return true
+	return true, false
 }
 
 func (p *Poller[T]) markPublished(ctx context.Context, ids []string) {

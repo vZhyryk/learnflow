@@ -33,6 +33,15 @@ func (s *Service) InitiateEmailChange(ctx context.Context, req authdomain.Reques
 	}
 
 	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		// Answered like a sent one, so a repeated request cannot tell a free address from a taken one.
+		recent, err := s.tokenRepo.HasRecentEmailChangeToken(ctx, req.UserID, emailChangeCooldown)
+		if err != nil {
+			return fmt.Errorf("init_email_change: check cooldown: %w", err)
+		}
+		if recent {
+			return nil
+		}
+
 		return s.emitTokenEvent(ctx, req.UserID, emailChangeTokenTTL, events.AggregationTypeEmail, events.EventEmailChange,
 			func(ctx context.Context, rawToken, hashToken string, expiresAt time.Time) (any, error) {
 				token := &authdomain.EmailChangeToken{

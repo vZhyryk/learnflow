@@ -181,3 +181,44 @@ func TestAddNotesToBrief(t *testing.T) {
 		})
 	})
 }
+
+func TestUpdateContextBriefFailures(t *testing.T) {
+	Convey("Given an update request for the user's own brief", t, func() {
+		req := consultationsdomain.UpdateBriefContextRequest{
+			BriefID: briefID, UserID: userID, GoalType: consultationsdomain.CheckPartnerBriefGoal,
+			Goal: "check my partner honestly", Context: strings.Repeat("x", 500),
+		}
+		var bookingErr, updateErr error
+		updated := false
+		build := func() *Service {
+			return newTestBookingService(nil, &mockBriefRepo{
+				getBriefByID: func(context.Context, string) (*consultationsdomain.Brief, error) {
+					return &consultationsdomain.Brief{ID: briefID, UserID: userID}, nil
+				},
+				updateContextBrief: func(context.Context, consultationsdomain.Brief) error {
+					updated = true
+					return updateErr
+				},
+			}, &mockBookingRepo{
+				getBookingByBriefID: func(context.Context, string) (*consultationsdomain.Booking, error) {
+					return &consultationsdomain.Booking{BriefID: briefID, Status: consultationsdomain.CreatedBookingStatus}, bookingErr
+				},
+			}, nil)
+		}
+
+		Convey("When no booking holds the brief, the brief looks not found", func() {
+			bookingErr = consultationsdomain.ErrBookingNotFound
+
+			So(build().UpdateContextBrief(context.Background(), req), ShouldEqual, consultationsdomain.ErrBriefNotFound)
+			So(updated, ShouldBeFalse)
+		})
+
+		Convey("When the update fails", func() {
+			updateErr = testutil.ErrDBUnexpected
+			err := build().UpdateContextBrief(context.Background(), req)
+
+			So(err, ShouldWrap, testutil.ErrDBUnexpected)
+			So(err.Error(), ShouldContainSubstring, "service.UpdateContextBrief")
+		})
+	})
+}

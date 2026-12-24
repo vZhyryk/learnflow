@@ -3,6 +3,7 @@ package adminservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	admindomain "learnflow_backend/internal/admin/domain"
 	auditdomain "learnflow_backend/internal/audit/domain"
 	"learnflow_backend/internal/shared/pagination"
@@ -230,6 +231,24 @@ func TestApproveAnnouncement(t *testing.T) {
 				TargetType:  auditdomain.TargetAnnouncement,
 				TargetID:    testAnnouncementID,
 			}})
+		})
+
+		Convey("When it succeeds the fan-out event is written to the outbox", func() {
+			var emitted []any
+			srv.outbox = testutil.NewCapturingOutbox(&emitted)
+			repo.ApproveAnnouncementFn = testutil.AlwaysNil2
+
+			So(srv.ApproveAnnouncement(context.Background(), testAnnouncementID, "user-1"), ShouldBeNil)
+			So(fmt.Sprintf("%s", emitted), ShouldContainSubstring, testAnnouncementID)
+		})
+
+		Convey("When the outbox write fails the approval fails with the cause", func() {
+			srv.outbox = testutil.NewFailingOutbox(testutil.ErrDBUnexpected)
+			repo.ApproveAnnouncementFn = testutil.AlwaysNil2
+
+			err := srv.ApproveAnnouncement(context.Background(), testAnnouncementID, "user-1")
+
+			So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
 		})
 
 		Convey("When the audit write fails", func() {

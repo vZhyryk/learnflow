@@ -134,10 +134,10 @@ func fakeScanUserSession(now time.Time) func(dest ...any) error {
 		*testutil.CastEnum[*authdomain.RevokeReason](dest[7], 7) = userSession.RevokeReason
 		*testutil.CastPtrStr(dest[8], 8) = userSession.RevokedByUserID
 		*testutil.CastTime(dest[9], 9) = userSession.CreatedAt
-		*testutil.CastInt(dest[10], 10) = userSession.TokenVersion
+		*testutil.CastInt(dest[10], 10) = userSession.FailedAttemptCount
 		*testutil.CastPtrTime(dest[11], 11) = userSession.LastAttemptAt
 		*testutil.CastPtrTime(dest[12], 12) = userSession.LockedUntil
-		*testutil.CastInt(dest[13], 13) = userSession.FailedAttemptCount
+		*testutil.CastInt(dest[13], 13) = userSession.TokenVersion
 		*testutil.CastPtrStr(dest[14], 14) = userSession.PreviousRefreshHash
 		*testutil.CastPtrTime(dest[15], 15) = userSession.LastSeenAt
 		*testutil.CastPtrStr(dest[16], 16) = userSession.LastSeenIP

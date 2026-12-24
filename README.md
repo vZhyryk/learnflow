@@ -23,7 +23,7 @@ The platform covers the full lifecycle of a learning product: course catalog, vi
 
 - Practicing clean architecture and strict dependency rules in Go
 - Building event-driven workflows with a transactional outbox pattern
-- Working with a real relational schema (41 tables) designed for production constraints
+- Working with a real relational schema (42 tables) designed for production constraints
 - Integrating external services (SMTP email and Prometheus/Grafana today; Stripe, Przelewy24 and Cloudflare R2 planned)
 - SSR frontend with Nuxt 4, Pinia, and a strict layered architecture (frontend work starts in Phase 5)
 
@@ -100,7 +100,7 @@ HTTP Request
 
 ## Domain Modules
 
-The backend lives under `backend/internal/`. Status as of 2026-10-15:
+The backend lives under `backend/internal/`. Status as of 2026-12-24:
 
 | Module            | Status      | Responsibility                                                                                    |
 | ----------------- | ----------- | ------------------------------------------------------------------------------------------------- |
@@ -111,11 +111,11 @@ The backend lives under `backend/internal/`. Status as of 2026-10-15:
 | `review/`         | ✅ done     | Course/content/article reviews & ratings — CRUD (own + admin), aggregate stats, access-checked    |
 | `article/`        | ✅ done     | Admin-managed articles (draft/published), SEO metadata, soft delete, public SSR pages             |
 | `notes/`          | ✅ done     | Personal notes, optionally linked to a course or content item; CRUD, search by title/body         |
-| `admin/`          | 🔄 partial  | User management (block/delete/role), announcements, audit trail, DLQ list; consultations pending  |
+| `admin/`          | 🔄 partial  | User management (block/delete/role), announcements, audit trail; consultations and DLQ endpoints pending  |
 | `audit/`          | ✅ done     | Append-only admin audit trail written in the same transaction as the domain change                |
-| `access/`         | ✅ done     | Course/content access predicates shared by review, notes and content modules                      |
+| `access/`         | ✅ done     | Course/content access predicates shared by review, notes, content and progress modules                      |
 | `events/`         | ✅ done     | Event types and payloads, outbox publisher                                                        |
-| `worker/`         | ✅ done     | Outbox/DLQ pollers, email workers, booking reminders, announcement fan-out, token/session/outbox cleanup |
+| `worker/`         | ✅ done     | Outbox/DLQ pollers, email workers, booking reminders, announcement fan-out, booking expiry, data cleanup |
 | `shared/`         | ✅ done     | Cross-cutting: context helpers, error types (`ErrNotFound`, `ErrForbidden`), pagination, validator, tokens, mailer, testutil |
 | `infrastructure/` | ✅ done     | DB (pgx), Redis, logger, env config, sanitizer, metrics, bootstrap, retry                         |
 | `consultations/`  | 🔄 partial  | 1:1 booking: generated slots, briefs, bookings, reschedule/cancel, admin actions, reminders (24h + 3h) — Phase 4 |
@@ -168,7 +168,7 @@ Key infrastructure and security choices are documented as ADRs in `docs/adr/`:
 | ADR                                                   | Decision                                      | Rationale                                                                                                            |
 | ------------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | [001](docs/adr/001-storage-provider.md)                | Cloudflare R2 + MinIO                          | S3-compatible API — no vendor lock-in; local dev parity                                                              |
-| [002](docs/adr/002-email-provider.md)                  | Resend + stub provider                         | Interface-driven — swap provider without touching business logic                                                    |
+| [002](docs/adr/002-email-provider.md)                  | Resend + stub provider (planned)                         | Interface-driven — swap provider without touching business logic                                                    |
 | [003](docs/adr/003-payment-providers.md)               | Stripe + Przelewy24                            | Card + BLIK/bank transfer for the Polish market; outbox for webhook reliability                                      |
 | [004](docs/adr/004-jwt-session-security.md)            | JWT blocklist + zero-downtime secret rotation  | Redis JTI blocklist for instant logout; dual-secret validation rotates `JWT_SECRET` without invalidating live sessions |
 | [005](docs/adr/005-refresh-token-replay-detection.md)  | Refresh token rotation + replay detection      | Reuse of a rotated-out refresh token (theft or race) revokes all sessions for that user                              |
@@ -327,7 +327,7 @@ make run_no_docker            # infra in Docker, backend locally
 
 # Database
 make migrate                  # apply all pending migrations
-make migrate_down             # roll back last migration batch
+make migrate_down             # roll back the last migration
 
 # Testing
 make run_test_coverage_backend   # Go tests with coverage report
@@ -349,6 +349,8 @@ make backup                   # create timestamped backup
 make backup_list              # list backups in MinIO
 make restore FILE=learnflow_YYYYMMDD_HHMMSS.sql.gz  # restore from MinIO backup into an empty database
 ```
+
+Rollback limit: `000018` down cannot run once `consultation_slots` has rows (the restored `created_by_user_id` has no value to backfill). `000019` down rewrites data: `no_show` bookings become `completed`, and all but the newest brief of a slot are marked `failed`.
 
 **Single package test:**
 
@@ -409,7 +411,7 @@ learnflow/
 ├── infrastructure/
 │   ├── docker/             # Docker Compose configs (dev, no_docker, observability, tests)
 │   ├── backup/             # pg_dump backup + restore container
-│   ├── grafana/            # Provisioning folders (no dashboards yet)
+│   ├── grafana/            # Provisioning and dashboards
 │   ├── postgres/init/      # Annotated reference schema
 │   └── prometheus/         # Prometheus scrape config and alert rules
 ├── docs/

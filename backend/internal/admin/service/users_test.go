@@ -767,7 +767,7 @@ func newGrantFixture() *grantFixture {
 			CourseRepo:      f.courses,
 			ContentItemRepo: f.content,
 		},
-		Utils{Transactor: &testutil.NoopTransactor{}, Outbox: testutil.NewCapturingOutbox(&f.outbox), Blocklist: noopBlocklist()},
+		Utils{Transactor: &testutil.NoopTransactor{}, Outbox: testutil.NewCapturingOutbox(&f.outbox), Blocklist: noopBlocklist(), Bookings: &mockBookings{}, Progress: &mockProgress{}},
 	)
 
 	return f
@@ -1083,4 +1083,54 @@ func TestGrantAccessActorChecks(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestChangeUserFieldCancelsBookings(t *testing.T) {
+	Convey("Given an admin service", t, func() {
+		srv, _ := newBlocklistFixture(nil, nil, nil)
+		bookings, ok := srv.bookings.(*mockBookings)
+		So(ok, ShouldBeTrue)
+
+		for _, operation := range []admindomain.UserAdminOperation{admindomain.BlockUser, admindomain.DeleteUser} {
+			Convey(string(operation)+" cancels the user's bookings", func() {
+				So(srv.ChangeUserField(context.Background(), validUserID, testAdminID, operation), ShouldBeNil)
+				So(bookings.cancelled, ShouldResemble, []string{validUserID})
+			})
+		}
+
+		Convey("Unblocking leaves bookings alone", func() {
+			So(srv.ChangeUserField(context.Background(), validUserID, testAdminID, admindomain.UnBlockUser), ShouldBeNil)
+			So(bookings.cancelled, ShouldBeEmpty)
+		})
+
+		Convey("A failed cancellation fails the operation", func() {
+			bookings.err = testutil.ErrDBUnexpected
+
+			err := srv.ChangeUserField(context.Background(), validUserID, testAdminID, admindomain.BlockUser)
+
+			So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
+		})
+	})
+}
+
+func TestGrantCourseAccessSyncsCompletion(t *testing.T) {
+	Convey("Given an admin granting a course", t, func() {
+		f := newGrantFixture()
+		progress := &mockProgress{}
+		f.srv.progress = progress
+		grant := func() error {
+			return f.srv.GrantUserCourseAccess(context.Background(), validUserID, grantItemID, testAdminID, auditdomain.ActionGrantItemAccess)
+		}
+
+		Convey("The course completion is checked for the user", func() {
+			So(grant(), ShouldBeNil)
+			So(progress.synced, ShouldResemble, []string{validUserID + ":" + grantItemID})
+		})
+
+		Convey("A failed check fails the grant", func() {
+			progress.err = testutil.ErrDBUnexpected
+
+			So(errors.Is(grant(), testutil.ErrDBUnexpected), ShouldBeTrue)
+		})
+	})
 }

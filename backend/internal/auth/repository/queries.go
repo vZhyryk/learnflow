@@ -64,25 +64,53 @@ const (
 	/* Token */
 	tokenColumns = ` id, user_id, token_hash, expires_at, created_at, used_at, invalidated_at, invalidated_by_user_id `
 
+	// Every create statement also invalidates the user's earlier unused tokens of its type: only the latest link works.
 	createAccountRecoveryTokenSQL = `
+		WITH superseded AS (
+			UPDATE account_recovery_tokens SET invalidated_at = now()
+			WHERE user_id = $1 AND used_at IS NULL AND invalidated_at IS NULL
+		)
 		INSERT INTO account_recovery_tokens (user_id, token_hash, expires_at)
 		VALUES ($1, $2, $3)
 		RETURNING` + tokenColumns
 
 	createEmailChangeTokenSQL = `
+		WITH superseded AS (
+			UPDATE email_change_tokens SET invalidated_at = now()
+			WHERE user_id = $1 AND used_at IS NULL AND invalidated_at IS NULL
+		)
 		INSERT INTO email_change_tokens (user_id, token_hash, expires_at, new_email)
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, user_id, new_email, token_hash, expires_at, created_at, used_at, invalidated_at, invalidated_by_user_id
 	`
 	createEmailVerificationTokenSQL = `
+		WITH superseded AS (
+			UPDATE email_verification_tokens SET invalidated_at = now()
+			WHERE user_id = $1 AND used_at IS NULL AND invalidated_at IS NULL
+		)
 		INSERT INTO email_verification_tokens (user_id, token_hash, expires_at)
 		VALUES ($1, $2, $3)
 		RETURNING` + tokenColumns
 
 	createPasswordResetTokenSQL = `
+		WITH superseded AS (
+			UPDATE password_reset_tokens SET invalidated_at = now()
+			WHERE user_id = $1 AND used_at IS NULL AND invalidated_at IS NULL
+		)
 		INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
 		VALUES ($1, $2, $3)
 		RETURNING` + tokenColumns
+
+	invalidatePasswordResetTokensSQL = `
+		UPDATE password_reset_tokens SET invalidated_at = now()
+		WHERE user_id = $1 AND used_at IS NULL AND invalidated_at IS NULL
+	`
+
+	hasRecentEmailChangeTokenSQL = `
+		SELECT EXISTS (
+			SELECT 1 FROM email_change_tokens WHERE user_id = $1 AND created_at > now() - make_interval(secs => $2)
+		)
+	`
 
 	getAccountRecoveryTokenByHashSQL = `
 		SELECT` + tokenColumns + `FROM account_recovery_tokens WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() AND invalidated_at IS NULL FOR UPDATE NOWAIT`
@@ -113,11 +141,6 @@ const (
 		SET used_at = now()
 		WHERE token_hash = $1 AND used_at IS NULL
 	`
-
-	deleteExpiredEmailVerificationTokensSQL = `DELETE FROM email_verification_tokens WHERE expires_at <= now()`
-	deleteExpiredPasswordResetTokensSQL     = `DELETE FROM password_reset_tokens WHERE expires_at <= now()`
-	deleteExpiredEmailChangeTokensSQL       = `DELETE FROM email_change_tokens WHERE expires_at <= now()`
-	deleteExpiredAccountRecoveryTokensSQL   = `DELETE FROM account_recovery_tokens WHERE expires_at <= now()`
 
 	/* User */
 	createUserSQL = `
@@ -213,7 +236,12 @@ const (
 
 	restoreUserSQL = `
 		UPDATE users
-		SET status = 'active',
+		SET status = CASE
+			WHEN (SELECT a.action_type FROM admin_actions a
+				WHERE a.target_type = 'user' AND a.target_id = users.id AND a.action_type IN ('block_user', 'unblock_user')
+				ORDER BY a.created_at DESC LIMIT 1) = 'block_user' THEN 'blocked'
+			WHEN email_verified_at IS NULL THEN 'pending_verification'
+			ELSE 'active' END,
 		deleted_at = NULL,
 		updated_at = now()
 		WHERE id = $1
@@ -229,11 +257,13 @@ const (
 	incrementFailedLoginSQL = `
 		UPDATE users
 		SET
-			failed_login_count   = failed_login_count + 1,
+			-- an expired lock starts a new count
+			failed_login_count   = CASE WHEN login_locked_until <= now() THEN 1 ELSE failed_login_count + 1 END,
 			last_failed_login_at = now(),
 			login_locked_until   = CASE
-				WHEN failed_login_count + 1 >= $2
+				WHEN CASE WHEN login_locked_until <= now() THEN 1 ELSE failed_login_count + 1 END >= $2
 				THEN now() + $3::interval
+				WHEN login_locked_until <= now() THEN NULL
 				ELSE login_locked_until
 			END
 		WHERE id = $1

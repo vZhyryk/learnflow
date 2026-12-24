@@ -19,10 +19,17 @@ type Mailer struct {
 	sender string
 }
 
+// localSMTPHosts are the development servers, which speak plain SMTP.
+var localSMTPHosts = map[string]bool{"localhost": true, "127.0.0.1": true, "mailpit": true, "stub": true}
+
 // New returns a Mailer configured with the given SMTP credentials.
 func New(port int, host, username, password, sender string) *Mailer {
 	dialer := mail.NewDialer(host, port, username, password)
 	dialer.Timeout = 1 * time.Minute
+	// A remote server must offer STARTTLS, otherwise credentials and one-time links would travel in clear text.
+	if !localSMTPHosts[host] {
+		dialer.StartTLSPolicy = mail.MandatoryStartTLS
+	}
 	return &Mailer{
 		dialer: dialer,
 		sender: sender,
@@ -74,12 +81,12 @@ var templateFS embed.FS
 
 // renderEmail runs subject and plainBody through text/template (no HTML escaping in plain text) and htmlBody through html/template.
 func renderEmail(templateFile string, data any) (subject, plainBody, htmlBody string, err error) {
-	textTmpl, err := texttemplate.New("email").ParseFS(templateFS, "templates/"+templateFile)
+	textTmpl, err := texttemplate.New("email").Option("missingkey=error").ParseFS(templateFS, "templates/"+templateFile)
 	if err != nil {
 		return "", "", "", fmt.Errorf("mailer.renderEmail: parse text template: %w", err)
 	}
 
-	htmlTmpl, err := htmltemplate.New("email").ParseFS(templateFS, "templates/"+templateFile)
+	htmlTmpl, err := htmltemplate.New("email").Option("missingkey=error").ParseFS(templateFS, "templates/"+templateFile)
 	if err != nil {
 		return "", "", "", fmt.Errorf("mailer.renderEmail: parse html template: %w", err)
 	}

@@ -30,7 +30,7 @@ func TestGetSlots(t *testing.T) {
 		Convey("When the repository returns available slots", func() {
 			want := []*consultationsdomain.PublicSlot{{ID: slotA}, {ID: slotB}}
 			svc := newTestService(&mockSlotRepo{
-				getAvailableSlots: func(_ context.Context, from, to time.Time, _ *string) ([]*consultationsdomain.PublicSlot, int, error) {
+				getAvailableSlots: func(_ context.Context, from, to, _ time.Time, _ *string) ([]*consultationsdomain.PublicSlot, int, error) {
 					So(from, ShouldEqual, slotRange.From)
 					So(to, ShouldEqual, slotRange.To)
 					return want, 2, nil
@@ -46,7 +46,7 @@ func TestGetSlots(t *testing.T) {
 
 		Convey("When listing available slots fails", func() {
 			svc := newTestService(&mockSlotRepo{
-				getAvailableSlots: func(context.Context, time.Time, time.Time, *string) ([]*consultationsdomain.PublicSlot, int, error) {
+				getAvailableSlots: func(context.Context, time.Time, time.Time, time.Time, *string) ([]*consultationsdomain.PublicSlot, int, error) {
 					return nil, 0, testutil.ErrDBUnexpected
 				},
 			}, nil)

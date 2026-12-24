@@ -99,6 +99,7 @@ func (f *committedFixture) cleanup(t *testing.T) {
 		`DELETE FROM event_outbox WHERE aggregate_type = 'booking'
 			AND aggregate_id::text IN (SELECT id::text FROM consultation_bookings WHERE user_id = ANY($1))`,
 		`DELETE FROM activity_log WHERE user_id = ANY($1)`,
+		`DELETE FROM booking_reminders WHERE booking_id IN (SELECT id FROM consultation_bookings WHERE user_id = ANY($1))`,
 		`DELETE FROM consultation_bookings WHERE user_id = ANY($1)`,
 		`DELETE FROM consultation_briefs WHERE user_id = ANY($1)`,
 	} {

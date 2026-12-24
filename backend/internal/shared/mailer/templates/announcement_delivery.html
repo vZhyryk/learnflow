@@ -20,6 +20,7 @@ Hi {{.name}},
   <title>{{.title}} — LearnFlow</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f4f6f9;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
+  <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">{{.title}}</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f6f9;padding:40px 0;">
     <tr>
       <td align="center">
@@ -58,7 +59,7 @@ Hi {{.name}},
                     <table role="presentation" cellpadding="0" cellspacing="0" style="margin-bottom:24px;">
                       <tr>
                         <td style="background-color:#eff6ff;border-radius:50%;width:56px;height:56px;text-align:center;vertical-align:middle;">
-                          <span style="font-size:28px;line-height:56px;">📣</span>
+                          <span aria-hidden="true" style="font-size:28px;line-height:56px;">📣</span>
                         </td>
                       </tr>
                     </table>
@@ -95,7 +96,7 @@ Hi {{.name}},
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
                 <tr>
                   <td style="padding:20px 48px 32px;">
-                    <p style="margin:0;font-size:12px;color:#9ca3af;line-height:1.6;">
+                    <p style="margin:0;font-size:12px;color:#6b7280;line-height:1.6;">
                       You're receiving this because you have an active LearnFlow account and announcement emails are enabled in your notification preferences.
                     </p>
                   </td>
@@ -108,7 +109,7 @@ Hi {{.name}},
           <!-- Footer -->
           <tr>
             <td style="padding:24px 0 8px;text-align:center;">
-              <p style="margin:0;font-size:12px;color:#9ca3af;">
+              <p style="margin:0;font-size:12px;color:#6b7280;">
                 © 2026 LearnFlow. All rights reserved.
               </p>
             </td>

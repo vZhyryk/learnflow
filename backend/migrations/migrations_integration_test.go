@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"learnflow_backend/internal/infrastructure/db"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -176,6 +178,39 @@ func TestMigrationsStepDownUpOneAtATime_Integration(t *testing.T) {
 				So(dirty, ShouldBeFalse)
 				So(version, ShouldEqual, topVersion)
 			})
+		})
+	})
+}
+
+// Rows the newer schema allows and the older one does not must not stop the rollback.
+func TestMigrationsDownWithData_Integration(t *testing.T) {
+	Convey("Given consultation data only the newest schema allows", t, func() {
+		dsn, cleanup := newThrowawayDatabase(t)
+		defer cleanup()
+
+		m := newMigrator(t, dsn)
+		defer func() { _, _ = m.Close() }()
+		So(m.Up(), ShouldBeNil)
+
+		ctx := context.Background()
+		conn, err := pgx.Connect(ctx, dsn)
+		So(err, ShouldBeNil)
+		defer func() { _ = conn.Close(ctx) }()
+
+		_, err = conn.Exec(ctx, `
+			WITH u AS (INSERT INTO users (email, password_hash, role, status) VALUES ('down@example.com', 'x', 'admin', 'active') RETURNING id),
+			s AS (INSERT INTO consultation_slots (consultant_id, date, start_time, duration_minutes)
+				SELECT id, '2041-01-01', '10:00', 60 FROM u RETURNING id),
+			b AS (INSERT INTO consultation_briefs (user_id, slot_id, goal_type, goal, context)
+				SELECT u.id, s.id, 'analyze_situation', 'goal', 'context' FROM u, s, generate_series(1, 2) RETURNING id, user_id, slot_id),
+			n AS (SELECT *, row_number() OVER () AS rn FROM b)
+			INSERT INTO consultation_bookings (brief_id, user_id, slot_id, scheduled_at, status)
+			SELECT id, user_id, slot_id, now(), CASE rn WHEN 1 THEN 'cancelled' ELSE 'no_show' END FROM n`)
+		So(err, ShouldBeNil)
+
+		Convey("The schema rolls back past the booking flow and applies again", func() {
+			So(m.Migrate(18), ShouldBeNil)
+			So(m.Up(), ShouldBeNil)
 		})
 	})
 }

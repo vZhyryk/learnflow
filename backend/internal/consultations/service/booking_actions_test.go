@@ -18,6 +18,7 @@ import (
 type actionFixture struct {
 	svc                          *Service
 	calls                        []string
+	actionArgs                   []any
 	booking                      *consultationsdomain.Booking
 	slot                         *consultationsdomain.Slot
 	action                       *auditdomain.AdminAction
@@ -60,16 +61,17 @@ func newActionFixture() *actionFixture {
 		},
 		users: map[string]*consultationsdomain.User{
 			userID:           {ID: userID, FirstName: "Bob", LastName: "Kowalski", Email: "bob@example.com", Active: true},
-			consultantID:     {ID: consultantID, FirstName: "Anna", LastName: "Nowak", Email: "anna@example.com", Active: true},
-			prevConsultantID: {ID: prevConsultantID, FirstName: "Ola", LastName: "Lis", Email: "ola@example.com", Active: true},
+			consultantID:     {ID: consultantID, FirstName: "Anna", LastName: "Nowak", Email: "anna@example.com", Active: true, Admin: true},
+			prevConsultantID: {ID: prevConsultantID, FirstName: "Ola", LastName: "Lis", Email: "ola@example.com", Active: true, Admin: true},
 		},
 	}
 	scheduled := time.Now().Add(72 * time.Hour)
 	f.booking.ScheduledAt = scheduled
 
 	record := func(name string, err *error) func(...any) error {
-		return func(...any) error {
+		return func(args ...any) error {
 			f.calls = append(f.calls, name)
+			f.actionArgs = args
 			return *err
 		}
 	}
@@ -87,11 +89,11 @@ func newActionFixture() *actionFixture {
 			f.lookedUpBy = adminID
 			return f.booking, f.getBookingErr
 		},
-		confirmBooking:       func(context.Context, string, string) error { return confirm() },
-		cancelBookingByUser:  func(context.Context, string, string) error { return cancelUser() },
-		cancelBookingByAdmin: func(context.Context, string, string) error { return cancelAdmin() },
-		completeBooking:      func(context.Context, string, string) error { return complete() },
-		setNoShowBooking:     func(context.Context, string, string) error { return noShow() },
+		confirmBooking:       func(_ context.Context, bookingID, actorID string) error { return confirm(bookingID, actorID) },
+		cancelBookingByUser:  func(_ context.Context, bookingID, actorID string) error { return cancelUser(bookingID, actorID) },
+		cancelBookingByAdmin: func(_ context.Context, bookingID, actorID string) error { return cancelAdmin(bookingID, actorID) },
+		completeBooking:      func(_ context.Context, bookingID, actorID string) error { return complete(bookingID, actorID) },
+		setNoShowBooking:     func(_ context.Context, bookingID, actorID string) error { return noShow(bookingID, actorID) },
 		updateBookingSlot: func(context.Context, string, string, time.Time) error {
 			f.calls = append(f.calls, "update_booking")
 			return f.updateBookingErr
@@ -375,6 +377,8 @@ func TestCancelBookingByAdmin(t *testing.T) {
 			So(f.calls, ShouldResemble, []string{"get_booking", "cancel_admin", "free_slot", "audit"})
 			So(f.freed, ShouldEqual, slotA)
 			So(f.freedBy, ShouldEqual, admin)
+			So(f.actionArgs, ShouldResemble, []any{bookingID, admin})
+			So(f.action.AdminUserID, ShouldEqual, admin)
 			So(f.action.ActionType, ShouldEqual, auditdomain.ActionCancelBooking)
 			So(f.action.TargetType, ShouldEqual, auditdomain.TargetBooking)
 			So(f.action.TargetID, ShouldEqual, bookingID)
@@ -482,8 +486,8 @@ func TestRescheduleBookingNotificationFailures(t *testing.T) {
 		f := newActionFixture()
 		req := consultationsdomain.RescheduleBookingRequest{BookingID: bookingID, UserID: userID, SlotID: slotB}
 
-		Convey("When the freed slot has a negative duration, the reschedule fails with the cause", func() {
-			f.oldSlot.DurationMinutes = -30
+		Convey("When the new slot has a negative duration, the reschedule fails with the cause", func() {
+			f.slot.DurationMinutes = -30
 			err := f.svc.RescheduleBooking(context.Background(), req)
 
 			So(err, ShouldNotBeNil)

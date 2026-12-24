@@ -88,8 +88,9 @@ groups:
         annotations:
           summary: "The failed-job burst check has not run successfully for over 10 minutes"
 
+      # The second arm covers a task that runs but has not succeeded since the worker started.
       - alert: DailyTaskStale
-        expr: time() - max by (task) (job_last_success_timestamp_seconds{task=~"generate_slots|.*_cleanup.*"}) > 176400
+        expr: time() - max by (task) (job_last_success_timestamp_seconds{task=~"generate_slots|expire_bookings|.*_cleanup.*"}) > 176400 or (sum by (task) (job_runs_total{task=~"generate_slots|expire_bookings|.*_cleanup.*"}) > 0 unless max by (task) (job_last_success_timestamp_seconds)) and on () (time() - max(process_start_time_seconds{job="worker"}) > 176400)
         labels:
           severity: warning
         annotations:
@@ -114,7 +115,7 @@ groups:
           summary: "Container {{ $labels.name }} uses over 90% of its memory limit"
 
       - alert: DatabasePoolSaturated
-        expr: db_acquired_connections / (db_total_connections > 0) > 0.9
+        expr: db_acquired_connections / (db_max_connections > 0) > 0.9
         for: 5m
         labels:
           severity: warning

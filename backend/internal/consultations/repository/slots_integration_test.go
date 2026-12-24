@@ -60,7 +60,7 @@ func TestGetAvailableSlots_Integration(t *testing.T) {
 				testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-05-01", "13:00", "booked")
 				testutil.InsertTestConsultationSlot(t, tx, consultantID, "2031-06-01", "09:00", "available")
 
-				got, total, err := repo.GetAvailableSlots(ctx, day("2031-05-01"), day("2031-05-31"), nil)
+				got, total, err := repo.GetAvailableSlots(ctx, day("2031-05-01"), day("2031-05-31"), day("2031-01-01"), nil)
 
 				So(err, ShouldBeNil)
 				So(total, ShouldEqual, 2)
@@ -69,6 +69,51 @@ func TestGetAvailableSlots_Integration(t *testing.T) {
 				So(got[0].StartTime, ShouldEqual, "09:00")
 				So(got[0].DurationMinutes, ShouldEqual, 120)
 				So(got[1].ID, ShouldEqual, late)
+			})
+		})
+
+		Convey("GetAvailableSlots hides slots that start before the notice period and those of a demoted consultant", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				consultant := testutil.InsertRandomTestUser(t, tx)
+				testutil.InsertTestConsultationSlot(t, tx, consultant, "2031-08-01", "09:00", "available")
+				bookable := testutil.InsertTestConsultationSlot(t, tx, consultant, "2031-08-01", "11:00", "available")
+				list := func() ([]*consultationsdomain.PublicSlot, int) {
+					got, total, err := repo.GetAvailableSlots(ctx, day("2031-08-01"), day("2031-08-01"), day("2031-08-01").Add(11*time.Hour), &consultant)
+					So(err, ShouldBeNil)
+					return got, total
+				}
+
+				got, total := list()
+				So(total, ShouldEqual, 1)
+				So(got[0].ID, ShouldEqual, bookable)
+
+				_, err := tx.Exec(ctx, `UPDATE users SET role = 'user' WHERE id = $1`, consultant)
+				So(err, ShouldBeNil)
+				_, total = list()
+				So(total, ShouldEqual, 0)
+			})
+		})
+
+		Convey("LockAndCountUpcomingBookings counts only live future bookings of the user", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := newIntegrationRepo(tx)
+				consultant := testutil.InsertRandomTestUser(t, tx)
+				client := testutil.InsertRandomTestUser(t, tx)
+				for i, status := range []string{"created", "confirmed", "cancelled", "completed", "created"} {
+					slot := testutil.InsertTestConsultationSlot(t, tx, consultant, "2031-09-01", fmt.Sprintf("%02d:00", 8+i), "booked")
+					briefID, err := insertBooking(ctx, tx, client, slot, status)
+					So(err, ShouldBeNil)
+					if i < 4 {
+						_, err = tx.Exec(ctx, `UPDATE consultation_bookings SET scheduled_at = now() + interval '1 day' WHERE brief_id = $1`, briefID)
+						So(err, ShouldBeNil)
+					}
+				}
+
+				count, err := repo.LockAndCountUpcomingBookings(ctx, client)
+
+				So(err, ShouldBeNil)
+				So(count, ShouldEqual, 2)
 			})
 		})
 
@@ -88,7 +133,7 @@ func TestGetAvailableSlots_Integration(t *testing.T) {
 
 				for id, want := range map[string]int{active: 1, blocked: 0, deleted: 0} {
 					consultant := id
-					got, total, err := repo.GetAvailableSlots(ctx, day("2031-07-01"), day("2031-07-01"), &consultant)
+					got, total, err := repo.GetAvailableSlots(ctx, day("2031-07-01"), day("2031-07-01"), day("2031-01-01"), &consultant)
 					So(err, ShouldBeNil)
 					So(total, ShouldEqual, want)
 					So(got, ShouldHaveLength, want)
@@ -198,12 +243,12 @@ func TestSlotsConsultantFilter_Integration(t *testing.T) {
 				firstSlot := testutil.InsertTestConsultationSlot(t, tx, first, "2031-05-01", "09:00", "available")
 				testutil.InsertTestConsultationSlot(t, tx, second, "2031-05-01", "09:00", "available")
 
-				all, total, err := repo.GetAvailableSlots(ctx, day("2031-05-01"), day("2031-05-01"), nil)
+				all, total, err := repo.GetAvailableSlots(ctx, day("2031-05-01"), day("2031-05-01"), day("2031-01-01"), nil)
 				So(err, ShouldBeNil)
 				So(total, ShouldEqual, 2)
 				So(all, ShouldHaveLength, 2)
 
-				mine, total, err := repo.GetAvailableSlots(ctx, day("2031-05-01"), day("2031-05-01"), &first)
+				mine, total, err := repo.GetAvailableSlots(ctx, day("2031-05-01"), day("2031-05-01"), day("2031-01-01"), &first)
 				So(err, ShouldBeNil)
 				So(total, ShouldEqual, 1)
 				So(mine, ShouldHaveLength, 1)

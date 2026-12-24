@@ -58,8 +58,8 @@ func WithTestTx(t *testing.T, pool *pgxpool.Pool, fn func(ctx context.Context, t
 const dummyUserPasswordHash = "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy"
 
 const insertTestUserSQL = `
-	INSERT INTO users (email, password_hash, role, status)
-	VALUES ($1, $2, 'user', 'active')
+	INSERT INTO users (email, password_hash, role, status, email_verified_at)
+	VALUES ($1, $2, 'user', 'active', now())
 	RETURNING id`
 
 // RandomTestEmail generates a unique email, prefixed by the caller's package (e.g. "courses-repo").

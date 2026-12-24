@@ -192,6 +192,20 @@ func NewSessionCleanupWorker(queryRunner db.QueryRunner, jsonLogger *logger.Logg
 	return NewCleanupWorker[SessionCleanupWorker](queryRunner, jsonLogger, pollInterval, queryDeleteExpiredSessions, nameSessionCleanup)
 }
 
+// failedJobRetention bounds how long a resolved failed job, whose payload holds personal data, is kept.
+const failedJobRetention = "30 days"
+
+var queryDeleteResolvedFailedJobs = batchDeleteSQL("failed_jobs",
+	fmt.Sprintf("resolved_at < now() - interval '%s'", failedJobRetention))
+
+// FailedJobCleanupWorker is a phantom type parameterizing CleanupWorker[T] for failed_jobs.
+type FailedJobCleanupWorker string
+
+// NewFailedJobCleanupWorker returns a CleanupWorker that deletes failed jobs resolved longer than failedJobRetention ago.
+func NewFailedJobCleanupWorker(queryRunner db.QueryRunner, jsonLogger *logger.Logger, pollInterval time.Duration) *CleanupWorker[FailedJobCleanupWorker] {
+	return NewCleanupWorker[FailedJobCleanupWorker](queryRunner, jsonLogger, pollInterval, queryDeleteResolvedFailedJobs, nameFailedJobCleanup)
+}
+
 // emailNotificationRetention keeps the email delivery records of notifications long enough for support questions;
 // in-app notifications (the bell) are never removed here.
 const emailNotificationRetention = "90 days"

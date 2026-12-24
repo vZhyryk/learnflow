@@ -205,12 +205,11 @@ func (w *AnnouncementFanOutWorker) validatePayload(ctx context.Context, p events
 // fetchAnnouncement loads the announcement by ID, mapping "not found" to an error.
 func (w *AnnouncementFanOutWorker) fetchAnnouncement(ctx context.Context, id string) (*admindomain.Announcement, error) {
 	announcement, err := w.announcementRepo.GetAnnouncementByID(ctx, id)
+	if errors.Is(err, admindomain.ErrAnnouncementNotFound) {
+		return nil, invalidPayloadError{fmt.Errorf("worker.fetchAnnouncement: invalid payload: announcement with id %s doesn't exist", id)}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("worker.fetchAnnouncement: %w", err)
-	}
-
-	if announcement == nil {
-		return nil, invalidPayloadError{fmt.Errorf("worker.fetchAnnouncement: invalid payload: announcement with id %s doesn't exist", id)}
 	}
 
 	return announcement, nil
@@ -264,6 +263,22 @@ func (w *AnnouncementFanOutWorker) handleMessageError(ctx context.Context, raw s
 	w.dlq.Write(ctx, w.eventType, w.aggregationType, json.RawMessage(raw), err, 0)
 }
 
+// moveToDLQ writes the failed fan-out to failed_jobs and clears the idempotency key so a requeue is not skipped;
+// when nothing was stored the key stays. The context outlives shutdown, which would otherwise lose both.
+func (w *AnnouncementFanOutWorker) moveToDLQ(ctx context.Context, payload *events.AnnouncementPayload, key string, err error) {
+	w.logger.Error(err, nil)
+	ctx, cancel := settleContext(ctx)
+	defer cancel()
+
+	if dlqErr := w.dlq.Persist(ctx, w.eventType, w.aggregationType, payload, err, attemptsCount); dlqErr != nil {
+		w.logger.Error(dlqErr, nil)
+		return
+	}
+	if delErr := w.redisClient.Del(ctx, key).Err(); delErr != nil {
+		w.logger.Error(fmt.Errorf("%s: idempotency key cleanup: %w", w.eventType, delErr), nil)
+	}
+}
+
 // fanOutLeaseTTL is how long a crashed fan-out blocks a replay of the same announcement; a completed
 // fan-out extends the key to fanOutDoneTTL.
 const (
@@ -271,11 +286,8 @@ const (
 	fanOutDoneTTL  = 24 * time.Hour
 )
 
-// processAndHandleFailure fans the announcement out. The idempotency key and the DLQ write use a context
-// that survives shutdown, otherwise a SIGTERM mid-fan-out would lose both the event and the key cleanup.
+// processAndHandleFailure fans the announcement out; the bookkeeping after it survives shutdown.
 func (w *AnnouncementFanOutWorker) processAndHandleFailure(ctx context.Context, payload *events.AnnouncementPayload, announcement *admindomain.Announcement, key string) string {
-	settleCtx := context.WithoutCancel(ctx)
-
 	attempts := 0
 	err := retry.Do(ctx, attemptsCount, func() error {
 		attempts++
@@ -283,13 +295,12 @@ func (w *AnnouncementFanOutWorker) processAndHandleFailure(ctx context.Context, 
 	})
 	w.metrics.AddRetries(nameAnnouncementFanOut, attempts-1)
 	if err != nil {
-		w.logger.Error(err, nil)
-		w.dlq.Write(settleCtx, w.eventType, w.aggregationType, payload, err, attemptsCount)
-		if delErr := w.redisClient.Del(settleCtx, key).Err(); delErr != nil {
-			w.logger.Error(fmt.Errorf("%s: idempotency key cleanup: %w", w.eventType, delErr), nil)
-		}
+		w.moveToDLQ(ctx, payload, key, err)
 		return metrics.ResultFailed
 	}
+
+	settleCtx, cancel := settleContext(ctx)
+	defer cancel()
 
 	if setErr := w.redisClient.Set(settleCtx, key, "done", fanOutDoneTTL).Err(); setErr != nil {
 		w.logger.Error(fmt.Errorf("%s: idempotency key finalize: %w", w.eventType, setErr), nil)

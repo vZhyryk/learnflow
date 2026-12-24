@@ -302,34 +302,6 @@ func TestMarkAccountRecoveryTokenUsed(t *testing.T) {
 	runTokenMarkTests(t, "account recovery tokens", (*Repository).MarkAccountRecoveryTokenUsed)
 }
 
-func TestDeleteExpiredTokens(t *testing.T) {
-	Convey("Given a tokens repository", t, func() {
-		var fakeErr error
-		var callCount int
-		repo := newTestRepo(&testutil.MockQueryRunner{
-			ExecFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-				callCount++
-				return pgconn.NewCommandTag("DELETE 2"), fakeErr
-			},
-		})
-
-		Convey("When all queries succeed", func() {
-			total, err := repo.DeleteExpiredTokens(context.Background())
-			So(err, ShouldBeNil)
-			So(total, ShouldEqual, 8) // 4 queries × 2 rows each
-			So(callCount, ShouldEqual, 4)
-		})
-
-		Convey("When a query fails mid-way", func() {
-			callCount = 0
-			fakeErr = testutil.ErrDB
-			_, err := repo.DeleteExpiredTokens(context.Background())
-			testutil.AssertUnexpectedDBError(err, "db error")
-			So(callCount, ShouldEqual, 1)
-		})
-	})
-}
-
 // Token tables (email_verification_tokens, password_reset_tokens,
 // email_change_tokens, account_recovery_tokens) have no deleted_at column
 // and are not in the soft-deletable table list

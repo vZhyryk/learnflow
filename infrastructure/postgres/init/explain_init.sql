@@ -1,6 +1,6 @@
 -- LearnFlow database initialization — annotated version
 -- PostgreSQL 17+; run once on empty volume via /docker-entrypoint-initdb.d/
--- Synced through: migration 000022
+-- Synced through: migration 000025
 --
 -- GLOBAL DESIGN DECISIONS
 -- ───────────────────────
@@ -952,7 +952,7 @@ CREATE TABLE consultation_slots (
     duration_minutes   integer     NOT NULL CONSTRAINT consultation_slots_duration_minutes_check CHECK (duration_minutes > 0),
 
     -- [DEFAULT 'available']: New slots are immediately available. Status transitions:
-    -- available → booked (when a booking is confirmed for this slot)
+    -- available → booked (as soon as a booking is created for this slot)
     -- available → blocked (admin blocks the slot, e.g., holiday)
     -- booked → available would happen on cancellation (handled in app).
     status             text        NOT NULL DEFAULT 'available' CONSTRAINT consultation_slots_status_check CHECK (status IN ('available', 'booked', 'blocked')),
@@ -980,8 +980,7 @@ CREATE INDEX idx_consultation_slots_date_start_time_available
 CREATE INDEX idx_consultation_slots_date_start_time_booked
     ON consultation_slots(date, start_time) WHERE status = 'booked';
 
--- CLAUDE.md event flow: POST /briefs → Save Brief → Emit "brief_submitted"
---   → BriefSubmittedWorker: Create Booking → Emit "booking_created"
+-- Booking flow: the brief and the booking are written in one transaction; emails go through event_outbox.
 --
 -- [Separate brief and booking tables]: A brief is the user's request (goal, context).
 -- A booking is the scheduled session that results from processing the brief.
@@ -1079,7 +1078,7 @@ CREATE INDEX idx_consultation_bookings_user_id_status ON consultation_bookings(u
 
 -- [scheduled_at index]: Admin dashboard "upcoming sessions" query:
 --   SELECT * FROM consultation_bookings WHERE scheduled_at > now() ORDER BY scheduled_at ASC
--- Partial (WHERE NOT NULL) skips unscheduled rows (status='created', not yet confirmed).
+-- The partial predicate is kept from the time scheduled_at was nullable; it is set on every booking now.
 CREATE INDEX idx_consultation_bookings_scheduled_at
     ON consultation_bookings(scheduled_at) WHERE scheduled_at IS NOT NULL;
 
@@ -1590,8 +1589,9 @@ CREATE TABLE admin_actions (
     -- added in migration 000014 (content admin actions, P&L expense recording).
     -- The polymorphic pattern (no FK, discriminated by target_type) is the same
     -- as payment_line_items.resource_id.
+    -- [content_item] / [expense]: 000025 restores them on databases built with the first version of 000018.
     -- [consultation_slot]: added in migration 000018 (bulk block/unblock of slots is audited).
-    -- [brief] / 'add_notes_brief': added in migration 000019 (admin review notes on a brief are audited).
+    -- [brief] / 'add_notes': added in migration 000019 (admin review notes on a brief are audited).
     target_type     text        NOT NULL CONSTRAINT admin_actions_target_type_check CHECK (target_type IN ('user', 'booking', 'brief', 'course', 'failed_job', 'payment', 'support_chat', 'review', 'announcement', 'article', 'gift_coupon', 'content_item', 'expense', 'consultation_slot')),
 
     -- [no FK on target_id — polymorphic reference]:

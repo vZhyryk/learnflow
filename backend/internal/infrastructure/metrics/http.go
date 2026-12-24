@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -51,8 +52,19 @@ func (m *HTTPMetrics) Begin() (end func(method, pattern string, status int)) {
 		m.inFlight.Dec()
 
 		route := RouteLabel(pattern)
+		method = methodLabel(method)
 		m.requests.WithLabelValues(method, route, strconv.Itoa(status)).Inc()
 		m.duration.WithLabelValues(method, route).Observe(time.Since(start).Seconds())
+	}
+}
+
+// methodLabel keeps the method label bounded: a client may send any token as a method.
+func methodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return method
+	default:
+		return "other"
 	}
 }
 

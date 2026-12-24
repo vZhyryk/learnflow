@@ -91,7 +91,7 @@ func TestRegisterServiceOutcomes(t *testing.T) {
 		Convey("Valid request → 201 with message", func() {
 			f.svcResult = "user-123"
 			w := f.doRequest(validRegisterBody)
-			So(w.Code, ShouldEqual, http.StatusCreated)
+			So(w.Code, ShouldEqual, http.StatusAccepted)
 			body := decodeBody(t, w.Body.Bytes())
 			So(body["message"], ShouldNotBeNil)
 		})

@@ -57,7 +57,7 @@ const (
 		)
 		INSERT INTO notifications (user_id, kind, channel, title, body, delivery_status, payload_json, sent_at)
 		SELECT recipient_id, 'reminder', 'in_app', 'Consultation reminder',
-			'Your consultation starts in ' || hours_before || ' hours.', 'sent',
+			'Your consultation starts in less than ' || hours_before || ' hours.', 'sent',
 			jsonb_build_object('booking_id', booking_id), now()
 		FROM sent
 	`

@@ -2,6 +2,7 @@ package consultationsservice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,7 +13,8 @@ import (
 
 // GetAvailableSlots returns the free slots of the range, optionally of one consultant.
 func (s *Service) GetAvailableSlots(ctx context.Context, slotRange consultationsdomain.SlotRange, consultantID *string) ([]*consultationsdomain.PublicSlot, int, error) {
-	slots, count, err := s.slotRepo.GetAvailableSlots(ctx, slotRange.From, slotRange.To, consultantID)
+	notBefore := time.Now().Add(consultationsdomain.BookingMinNotice).In(s.schedule.Location)
+	slots, count, err := s.slotRepo.GetAvailableSlots(ctx, slotRange.From, slotRange.To, notBefore, consultantID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("service.GetAvailableSlots: %w", err)
 	}
@@ -122,13 +124,15 @@ func (s *Service) GenerateSlots(ctx context.Context) error {
 	from := time.Now().In(s.schedule.Location)
 	dates, starts := s.schedule.SlotsBetween(from, from.AddDate(0, 0, s.schedule.HorizonDays))
 
+	// One consultant's failure must not leave the others without slots.
+	var failed []error
 	for _, c := range consultants {
 		if err = s.slotRepo.CreateSlotsIfMissing(ctx, c.ID, dates, starts, s.schedule.DurationMinutes); err != nil {
-			return fmt.Errorf("service.GenerateSlots: create slots for consultant %s: %w", c.ID, err)
+			failed = append(failed, fmt.Errorf("service.GenerateSlots: create slots for consultant %s: %w", c.ID, err))
 		}
 	}
 
-	return nil
+	return errors.Join(failed...)
 }
 
 // GetConsultants returns the consultants a client can choose from.

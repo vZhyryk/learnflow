@@ -35,9 +35,13 @@ func (s *Service) logoutEverywhere(ctx context.Context, caller, userID string, r
 	return s.revokeAllUserTokens(ctx, caller, userID)
 }
 
-// revokeAllUserTokens invalidates every access token issued to userID so far (tokens issued later keep working).
+// revokeAllUserTokens invalidates the password reset links and every access token issued to userID so far.
 // Redis cannot roll back, so callers run it as the last fallible step; a failure is reported as ErrBlocklistUnavailable.
 func (s *Service) revokeAllUserTokens(ctx context.Context, caller, userID string) error {
+	if err := s.tokenRepo.InvalidatePasswordResetTokens(ctx, userID); err != nil {
+		return fmt.Errorf("%s: invalidate reset tokens: %w", caller, err)
+	}
+
 	if err := s.blocklist.RevokeUserTokens(ctx, userID, tokens.BlockMarkTTL); err != nil {
 		return fmt.Errorf("%s: revoke tokens: %w: %w", caller, authdomain.ErrBlocklistUnavailable, err)
 	}

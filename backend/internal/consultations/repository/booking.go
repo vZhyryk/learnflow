@@ -36,6 +36,21 @@ func (rep *Repository) CreateBooking(ctx context.Context, booking *consultations
 	return createdBooking, nil
 }
 
+// LockAndCountUpcomingBookings takes a transaction-scoped lock on the user and counts their live future bookings;
+// the lock is a statement of its own so that the count sees what a concurrent booking committed.
+func (rep *Repository) LockAndCountUpcomingBookings(ctx context.Context, userID string) (int, error) {
+	if _, err := rep.QueryRunner(ctx).Exec(ctx, lockUserBookingsSQL, userID); err != nil {
+		return 0, fmt.Errorf("repository.LockAndCountUpcomingBookings: lock: %w", err)
+	}
+
+	var count int
+	if err := rep.QueryRunner(ctx).QueryRow(ctx, countUpcomingBookingsSQL, userID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("repository.LockAndCountUpcomingBookings: count: %w", err)
+	}
+
+	return count, nil
+}
+
 // UpdateBookingSlot moves the booking to another slot and refreshes its consultation time.
 func (rep *Repository) UpdateBookingSlot(ctx context.Context, id, slotID string, scheduledAt time.Time) error {
 	tag, err := rep.QueryRunner(ctx).Exec(ctx, updateBookingSlotSQL, id, slotID, scheduledAt)
@@ -66,6 +81,52 @@ func (rep *Repository) ConfirmBooking(ctx context.Context, id, adminID string) e
 	}
 
 	return nil
+}
+
+// CancelBooking cancels a live booking whoever owns it.
+func (rep *Repository) CancelBooking(ctx context.Context, id string) error {
+	tag, err := rep.QueryRunner(ctx).Exec(ctx, cancelBookingSQL, id)
+	if err != nil {
+		return fmt.Errorf("repository.CancelBooking: %w", err)
+	}
+
+	if tag.RowsAffected() == 0 {
+		return consultationsdomain.ErrBookingInvalidState
+	}
+
+	return nil
+}
+
+// GetUpcomingBookingsOfUser locks and returns the live future bookings where the user is the client or the consultant.
+func (rep *Repository) GetUpcomingBookingsOfUser(ctx context.Context, userID string) ([]*consultationsdomain.Booking, error) {
+	return rep.listBookings(ctx, "GetUpcomingBookingsOfUser", getUpcomingBookingsOfUserSQL, userID)
+}
+
+// GetUnconfirmedBookings locks and returns future bookings still unconfirmed and untouched since olderThan.
+func (rep *Repository) GetUnconfirmedBookings(ctx context.Context, olderThan time.Time) ([]*consultationsdomain.Booking, error) {
+	return rep.listBookings(ctx, "GetUnconfirmedBookings", getUnconfirmedBookingsSQL, olderThan)
+}
+
+func (rep *Repository) listBookings(ctx context.Context, method, query string, arg any) ([]*consultationsdomain.Booking, error) {
+	rows, err := rep.QueryRunner(ctx).Query(ctx, query, arg)
+	if err != nil {
+		return nil, fmt.Errorf("repository.%s: query: %w", method, err)
+	}
+	defer rows.Close()
+
+	var bookings []*consultationsdomain.Booking
+	for rows.Next() {
+		booking, scanErr := scanBooking(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("repository.%s: scan: %w", method, scanErr)
+		}
+		bookings = append(bookings, booking)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("repository.%s: rows: %w", method, err)
+	}
+
+	return bookings, nil
 }
 
 // CancelBookingByUser cancels the user's own booking that is not already cancelled or completed.

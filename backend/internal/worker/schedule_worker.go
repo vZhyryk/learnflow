@@ -65,6 +65,19 @@ type SlotGenerator interface {
 	GenerateSlots(ctx context.Context) error
 }
 
+// ExpireBookings tags the ScheduledWorker instantiation that releases unconfirmed bookings.
+type ExpireBookings string
+
+// BookingExpirer cancels bookings nobody confirmed; consultationservice.Service implements it.
+type BookingExpirer interface {
+	ExpireUnconfirmedBookings(ctx context.Context) error
+}
+
+// NewExpireBookingsWorker returns a ScheduledWorker that releases unconfirmed bookings on every interval.
+func NewExpireBookingsWorker(jsonLogger *logger.Logger, interval time.Duration, expirer BookingExpirer) *ScheduledWorker[ExpireBookings] {
+	return NewScheduledWorker[ExpireBookings](jsonLogger, interval, nameExpireBookings, expirer.ExpireUnconfirmedBookings)
+}
+
 // NewGenerateSlotsWorker returns a ScheduledWorker that tops up consultation slots on every interval (SLOT-01).
 func NewGenerateSlotsWorker(jsonLogger *logger.Logger, interval time.Duration, generator SlotGenerator) *ScheduledWorker[GenerateSlots] {
 	return NewScheduledWorker[GenerateSlots](jsonLogger, interval, nameGenerateSlots, generator.GenerateSlots)

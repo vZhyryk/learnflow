@@ -5,7 +5,6 @@ package worker
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"testing"
 	"time"
 
@@ -13,6 +12,7 @@ import (
 	"learnflow_backend/internal/shared/testutil"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/smartystreets/goconvey/convey"
 )
 
@@ -176,7 +176,7 @@ func TestBookingReminderPollerPoll_Integration(t *testing.T) {
 					So(channel, ShouldEqual, "in_app")
 					So(status, ShouldEqual, "sent")
 					So(title, ShouldEqual, "Consultation reminder")
-					So(body, ShouldEqual, "Your consultation starts in 24 hours.")
+					So(body, ShouldEqual, "Your consultation starts in less than 24 hours.")
 					So(payload, ShouldEqual, `{"booking_id": "`+f.bookingID+`"}`)
 				}
 
@@ -186,10 +186,10 @@ func TestBookingReminderPollerPoll_Integration(t *testing.T) {
 			})
 		})
 
-		Convey("A failed publish keeps the reminder pending with a counted attempt, and the third failure ends it", func() {
+		Convey("A rejected publish keeps the reminder pending with a counted attempt, and the third failure ends it", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				f := insertReminderFixture(ctx, t, tx, "confirmed", reminderDue)
-				publisher := &mockPublisher{publish: func(context.Context, events.EventType, any) error { return errors.New("redis down") }}
+				publisher := &mockPublisher{publish: func(context.Context, events.EventType, any) error { return errQueueRejected }}
 				poller := newReminderPoller(tx, publisher)
 
 				poller.poll(ctx)
@@ -199,7 +199,7 @@ func TestBookingReminderPollerPoll_Integration(t *testing.T) {
 				So(tx.QueryRow(ctx, `SELECT status, attempt_count, last_error FROM booking_reminders WHERE id = $1`, f.clientReminderID).Scan(&status, &attempts, &lastError), ShouldBeNil)
 				So(status, ShouldEqual, "pending")
 				So(attempts, ShouldEqual, 1)
-				So(lastError, ShouldContainSubstring, "redis down")
+				So(lastError, ShouldContainSubstring, "WRONGTYPE")
 
 				poller.poll(ctx)
 				poller.poll(ctx)
@@ -233,4 +233,58 @@ func TestBookingReminderCleanup_Integration(t *testing.T) {
 			So(recentLeft, ShouldEqual, 2)
 		})
 	})
+}
+
+func TestBookingReminderPollerConcurrency_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given committed due reminders and two pollers", t, func() {
+		ctx := context.Background()
+		setup, err := pool.Begin(ctx)
+		So(err, ShouldBeNil)
+		f := insertReminderFixture(ctx, t, setup, "confirmed", reminderDue)
+		So(setup.Commit(ctx), ShouldBeNil)
+		t.Cleanup(func() { deleteReminderFixture(t, pool, f) })
+
+		Convey("The rows one poller holds are skipped by the other", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, first pgx.Tx) {
+				held, err := newReminderPoller(first, nil).getList(ctx)
+				So(err, ShouldBeNil)
+				So(held, ShouldHaveLength, 2)
+
+				testutil.WithTestTx(t, pool, func(ctx context.Context, second pgx.Tx) {
+					other, err := newReminderPoller(second, nil).getList(ctx)
+					So(err, ShouldBeNil)
+					So(other, ShouldBeEmpty)
+				})
+			})
+		})
+	})
+}
+
+func deleteReminderFixture(t *testing.T, pool *pgxpool.Pool, f reminderFixture) {
+	t.Helper()
+
+	ctx := context.Background()
+	var slotID, briefID string
+	if err := pool.QueryRow(ctx, `SELECT slot_id, brief_id FROM consultation_bookings WHERE id = $1`, f.bookingID).Scan(&slotID, &briefID); err != nil {
+		t.Logf("cleanup: %v", err)
+		return
+	}
+	users := []string{f.clientID, f.consultantID}
+	for _, stmt := range []struct {
+		sql string
+		arg any
+	}{
+		{`DELETE FROM booking_reminders WHERE booking_id = $1`, f.bookingID},
+		{`DELETE FROM consultation_bookings WHERE id = $1`, f.bookingID},
+		{`DELETE FROM consultation_briefs WHERE id = $1`, briefID},
+		{`DELETE FROM consultation_slots WHERE id = $1`, slotID},
+		{`DELETE FROM user_profiles WHERE user_id = ANY($1)`, users},
+		{`DELETE FROM users WHERE id = ANY($1)`, users},
+	} {
+		if _, err := pool.Exec(ctx, stmt.sql, stmt.arg); err != nil {
+			t.Logf("cleanup: %v", err)
+		}
+	}
 }

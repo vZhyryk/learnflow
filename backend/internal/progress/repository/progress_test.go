@@ -18,24 +18,13 @@ func TestExists(t *testing.T) {
 	Convey("Given a repository whose existence queries return a flag", t, func() {
 		var found bool
 		var scanErr error
-		var gotArgs []any
 		repo := newTestRepo(&testutil.MockQueryRunner{
-			QueryRowFn: func(_ context.Context, _ string, args ...any) pgx.Row {
-				gotArgs = args
+			QueryRowFn: func(context.Context, string, ...any) pgx.Row {
 				return &testutil.MockRow{ScanFn: func(dest ...any) error {
 					*testutil.CastBool(dest[0], 0) = found
 					return scanErr
 				}}
 			},
-		})
-
-		Convey("ContentExists passes the id and returns the flag", func() {
-			found = true
-			got, err := repo.ContentExists(context.Background(), "content-1")
-
-			So(err, ShouldBeNil)
-			So(got, ShouldBeTrue)
-			So(gotArgs, ShouldResemble, []any{"content-1"})
 		})
 
 		Convey("UserExists returns false when there is no such user", func() {
@@ -48,11 +37,7 @@ func TestExists(t *testing.T) {
 		Convey("A failing query is wrapped with the method name", func() {
 			scanErr = testutil.ErrDBUnexpected
 
-			_, err := repo.ContentExists(context.Background(), "content-1")
-			So(err, ShouldWrap, testutil.ErrDBUnexpected)
-			So(err.Error(), ShouldContainSubstring, "repository.ContentExists")
-
-			_, err = repo.UserExists(context.Background(), testUserID)
+			_, err := repo.UserExists(context.Background(), testUserID)
 			So(err.Error(), ShouldContainSubstring, "repository.UserExists")
 		})
 	})
@@ -121,11 +106,11 @@ func TestCompleteContent(t *testing.T) {
 }
 
 func TestRecalculateCourses(t *testing.T) {
-	testutil.TestListMethod(t, "RecalculateCourses",
+	testutil.TestListMethod(t, "RecalculateCoursesByContent",
 		func(runner *testutil.MockQueryRunner) func(context.Context, pagination.Params) ([]progressdomain.CourseChange, error) {
 			repo := newTestRepo(runner)
 			return func(ctx context.Context, _ pagination.Params) ([]progressdomain.CourseChange, error) {
-				return repo.RecalculateCourses(ctx, testUserID, "content-1")
+				return repo.RecalculateCoursesByContent(ctx, testUserID, "content-1")
 			}
 		}, fakeChange, fakeChangeScan)
 }

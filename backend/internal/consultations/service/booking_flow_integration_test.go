@@ -197,10 +197,14 @@ func TestConfirmAndComplete_Flow_Integration(t *testing.T) {
 		})
 
 		Convey("Only a confirmed booking is completed, and only by the consultant of its slot", func() {
+			// Confirmation is only possible ahead of the start, so the unconfirmed case is checked first.
 			f.moveToPast()
 			So(errors.Is(f.svc.CompleteBooking(ctx, f.bookingID, f.adminID), consultationsdomain.ErrBookingInvalidState), ShouldBeTrue)
 
+			_, err := f.pool.Exec(ctx, `UPDATE consultation_bookings SET scheduled_at = now() + interval '1 day' WHERE id = $1`, f.bookingID)
+			So(err, ShouldBeNil)
 			So(f.svc.ConfirmBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)
+			f.moveToPast()
 			So(errors.Is(f.svc.CompleteBooking(ctx, f.bookingID, f.newUser(t)), consultationsdomain.ErrBookingNotFound), ShouldBeTrue)
 
 			So(f.svc.CompleteBooking(ctx, f.bookingID, f.adminID), ShouldBeNil)

@@ -157,6 +157,14 @@ func (c *ContentItem) checkMediaReady() error {
 	return nil
 }
 
+// WithoutMedia returns a copy for public responses: the media links are the paid part and need access.
+func (c *ContentItem) WithoutMedia() *ContentItem {
+	public := *c
+	public.VideoURL, public.FileURL = nil, nil
+
+	return &public
+}
+
 // CreateContentItemRequest carries the fields needed to create a new draft ContentItem.
 type CreateContentItemRequest struct {
 	Slug             string      `json:"slug"`

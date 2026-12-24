@@ -102,6 +102,8 @@ type User struct {
 	Email     string `json:"-"`
 	// Active is false for a blocked or soft-deleted account, which gets no notifications; only GetUserByID sets it.
 	Active bool `json:"-"`
+	// Admin tells whether the account may still conduct consultations; only GetUserByID sets it.
+	Admin bool `json:"-"`
 }
 
 // SlotBooking identifies the brief and the client of the live booking that holds a slot, for the admin calendar.

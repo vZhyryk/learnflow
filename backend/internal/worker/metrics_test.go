@@ -149,7 +149,7 @@ func TestPollerTickMetrics(t *testing.T) {
 		}
 		p := newTestPoller(runner, &mockPublisher{publish: func(_ context.Context, eventType events.EventType, _ any) error {
 			if eventType == events.EventUserDeleted {
-				return testutil.ErrRedisUnavailable
+				return errQueueRejected
 			}
 			published++
 			return nil

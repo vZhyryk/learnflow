@@ -22,6 +22,12 @@ const (
 // BookingMinNotice is how long before a slot starts it can still be booked.
 const BookingMinNotice = 2 * time.Hour
 
+// MaxUpcomingBookings limits how many future consultations one user holds at once, as booking is not paid yet.
+const MaxUpcomingBookings = 3
+
+// UnconfirmedBookingTTL is how long a booking waits for the consultant's confirmation before its slot is released.
+const UnconfirmedBookingTTL = 48 * time.Hour
+
 // RescheduleMinNotice is how long before the consultation a client can still move it to another slot.
 const RescheduleMinNotice = 48 * time.Hour
 
@@ -191,29 +197,6 @@ func (req *CreateBookingRequest) Validate() error {
 	}
 
 	return validateBriefContent(req.GoalType, req.Goal, req.Context)
-}
-
-// UpdateBookingSlotRequest moves a booking to SlotID and refreshes its consultation time; it is built by the reschedule use cases.
-type UpdateBookingSlotRequest struct {
-	BookingID   string    `json:"-"`
-	SlotID      string    `json:"slot_id"`
-	ScheduledAt time.Time `json:"scheduled_at"`
-}
-
-// Validate checks the IDs and that the consultation time is set.
-func (req *UpdateBookingSlotRequest) Validate() error {
-	if !validator.IsValidUUID(req.BookingID) {
-		return ErrInvalidBookingID
-	}
-
-	if !validator.IsValidUUID(req.SlotID) {
-		return ErrInvalidSlotID
-	}
-
-	if req.ScheduledAt.IsZero() {
-		return ErrInvalidScheduledAt
-	}
-	return nil
 }
 
 // BookingActionRequest confirms, cancels or completes a booking; BookingID comes from the path, AdminUserID from the session.

@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 
 	. "github.com/smartystreets/goconvey/convey"
@@ -103,18 +102,12 @@ func TestProcessAndHandleFailureAfterShutdown_Integration(t *testing.T) {
 	Convey("Given a worker whose context is cancelled while a send keeps failing", t, func() {
 		w, key := newRealRedisEmailWorker(t, "test_key:shutdown")
 		w.cfg.Schema = "test.html"
+		w.cfg.EventType = key + ":queue"
 		w.mailer = &mockMailer{send: func(_ string, _ any, _ mailer.CCUser, _ []string) error { return errSendFailed }}
 
-		var dlqCalled bool
-		var dlqCtxErr error
-		w.dlq = NewDLQ(&testutil.MockQueryRunner{
-			ExecFn: func(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-				dlqCalled, dlqCtxErr = true, ctx.Err()
-				return pgconn.NewCommandTag("INSERT 0 1"), nil
-			},
-		}, testutil.NewTestLogger())
-
 		bg := context.Background()
+		queue := w.cfg.EventType
+		Reset(func() { So(w.redisClient.Del(bg, queue).Err(), ShouldBeNil) })
 		So(w.redisClient.Set(bg, key, 1, time.Minute).Err(), ShouldBeNil)
 
 		ctx, cancel := context.WithCancel(bg)
@@ -123,14 +116,12 @@ func TestProcessAndHandleFailureAfterShutdown_Integration(t *testing.T) {
 
 		w.processAndHandleFailure(ctx, &payload, key)
 
-		Convey("The DLQ write runs on a live context, so the failed email is not lost", func() {
-			So(dlqCalled, ShouldBeTrue)
-			So(dlqCtxErr, ShouldBeNil)
-		})
+		Convey("The message goes back to its queue and its key is cleared, so the next start sends it", func() {
+			queued, err := w.redisClient.LRange(bg, queue, 0, -1).Result()
+			So(err, ShouldBeNil)
+			So(queued, ShouldResemble, []string{`{"value":"value"}`})
 
-		Convey("The idempotency key is cleared, so a later requeue is not skipped", func() {
 			exists, err := w.redisClient.Exists(bg, key).Result()
-
 			So(err, ShouldBeNil)
 			So(exists, ShouldEqual, int64(0))
 		})

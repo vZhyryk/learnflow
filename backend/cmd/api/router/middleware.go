@@ -385,3 +385,16 @@ func (route *RouteHandler) roleAllowed(w http.ResponseWriter, r *http.Request, u
 
 	return !answered
 }
+
+// RejectNULBytes answers 400 to a path or query holding %00, which Postgres text cannot store and would turn into a 500.
+func (route *RouteHandler) RejectNULBytes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.ContainsRune(r.URL.Path, 0) || strings.Contains(r.URL.RawQuery, "%00") {
+			helpers.LogRespondError(route.App.Logger, r, "nul_byte_response_write", map[string]any{"method": r.Method}, func() error {
+				return helpers.WriteJSON(w, http.StatusBadRequest, helpers.Envelope{"error": "request must not contain null characters"}, nil)
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

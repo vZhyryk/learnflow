@@ -12,6 +12,11 @@ type Transactor interface {
 	InTransaction(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
+// ContentChecker reports whether a content item is published and not deleted; the content repository implements it.
+type ContentChecker interface {
+	CheckIfContentItemExistsActiveByID(ctx context.Context, contentItemID string) (bool, error)
+}
+
 // AccessChecker checks whether a user has access to a content item.
 type AccessChecker interface {
 	HasAccessContent(ctx context.Context, userID, contentID string) (bool, error)
@@ -24,14 +29,14 @@ type ActivityRecorder interface {
 
 // Repository persists and reads the content and course progress of users.
 type Repository interface {
-	// ContentExists reports whether the content item is published and not deleted.
-	ContentExists(ctx context.Context, contentID string) (bool, error)
 	// LockUserProgress serializes the progress writes of one user until the transaction ends.
 	LockUserProgress(ctx context.Context, userID string) error
 	// CompleteContent marks the item completed; completing it again keeps the first completion time.
 	CompleteContent(ctx context.Context, userID, contentID string) (CompletedContent, error)
-	// RecalculateCourses recomputes the progress of every course the user can access that contains the item.
-	RecalculateCourses(ctx context.Context, userID, contentID string) ([]CourseChange, error)
+	// RecalculateCoursesByContent recomputes the progress of every course the user can access that contains the item.
+	RecalculateCoursesByContent(ctx context.Context, userID, contentID string) ([]CourseChange, error)
+	// RecalculateCourseByID stores the progress of one accessible course only when all its required items are completed.
+	RecalculateCourseByID(ctx context.Context, userID, courseID string) ([]CourseChange, error)
 	// ListUserCourses returns the courses the user has active access to and their total count.
 	ListUserCourses(ctx context.Context, userID string, params pagination.Params) ([]*CourseProgress, int, error)
 	// GetUserCourse returns one accessible course with its items, or ErrCourseNotFound.

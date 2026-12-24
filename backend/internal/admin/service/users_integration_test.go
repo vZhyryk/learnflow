@@ -72,7 +72,7 @@ func newUserOpFixture(t *testing.T, blocklist *redisinfra.Instance) *userOpFixtu
 	authRepo := authrepository.NewRepository(pool)
 	srv := New(
 		Repos{AnnounRepo: adminRepo, UserRepo: adminRepo, ActionRepo: auditrepository.New(pool), SessionRepo: authRepo},
-		Utils{Transactor: db.NewTransactor(pool), Outbox: events.NewOutboxWriter(pool), Blocklist: blocklist},
+		Utils{Transactor: db.NewTransactor(pool), Outbox: events.NewOutboxWriter(pool), Blocklist: blocklist, Bookings: &mockBookings{}, Progress: &mockProgress{}},
 	)
 
 	return &userOpFixture{srv: srv, pool: pool, authRepo: authRepo, redis: realRedis, adminID: adminID, targetID: targetID}

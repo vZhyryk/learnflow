@@ -139,10 +139,10 @@ func TestAnnouncementFanOutWorkerFetchAnnouncement(t *testing.T) {
 			So(err.Error(), ShouldContainSubstring, "fetchAnnouncement")
 		})
 
-		Convey("When the announcement doesn't exist (nil, nil)", func() {
+		Convey("When the announcement doesn't exist ", func() {
 			announcementRepo := &testutil.MockAnnouncementRepo{
 				GetAnnouncementByIDFn: func(_ context.Context, _ string) (*admindomain.Announcement, error) {
-					return nil, nil
+					return nil, admindomain.ErrAnnouncementNotFound
 				},
 			}
 			w := newTestAnnouncementFanOutWorker(&testutil.MockQueryRunner{}, nil, announcementRepo, defaultTestEntityConfigs())
