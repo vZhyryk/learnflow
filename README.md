@@ -7,6 +7,9 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1?style=flat&logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-7-DC382D?style=flat&logo=redis&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat&logo=docker&logoColor=white)
+![Python](https://img.shields.io/badge/Python-CI%20scripts-3776AB?style=flat&logo=python&logoColor=white)
+![Prometheus](https://img.shields.io/badge/Prometheus-Grafana-E6522C?style=flat&logo=prometheus&logoColor=white)
+![CI](https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?style=flat&logo=githubactions&logoColor=white)
 ![Status](https://img.shields.io/badge/Status-In%20Development-orange?style=flat)
 
 > A production-like learning SaaS platform — built to practice clean architecture, event-driven systems, and full-stack engineering at production depth.
@@ -15,19 +18,23 @@
 
 ## Overview
 
-LearnFlow is a **personal engineering project** simulating a real SaaS platform for online learning content and 1:1 consultations. It is deliberately scoped and architected as a production system — not a tutorial app — to exercise patterns that matter in professional backend and full-stack work.
+LearnFlow is a **personal engineering project** simulating a real SaaS platform for online learning content and 1:1 consultations. It is scoped and built like a production system, not a tutorial app, to exercise patterns that matter in backend and full-stack work.
 
-The platform covers the full lifecycle of a learning product: course catalog, video/book/presentation content delivery, consultation booking with availability management, payment processing (Stripe + Przelewy24), notifications, analytics, admin tooling, and P&L reporting.
+The product covers a course catalog, video/book/presentation content, consultation booking, notifications, analytics, admin tooling and, later, payments (Stripe + Przelewy24) and P&L reporting.
 
-**What this project is for:**
+**Current status:** the backend for Phases 1–4 is done (auth, courses and content, admin, consultations with the event flow, progress, metrics, CI). **Next: Phase 4.1, Support Chat** (WebSocket server and support threads, not started). The frontend starts in Phase 5 and payments in Phase 7.
 
-- Practicing clean architecture and strict dependency rules in Go
-- Building event-driven workflows with a transactional outbox pattern
-- Working with a real relational schema (42 tables) designed for production constraints
-- Integrating external services (SMTP email and Prometheus/Grafana today; Stripe, Przelewy24 and Cloudflare R2 planned)
-- SSR frontend with Nuxt 4, Pinia, and a strict layered architecture (frontend work starts in Phase 5)
+### At a glance
 
-**Current status:** Phase 4 of 9 is in progress. Phases 1–3 are complete (Phase 3, Courses, Content & Admin: courses, content, articles, reviews, notes, admin users/announcements/audit trail; its leftover items moved to later phases). **Phase 4 — Consultation Event Flow:** slots, briefs, bookings (create, reschedule, cancel), booking emails, reminders (24 h and 3 h before), the failed-job alerts (digest and critical), the notification inbox and the activity history are done; the worker metrics and the content completion with course progress are done as well. Phase 2 (Auth & Users): JWT sessions, email flows, event-driven workers, unit + real-Postgres integration test coverage.
+| Area | Numbers |
+| --- | --- |
+| HTTP API | about 120 routes on stdlib `net/http` |
+| Database | 42 tables, 26 migrations |
+| Go code | about 29k lines, plus 58k lines of tests in 340 test files (67 files run against real Postgres/Redis) |
+| Coverage | about 93 % merged unit + integration, CI gate at 92 % |
+| Static analysis | 24 golangci-lint linters, ESLint, SonarCloud, govulncheck, gitleaks, actionlint |
+| Monitoring | 19 Prometheus alert rules, 3 Grafana dashboards |
+| CI | 3 GitHub Actions workflows, Python CI scripts with their own tests and `mypy --strict` |
 
 ---
 
@@ -67,7 +74,7 @@ HTTP Request
         PostgreSQL 17           Redis 7
 ```
 
-**Dependency rule:** each layer only imports inward. `domain/` imports nothing from the project except dependency-free leaf packages (`shared/validator`, `shared/pagination`, `shared/ptr`, `audit/domain`). `repository/` imports only `domain/` + infrastructure. `service/` imports `domain/` + `repository/` + `events/`. `transport/` imports `service/` + `infrastructure/`.
+**Dependency rule:** each layer only imports inward. `domain/` imports nothing from the project except dependency-free leaf packages (`shared/validator`, `shared/pagination`, `shared/ptr`, `audit/domain`). `repository/` imports only `domain/` + infrastructure. `service/` imports `domain/` + `repository/` + `events/` (and the stateless `stringsx` and `time` helpers). `transport/` imports `service/` + `infrastructure/`.
 
 **Entrypoints:**
 
@@ -81,69 +88,51 @@ HTTP Request
 
 ## Tech Stack
 
-| Layer                | Technology                                    | Notes                                                 |
-| -------------------- | --------------------------------------------- | ----------------------------------------------------- |
-| **Language**         | Go 1.26.12                                    | `net/http`, `context`, `pgx/v5` — no frameworks       |
-| **Frontend**         | Nuxt 4 + Vue 3.5 + TypeScript 6               | SSR, Pinia, Tailwind CSS 4                            |
-| **Database**         | PostgreSQL 17                                 | UUID PKs, soft deletes, bigint cents, partial indexes |
-| **Cache / Queue**    | Redis 7                                       | Event queue (BLPop), outbox relay                     |
-| **Migrations**       | golang-migrate                                | Sequential `.up.sql` / `.down.sql`                    |
-| **Object Storage**   | Cloudflare R2 (prod) · MinIO (local)          | S3-compatible, swappable via env (client planned)     |
-| **Email**            | SMTP (`gopkg.in/mail.v2`)                     | Worker-side mailer, HTML templates; Resend planned (ADR-002) |
-| **Payments**         | Stripe + Przelewy24 (planned, Phase 7)        | Card + BLIK/bank transfer (PL market)                 |
-| **Observability**    | Prometheus + Grafana                          | API and worker metrics on `/metrics`; Grafana dashboards provisioned |
-| **Testing**          | GoConvey · Vitest · Playwright                | Unit + real-Postgres/Redis integration + e2e          |
-| **Linting**          | golangci-lint (24 linters) · oxlint + ESLint  | Strict configs, CI-enforced                           |
-| **Containerization** | Docker Compose                                | Dev, observability, and full-stack profiles           |
+| Layer | Technology | Notes |
+| --- | --- | --- |
+| **Language** | Go 1.26.12 | `net/http`, `context`, `pgx/v5`; no frameworks |
+| **Frontend** | Nuxt 4, Vue 3.5, TypeScript 6 | Nuxt UI, Pinia, Tailwind CSS 4; scaffold only so far |
+| **Database** | PostgreSQL 17 | UUID keys, soft deletes, bigint amounts, partial indexes; golang-migrate |
+| **Cache / queue** | Redis 7 | event queues (`BLPOP`), outbox relay, rate limits, token blocklist |
+| **Email** | SMTP (`gopkg.in/mail.v2`) | worker-side mailer with HTML templates; Resend planned (ADR-002) |
+| **Object storage** | Cloudflare R2 (prod), MinIO (local) | S3-compatible; client planned |
+| **Payments** | Stripe, Przelewy24 | planned, Phase 7 |
+| **Metrics** | Prometheus, cAdvisor | API, worker, pool, business and container metrics |
+| **Dashboards, alerts** | Grafana, Alertmanager, Mailpit | provisioned from files in the repository |
+| **Testing** | GoConvey, `testing` integration tags | Vitest is installed, the frontend has no tests yet |
+| **Quality, security** | golangci-lint, ESLint, SonarCloud, govulncheck, gitleaks | run in CI |
+| **CI** | GitHub Actions, actionlint, promtool, amtool | see [CI/CD](#cicd) |
+| **Scripting** | Python (standard library only), Bash, Make | CI review and migration checks, backup and restore |
+| **AI tooling** | Gemini API | advisory code review on pull requests and pushes |
+| **Containers** | Docker, Docker Compose | dev, observability and test stacks; non-root images |
 
 ---
 
 ## Domain Modules
 
-The backend lives under `backend/internal/`. Status as of 2026-12-24:
+The backend lives under `backend/internal/`.
 
-| Module            | Status      | Responsibility                                                                                    |
-| ----------------- | ----------- | ------------------------------------------------------------------------------------------------- |
-| `auth/`           | ✅ done     | JWT sessions (refresh rotation with 20 s reuse grace, replay detection, brute-force lock), email verification, password reset, email change, account recovery |
-| `users/`          | ✅ done     | User accounts, profiles (avatar, phone), notification preferences                                 |
-| `courses/`        | ✅ done     | Course catalog (draft/published/archived), SEO metadata, landing pages                            |
-| `content/`        | ✅ done     | Learning content items (video, book, presentation), completion tracking, individual access grants |
-| `review/`         | ✅ done     | Course/content/article reviews & ratings — CRUD (own + admin), aggregate stats, access-checked    |
-| `article/`        | ✅ done     | Admin-managed articles (draft/published), SEO metadata, soft delete, public SSR pages             |
-| `notes/`          | ✅ done     | Personal notes, optionally linked to a course or content item; CRUD, search by title/body         |
-| `admin/`          | 🔄 partial  | User management (block/delete/role), announcements, audit trail; consultations and DLQ endpoints pending  |
-| `audit/`          | ✅ done     | Append-only admin audit trail written in the same transaction as the domain change                |
-| `access/`         | ✅ done     | Course/content access predicates shared by review, notes, content and progress modules                      |
-| `events/`         | ✅ done     | Event types and payloads, outbox publisher                                                        |
-| `worker/`         | ✅ done     | Outbox/DLQ pollers, email workers, booking reminders, announcement fan-out, booking expiry, data cleanup |
-| `shared/`         | ✅ done     | Cross-cutting: context helpers, error types (`ErrNotFound`, `ErrForbidden`), pagination, validator, tokens, mailer, testutil |
-| `infrastructure/` | ✅ done     | DB (pgx), Redis, logger, env config, sanitizer, metrics, bootstrap, retry                         |
-| `consultations/`  | 🔄 partial  | 1:1 booking: generated slots, briefs, bookings, reschedule/cancel, admin actions, reminders (24h + 3h) — Phase 4 |
-| `notifications/`  | 🔄 partial  | In-app inbox (list, mark read); emails and reminders run through `worker/` — Phase 4              |
-| `activity/`       | ✅ done     | User activity history (`activity_log`), `GET /api/v1/history`; booking events written in the service transaction |
-| `progress/`       | ✅ done     | Content completion (`POST /api/v1/content/{id}/complete`), course progress % (`GET /api/v1/users/courses`, `/users/courses/{slug}`), admin per-user progress — Phase 4 |
-| `app/`            | ⬜ scaffold | App-level shared logic                                                                            |
-| `payments/`       | 📋 planned  | Stripe + Przelewy24, course/content access, gift coupons, admin refunds — no directory yet        |
-| `analytics/`      | 📋 planned  | UTM attribution, user activity tracking — no directory yet                                        |
-| `pnl/`            | 📋 planned  | P&L reporting — monthly + per-course, expenses, campaign costs, ROAS — no directory yet           |
-
------------------ | ------------------------------------------------------------------------------------------------- |
-| `auth/`           | JWT sessions (refresh rotation, reuse detection, brute-force lock), email verification, password reset, email change, account recovery |
-| `users/`          | User accounts, profiles (avatar, phone), notification preferences                                 |
-| `courses/`        | Course catalog (draft/published/archived), SEO metadata, landing pages, reviews & ratings         |
-| `content/`        | Learning content items (video, book, presentation), completion tracking, individual access grants |
-| `consultations/`  | 1:1 session booking, availability slot management, rescheduling                                   |
-| `payments/`       | Stripe + Przelewy24 integration, course/content access, gift coupons, admin refunds               |
-| `notifications/`  | In-app notification inbox; emails, booking reminders (24h + 3h) and alerts are workers in `worker/` |
-| `analytics/`      | UTM attribution, user activity tracking                                                           |
-| `pnl/`            | P&L reporting — monthly + per-course, expenses, campaign costs, ROAS                              |
-| `admin/`          | User management (deactivate/delete/role), announcements, full audit trail                         |
-| `notes/`          | Personal notes linked to course or content item, CRUD, full-text search                           |
-| `articles/`       | Admin-managed articles (draft/published), SEO metadata, soft delete, public SSR pages             |
-| `activity/`       | Activity log — user action history (`activity_log` table), `GET /api/v1/history`                  |
-| `app/`            | Shared app-level logic and bootstrap                                                              |
-| `shared/`         | Cross-cutting: JWT middleware, error types (`ErrNotFound`, `ErrForbidden`), pagination            |
-| `infrastructure/` | DB, Redis, logger, config, storage, email, sanitizer, metrics                                     |
+| Module | Status | Responsibility |
+| --- | --- | --- |
+| `auth/` | ✅ | JWT sessions (refresh rotation with a 20 s grace, replay detection, lock after failed logins), email verification, password reset, email change, account recovery |
+| `users/` | ✅ | Accounts, profiles, notification preferences |
+| `courses/` | ✅ | Catalog (draft/published/archived), SEO metadata |
+| `content/` | ✅ | Content items (video, book, presentation), individual access grants |
+| `article/` | ✅ | Admin-managed articles with SEO metadata and soft delete |
+| `review/` | ✅ | Reviews and ratings for courses, content and articles; stats; access-checked |
+| `notes/` | ✅ | Personal notes, optionally linked to a course or content item; search |
+| `consultations/` | ✅ | Generated slots, briefs, bookings, reschedule and cancel, consultant actions |
+| `notifications/` | ✅ inbox | In-app inbox; emails and reminders run in `worker/`; support messages come with 4.1 |
+| `activity/` | ✅ | User history (`GET /api/v1/history`); payment events come with Phase 7 |
+| `progress/` | ✅ | Content completion and course progress, admin view per user |
+| `admin/` | ✅ | Users (block, delete, role), access grants, announcements, dead-letter list, audit journal |
+| `audit/` | ✅ | Append-only admin audit trail written in the same transaction as the change |
+| `access/` | ✅ | Course and content access predicates shared by other modules |
+| `events/` | ✅ | Event types, payloads, outbox publisher |
+| `worker/` | ✅ | Outbox and dead-letter pollers, email workers, reminders, announcement fan-out, slot generation, failed-job alerts, cleanup |
+| `shared/` | ✅ | Errors, pagination, validation, tokens, mailer, repository base, test utilities |
+| `infrastructure/` | ✅ | Database, Redis, logger, env config, sanitizer, metrics, bootstrap, retry |
+| `payments/`, `analytics/`, `pnl/` | 📋 | Planned (Phases 7 and 9), no code yet |
 
 ---
 
@@ -168,11 +157,18 @@ Key infrastructure and security choices are documented as ADRs in `docs/adr/`:
 | ADR                                                   | Decision                                      | Rationale                                                                                                            |
 | ------------------------------------------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | [001](docs/adr/001-storage-provider.md)                | Cloudflare R2 + MinIO                          | S3-compatible API — no vendor lock-in; local dev parity                                                              |
-| [002](docs/adr/002-email-provider.md)                  | Resend + stub provider (planned)                         | Interface-driven — swap provider without touching business logic                                                    |
+| [002](docs/adr/002-email-provider.md)                  | Resend (planned; SMTP today)                         | Interface-driven — swap provider without touching business logic                                                    |
 | [003](docs/adr/003-payment-providers.md)               | Stripe + Przelewy24                            | Card + BLIK/bank transfer for the Polish market; outbox for webhook reliability                                      |
 | [004](docs/adr/004-jwt-session-security.md)            | JWT blocklist + zero-downtime secret rotation  | Redis JTI blocklist for instant logout; dual-secret validation rotates `JWT_SECRET` without invalidating live sessions |
 | [005](docs/adr/005-refresh-token-replay-detection.md)  | Refresh token rotation + replay detection      | Reuse of a rotated-out refresh token (theft or race) revokes all sessions for that user                              |
 | [006](docs/adr/006-fail-closed-rate-limiting.md)       | Rate limiter fails closed on Redis error       | A Redis outage blocks `/auth/*` rather than silently disabling brute-force protection                               |
+
+### Choices made while building
+
+- **Booking is synchronous, notifications are not** — brief, booking and slot reservation commit in one transaction with their outbox rows; emails follow through the queue
+- **One lock order** (booking → brief → slot) — two paths locking in opposite order produced a deadlock, now covered by concurrency tests
+- **Reminders are stored, not computed** — rows are planned with the booking, so rescheduling and cancelling just replace or delete them
+- **Failed jobs are reported as a digest** — one email every 3 hours with a CSV, immediate only for a worker panic or a burst
 
 ### Security & Reliability Mechanisms
 
@@ -182,16 +178,19 @@ Beyond the ADRs above, a few deliberate, non-obvious decisions worth calling out
 - **`SELECT ... FOR UPDATE SKIP LOCKED`** on the outbox poller — multiple worker instances can poll `event_outbox` concurrently without claiming the same row twice
 - **Compile-time repository contract enforcement** (`make lint_repo_interfaces`) — every repository package must declare `var _ domain.XRepository = (*Repository)(nil)`, since no linter catches a silently-missing interface assertion
 - **Non-root containers** — `api`, `worker`, and `migrate` all run as `app:app` (uid 1000), not root
+- **Rate limits per route** in Redis (login 5/min per IP and email, registration 3/h, password reset 2/h), failing closed
+- **Full token revocation** — a password or email change invalidates every access token issued before it
+- **Log redaction** — properties pass through a sanitizer that removes passwords, tokens and authorization headers
 - **Secrets never hit `argv`** — `SONAR_TOKEN` is written to a `chmod 600` temp file and passed via `docker run --env-file`, not `-e KEY=value` (which leaks through `ps`/`/proc/<pid>/cmdline`)
 
 ---
 
 ## Event System
 
-LearnFlow uses the **Transactional Outbox Pattern** to guarantee reliable event delivery even if Redis is temporarily unavailable.
+LearnFlow uses the **Transactional Outbox Pattern** so an event is not lost when Redis is unavailable: it waits in the database until it can be published.
 
 ```
-Business Operation (e.g. a course grant, or POST /briefs in Phase 4)
+Business operation (e.g. a booking or an access grant)
         │
         ▼
   Database Transaction
@@ -201,16 +200,17 @@ Business Operation (e.g. a course grant, or POST /briefs in Phase 4)
   └──────────────────────────────┘
         │
         ▼
-  Outbox Worker (polls status = 'pending')
+  Outbox poller (status = 'pending', FOR UPDATE SKIP LOCKED)
         │
         ▼
-  Redis Queue  ──►  Domain Worker (BLPop, 5s timeout)
-                          │
-               ┌──────────┴──────────┐
-               ▼                     ▼
-         Downstream action     Send Notification
-         (e.g. booking)        (e.g. confirmation email)
+  Redis list per event type  ──►  Worker (BLPOP, 5s timeout)
+                                        │
+                              ┌─────────┴─────────┐
+                              ▼                   ▼
+                          send email       record notification
 ```
+
+Delivery from Redis to a worker is at-most-once: a crash loses the message being processed (a shutdown puts it back).
 
 **Worker observability:** Prometheus scrapes the worker on port 9091; the busy ratio, queue lengths and dead-letter backlog are on the *Workers and queues* dashboard.
 
@@ -222,7 +222,7 @@ Event type constants live in `internal/events/types.go`; payload structs in `int
 
 ## Database Design
 
-The schema spans 41 tables, designed for PostgreSQL 17+ with production-grade constraints.
+The schema spans 42 tables, designed for PostgreSQL 17+ with production-grade constraints.
 
 **Design principles applied throughout:**
 
@@ -230,7 +230,7 @@ The schema spans 41 tables, designed for PostgreSQL 17+ with production-grade co
 | -------------------- | ------------------------------------------------------------------------------------------- |
 | UUID primary keys    | `DEFAULT gen_random_uuid()` — generated in DB, not application                              |
 | Immutable money      | `bigint` in cents everywhere — no `float64` for financial amounts                           |
-| Soft deletes         | `deleted_at timestamptz` on 10 tables; every query filters `WHERE deleted_at IS NULL`        |
+| Soft deletes         | `deleted_at timestamptz` on 8 tables; queries filter it, except admin lists that show deleted rows on purpose        |
 | Enum-like fields     | `text NOT NULL` + named `CHECK` constraint — readable without an enum type                  |
 | Partial indexes      | Sparse columns, pending-status queues, active-record lookups — avoids scanning deleted rows |
 | Deferred constraints | `DEFERRABLE INITIALLY DEFERRED` on position UNIQUE — allows in-transaction position swaps   |
@@ -262,7 +262,18 @@ The metric catalog, the scaling signals and the alert rules are described in [do
 
 ## CI/CD
 
-GitHub Actions runs tests, linters, coverage gates, migration and config checks, a secret scan and image builds. An advisory Gemini review comments on pull requests after they pass. Details: [docs/ci.md](docs/ci.md).
+| Workflow | When | What it runs |
+| --- | --- | --- |
+| `ci.yml` | pull request and push to `main` | govulncheck, repository interface checks, golangci-lint, race tests, integration tests with the coverage gate, frontend lint, type check and build, SonarCloud quality gate, config and migration checks, secret scan, Docker image builds, Gemini review |
+| `push.yml` | pushes to branches without an open pull request | fast backend and frontend checks for changed parts, secret scan, a cheaper Gemini review |
+| `gemini-review.yml` | called by both | the AI review |
+
+- **Migration guard** (`.github/scripts/check_migrations.py`): fails when an applied migration changes, or a new one comes without the schema mirrors.
+- **Gemini review:** business-logic-first prompt with project rules, batching by module, model fallback on quota errors, findings kept only when they quote a changed line, state cached between runs. It never fails the build.
+- **Supply chain:** actions and tool images pinned to commit SHAs and digests, read-only default permissions.
+- **No CD:** images are built to prove they build and are not published or deployed.
+
+Details: [docs/ci.md](docs/ci.md).
 
 ---
 
@@ -274,6 +285,8 @@ GitHub Actions runs tests, linters, coverage gates, migration and config checks,
 - Go 1.26.12+
 - Node.js 22+
 - Make
+
+> **Known problem:** `minio/minio:latest` can no longer be pulled from Docker Hub or quay.io, so the dev stack fails on a machine that does not already have the image.
 
 ### Quick Start
 
@@ -338,14 +351,15 @@ make migrate_down             # roll back the last migration
 
 # Testing
 make run_test_coverage_backend   # Go tests with coverage report
-make run_test_coverage_frontend  # Vue/TS tests with coverage report
 make test_integration         # real-Postgres/Redis integration tests (-tags=integration)
 make test_integration_coverage  # integration tests + merged coverage gate (min 92%)
 make test_integration_down    # stop the integration test stack
 
 # Linting
 make lint_backend             # golangci-lint (24 linters)
-make lint_frontend            # oxlint + ESLint
+make lint_frontend            # ESLint
+make lint_repo_interfaces     # every repository asserts its interface
+make lint_prometheus          # Prometheus, rules and Alertmanager config
 
 # Observability
 make run_obs                  # Prometheus + Grafana
@@ -365,6 +379,12 @@ Rollback limit: `000018` down cannot run once `consultation_slots` has rows (the
 cd backend && go test ./internal/auth/service/... -run TestName -v
 ```
 
+**CI scripts:**
+
+```bash
+python3 -m unittest discover -s .github/scripts
+```
+
 **Frontend type check:**
 
 ```bash
@@ -382,8 +402,8 @@ cd frontend && npm run type-check
 | 2     | Auth & Users — JWT, registration, verification, profiles                     | ✅ Complete    |
 | 2.2   | 2FA / TOTP (future)                                                          | ⬜ Planned     |
 | 3     | Courses, Content & Admin — catalog, content, reviews, notes, announcements   | ✅ Complete — leftovers moved to later phases |
-| **4** | **Consultation Event Flow — brief → workers → booking → rescheduling → notifications** | **🔄 In Progress** |
-| 4.1   | Support Chat — WebSocket server, real-time messaging, subadmin role          | ⬜ Planned     |
+| 4     | Consultation Event Flow — bookings, emails, reminders, notifications, history, progress, metrics | ✅ Complete |
+| **4.1** | **Support Chat — WebSocket server, real-time messaging, subadmin role** | **➡️ Next** |
 | 5     | Frontend Auth & Shell — Nuxt SSR auth forms, JWT state, protected routing    | ⬜ Planned     |
 | 6     | Frontend Content, Consultations & Admin — views, brief form, admin panel     | ⬜ Planned     |
 | 6.1   | Spike — course discounts and coupons                                         | ⬜ Planned     |
@@ -399,48 +419,98 @@ cd frontend && npm run type-check
 learnflow/
 ├── backend/
 │   ├── cmd/
-│   │   ├── api/            # HTTP server entrypoint
-│   │   ├── worker/         # Event worker entrypoint
-│   │   └── migrate/        # Migration runner
+│   │   ├── api/                  # HTTP server, router, middleware, rate limits
+│   │   ├── worker/               # worker process entrypoint
+│   │   └── migrate/              # migration runner
 │   ├── internal/
-│   │   ├── auth/           # }
-│   │   ├── users/          # } Domain modules
-│   │   ├── courses/        # } (transport → service → repository → domain)
-│   │   ├── ...             # }
-│   │   ├── shared/         # Cross-cutting concerns
-│   │   ├── infrastructure/ # DB, Redis, logger, env config, sanitizer, metrics
-│   │   ├── events/         # Event types and payloads
-│   │   └── worker/         # Pollers, email workers, cleanup, BLPop consumers
-│   └── migrations/         # Sequential .up.sql / .down.sql files
+│   │   ├── <module>/             # auth, users, courses, content, article, review, notes,
+│   │   │                         # consultations, notifications, activity, progress, admin
+│   │   │   ├── transport/http/   #   handlers and routes
+│   │   │   ├── service/          #   business logic and events
+│   │   │   ├── repository/       #   SQL
+│   │   │   └── domain/           #   types, interfaces, validation
+│   │   ├── access/  audit/       # access predicates, admin audit trail
+│   │   ├── events/  worker/      # event contracts, pollers and consumers
+│   │   ├── shared/               # cross-cutting packages
+│   │   └── infrastructure/       # db, redis, logger, env, sanitizer, metrics, retry
+│   ├── migrations/               # NNNNNN_name.up.sql / .down.sql
+│   └── Dockerfile                # api, worker and migrate targets
 ├── frontend/
-│   └── app/                # Nuxt 4 app — only app.vue so far; pages, components,
-│                           # composables and stores arrive in Phase 5
+│   ├── app/                      # Nuxt 4 app, only app.vue so far
+│   ├── Dockerfile                # production image
+│   └── Dockerfile.dev            # dev server, source mounted by Compose
 ├── infrastructure/
-│   ├── docker/             # Docker Compose configs (dev, no_docker, observability, tests)
-│   ├── backup/             # pg_dump backup + restore container
-│   ├── grafana/            # Provisioning and dashboards
-│   ├── postgres/init/      # Annotated reference schema
-│   └── prometheus/         # Prometheus scrape config and alert rules
-├── .github/                # Workflows, CI scripts and review rules
-├── docs/
-│   ├── adr/                # Architecture Decision Records
-│   ├── ci.md               # CI workflows and the Gemini review
-│   └── DATABASE_SCHEMA.dbml
+│   ├── docker/                   # Compose files: dev, no_docker, observability, tests
+│   ├── prometheus/               # scrape config and alert rules
+│   ├── alertmanager/             # alert routing
+│   ├── grafana/                  # provisioning and dashboard JSON
+│   ├── postgres/init/            # reference schema, plain and annotated
+│   └── backup/                   # pg_dump and restore container
+├── .github/
+│   ├── workflows/                # ci, push, gemini-review
+│   ├── scripts/                  # Python: review, migration check, tests
+│   └── review/                   # review rules per file type
+├── docs/                         # see below
 └── makefile
 ```
 
 ---
 
+## Documentation
+
+| Document | Content |
+| --- | --- |
+| [docs/ci.md](docs/ci.md) | workflows, quality gates, the Gemini review |
+| [docs/observability.md](docs/observability.md) | metric catalog, scaling signals, alerts |
+| [docs/courses_module.md](docs/courses_module.md), [docs/content_module.md](docs/content_module.md) | lifecycle and HTTP contract |
+| [docs/DATABASE_SCHEMA.dbml](docs/DATABASE_SCHEMA.dbml) | visual database model |
+| [docs/adr/](docs/adr/) | architecture decision records |
+
+---
+
+## Known Limitations
+
+- The frontend is a scaffold: no pages, no tests.
+- Payments, support chat, file storage and analytics are not built.
+- No deployment pipeline; the project has never run in production.
+- `npm audit` reports critical findings in the frontend dependencies; CI only reports them.
+- `/metrics` has no authentication and must stay on an internal network.
+
+---
+
 ## Skills Demonstrated
 
-- **Clean Architecture** in Go — strict layer boundaries, interface-driven design, no global state
-- **Event-driven systems** — transactional outbox, Redis-backed async workers, DLQ handling
-- **Relational database design** — normalization, constraint design, partial indexes, soft deletes at scale
-- **Full-stack SSR** — Nuxt 4 server-side rendering, composable data-fetching layer, Pinia (planned, Phases 5–8)
-- **Payment integration** — Stripe webhooks, Przelewy24, idempotency via outbox pattern (planned, Phase 7)
-- **Observability** — Prometheus instrumentation, Grafana stack, structured JSON logging
-- **Production hygiene** — golangci-lint (24 linters), oxlint + ESLint strict, migration safety rules, ADRs
-- **Test discipline** — GoConvey unit suite plus real-Postgres/Redis integration tests exercising full BLPop → process → retry → DLQ worker flows; merged unit + integration coverage ~94%, CI-gated at 92%
+**Backend (Go)**
+- Clean Architecture in a modular monolith: strict layer boundaries, interface-driven design
+- HTTP API on the standard library: middleware, authentication, roles, pagination, validation
+- Concurrency: worker supervision, graceful shutdown, row locking, advisory locks, deadlock fixes
+
+**Event-driven systems**
+- Transactional outbox, Redis-backed workers, retries with backoff, dead-letter queue and alerts
+- Idempotency and scheduled jobs (reminders, slot generation, cleanup)
+
+**Databases**
+- PostgreSQL schema design: constraints, partial and unique indexes, deferrable constraints, soft delete
+- Hand-written SQL with pgx, safe migrations checked in CI
+
+**Security**
+- Refresh rotation with replay detection, token revocation, rate limiting, timing-safe login
+- Audit trail, log redaction, secret and dependency scanning
+
+**Testing**
+- GoConvey unit tests with hand-written mocks, integration tests on real Postgres and Redis, concurrency tests, coverage gate
+
+**DevOps and CI/CD**
+- GitHub Actions: reusable workflows, matrix builds, caching, concurrency control, pinned actions
+- Docker multi-stage non-root images, Compose environments, backup and restore
+
+**Observability**
+- Prometheus instrumentation, alert rules, Alertmanager, provisioned Grafana dashboards, structured JSON logs
+
+**Python and AI tooling**
+- Typed, tested standard-library scripts; an LLM code review with batching, retries, quota fallback and output filtering
+
+**Planned:** Nuxt SSR frontend (Phases 5–8), payment integration with webhooks (Phase 7).
 
 ---
 
