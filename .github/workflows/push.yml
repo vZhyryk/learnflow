@@ -99,7 +99,7 @@ jobs:
                   npm run type-check
 
     secrets:
-        name: secret scan
+        name: secret scan (fast)
         needs: guard
         if: needs.guard.outputs.has_pr == 'false'
         runs-on: ubuntu-latest

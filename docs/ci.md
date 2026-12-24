@@ -5,7 +5,7 @@
 | Workflow | Runs on | Jobs |
 | --- | --- | --- |
 | `ci.yml` | pull requests to `main`, pushes to `main` | `backend` (govulncheck, interface checks, golangci-lint with vet, race tests, Sonar), `backend integration` (coverage gate), `frontend` (audit report only, lint, type check, build, Sonar), `config checks`, `secret scan`, `docker` (api, worker, migrate, frontend), `gemini` |
-| `push.yml` | pushes to other branches without an open pull request | `backend (fast)`, `frontend (fast)`, `secret scan`, `gemini`; backend and frontend run only when the branch changes them |
+| `push.yml` | pushes to other branches without an open pull request | `backend (fast)`, `frontend (fast)`, `secret scan (fast)`, `gemini`; backend and frontend run only when the branch changes them |
 | `gemini-review.yml` | called by both | the review |
 
 `config checks`: actionlint, CI script tests and `mypy --strict`, migration check (pull requests), Prometheus and Alertmanager config.
