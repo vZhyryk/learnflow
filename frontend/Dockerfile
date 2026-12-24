@@ -5,7 +5,7 @@ FROM node:22-alpine AS deps
 WORKDIR /app
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci --ignore-scripts
 
 FROM deps AS dev
 
@@ -30,4 +30,5 @@ ENV PORT=3000
 
 COPY --from=build /app/.output ./.output
 EXPOSE 3000
+USER node
 CMD ["node", ".output/server/index.mjs"]

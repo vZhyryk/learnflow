@@ -84,6 +84,10 @@ func (s *Service) getProfileForNewEmail(ctx context.Context, req authdomain.Requ
 		return nil, authdomain.ErrEmailAlreadyInUse
 	}
 
+	if err = s.ensureNotHeldByDeletedAccount(ctx, req.NewEmail); err != nil {
+		return nil, fmt.Errorf("init_email_change: %w", err)
+	}
+
 	userProfile, err := s.userRepo.GetUserProfileByUserID(ctx, userID)
 	if err != nil && !errors.Is(err, authdomain.ErrUserNotFound) {
 		return nil, fmt.Errorf("init_email_change: get user profile: %w", err)
@@ -142,6 +146,10 @@ func (s *Service) getTokenAndValidateUserChangeEmail(ctx context.Context, req au
 
 	if err != nil && !errors.Is(err, authdomain.ErrUserNotFound) {
 		return nil, fmt.Errorf("change_email: check email taken: %w", err)
+	}
+
+	if err = s.ensureNotHeldByDeletedAccount(ctx, token.NewEmail); err != nil {
+		return nil, fmt.Errorf("change_email: %w", err)
 	}
 
 	return token, nil

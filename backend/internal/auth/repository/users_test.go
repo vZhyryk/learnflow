@@ -389,6 +389,12 @@ func TestUpdateEmail(t *testing.T) {
 			},
 		})
 
+		Convey("When another account holds the email", func() {
+			fakeErr = &pgconn.PgError{Code: "23505", ConstraintName: emailUniqueIndex}
+			err := repo.UpdateEmail(context.Background(), TestUserID, "taken@example.com")
+			So(errors.Is(err, authdomain.ErrEmailAlreadyInUse), ShouldBeTrue)
+		})
+
 		Convey("When the database returns an unexpected error", func() {
 			fakeErr = testutil.ErrDB
 			err := repo.UpdateEmail(context.Background(), TestUserID, "new@example.com")

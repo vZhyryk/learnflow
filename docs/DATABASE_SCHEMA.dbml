@@ -1,6 +1,6 @@
 Project LearnFlowDatabase {
   database_type: "PostgreSQL"
-  Note: 'Synchronized with backend/migrations through migration 000025. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
+  Note: 'Synchronized with backend/migrations through migration 000026. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
 }
 
 Table users {
@@ -21,7 +21,7 @@ Table users {
   login_locked_until timestamptz [note: 'Account-level brute-force lock; NULL = not locked']
 
   indexes {
-    email [name: 'idx_users_email_active_unique', unique, note: 'Implemented in SQL as partial unique index on LOWER(email) WHERE deleted_at IS NULL']
+    email [name: 'idx_users_email_unique', unique, note: 'Implemented in SQL as unique index on LOWER(email); deleted accounts keep their email (000026)']
     email [name: 'idx_users_email_deleted', note: 'Implemented in SQL as partial index on LOWER(email) WHERE deleted_at IS NOT NULL — account recovery lookup']
   }
 }

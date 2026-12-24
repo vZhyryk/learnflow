@@ -31,11 +31,6 @@ func (h *Handler) handleErrorResponse(w http.ResponseWriter, r *http.Request, er
 			return helpers.ErrorResponse(w, http.StatusConflict, helpers.RootError(err).Error())
 		})
 
-	case errors.Is(err, admindomain.ErrEmailTaken):
-		h.handleErrorRespond(r, "email_taken", func() error {
-			return helpers.ErrorResponse(w, http.StatusConflict, helpers.RootError(err).Error())
-		})
-
 	case errors.Is(err, admindomain.ErrInvalidUserState):
 		h.handleErrorRespond(r, "invalid_user_state", func() error {
 			return helpers.ErrorResponse(w, http.StatusConflict, helpers.RootError(err).Error())

@@ -101,18 +101,12 @@ CREATE TABLE users (
     CONSTRAINT users_failed_login_count_non_negative       CHECK (failed_login_count >= 0)
 );
 
--- [LOWER(email) partial unique]: Two protections in one index:
--- 1. LOWER() — emails are case-insensitive by RFC 5321. Without normalization,
---    'User@Example.com' and 'user@example.com' would coexist as separate accounts.
---    The app must also LOWER() emails before querying to hit this index.
--- 2. WHERE deleted_at IS NULL — allows the same email to be reused after soft-delete
---    (e.g., user deletes account, re-registers later). A full unique would block this.
-CREATE UNIQUE INDEX idx_users_email_active_unique ON users(LOWER(email)) WHERE deleted_at IS NULL;
+-- [LOWER(email) unique]: added in migration 000026, which also drops the earlier partial index.
+-- LOWER() because emails are case-insensitive by RFC 5321. No WHERE: a soft-deleted account keeps
+-- its email, so nobody else can register it.
+CREATE UNIQUE INDEX idx_users_email_unique ON users(LOWER(email));
 
--- [LOWER(email) partial index, deleted side]: Speeds up lookups of soft-deleted users
--- by email (e.g. account recovery). Deliberately NOT unique: a user can delete their
--- account, someone else registers with the same (now-free) email, and that second user
--- can also delete — two soft-deleted rows legitimately share the same LOWER(email).
+-- [LOWER(email) partial index, deleted side]: Speeds up lookups of soft-deleted users by email.
 CREATE INDEX idx_users_email_deleted ON users(LOWER(email)) WHERE deleted_at IS NOT NULL;
 
 -- ---------------------------------------------------------------------------

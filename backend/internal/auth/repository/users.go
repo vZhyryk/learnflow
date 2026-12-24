@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const activeEmailUniqueIndex = "idx_users_email_active_unique"
+const emailUniqueIndex = "idx_users_email_unique"
 
 // CreateUser inserts a new user and returns the generated ID.
 func (rep *Repository) CreateUser(ctx context.Context, user *authdomain.User) (string, error) {
@@ -87,9 +87,6 @@ func (rep *Repository) GetUserProfileByUserID(ctx context.Context, userID string
 // RestoreUser clears the deleted_at timestamp for the given user ID.
 func (rep *Repository) RestoreUser(ctx context.Context, userID string) error {
 	tag, err := rep.QueryRunner(ctx).Exec(ctx, restoreUserSQL, userID)
-	if db.IsUniqueViolation(err, activeEmailUniqueIndex) {
-		return authdomain.ErrEmailAlreadyInUse
-	}
 	if err != nil {
 		return fmt.Errorf("repository.RestoreUser: %w", err)
 	}
@@ -181,6 +178,9 @@ func (rep *Repository) UpdatePasswordHash(ctx context.Context, userID, passwordH
 // UpdateEmail changes the email address for the given user.
 func (rep *Repository) UpdateEmail(ctx context.Context, userID, newEmail string) error {
 	tag, err := rep.QueryRunner(ctx).Exec(ctx, updateEmailSQL, newEmail, userID)
+	if db.IsUniqueViolation(err, emailUniqueIndex) {
+		return authdomain.ErrEmailAlreadyInUse
+	}
 	if err != nil {
 		return fmt.Errorf("repository.UpdateEmail: %w", err)
 	}

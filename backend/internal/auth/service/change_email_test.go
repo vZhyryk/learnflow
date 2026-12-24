@@ -20,8 +20,9 @@ func validChangeEmailToken(_ context.Context, _ string) (*authdomain.EmailChange
 
 func validChangeEmailUserRepo() *mockUserRepo {
 	return &mockUserRepo{
-		getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) { return nil, authdomain.ErrUserNotFound },
-		updateEmail:    testutil.AlwaysNil2,
+		getDeletedUserByEmail: noDeletedUser,
+		getUserByEmail:        func(_ context.Context, _ string) (*authdomain.User, error) { return nil, authdomain.ErrUserNotFound },
+		updateEmail:           testutil.AlwaysNil2,
 	}
 }
 
@@ -54,6 +55,7 @@ func TestInitiateEmailChangeUserLookupFails(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		Convey("When the user lookup fails", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByID: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return nil, testutil.ErrDBUnexpected
 				},
@@ -73,7 +75,8 @@ func TestInitiateEmailChangePassword(t *testing.T) {
 		var incremented bool
 		var user *authdomain.User
 		uRepo := &mockUserRepo{
-			getUserByID: func(_ context.Context, _ string) (*authdomain.User, error) { return user, nil },
+			getDeletedUserByEmail: noDeletedUser,
+			getUserByID:           func(_ context.Context, _ string) (*authdomain.User, error) { return user, nil },
 			incrementFailedLogin: func(_ context.Context, _, _ string, _ int) error {
 				incremented = true
 				return nil
@@ -123,6 +126,7 @@ func TestInitiateEmailChangeSameEmail(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		Convey("When the new email equals the current email", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByID: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return &authdomain.User{ID: TestUserID, Email: "new@example.com"}, nil
 				},
@@ -140,7 +144,8 @@ func TestInitiateEmailChangeAvailabilityCheck(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		Convey("When checking whether the new email is taken fails unexpectedly", func() {
 			uRepo := &mockUserRepo{
-				getUserByID: initiateEmailChangeGetUserByID,
+				getDeletedUserByEmail: noDeletedUser,
+				getUserByID:           initiateEmailChangeGetUserByID,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return nil, testutil.ErrDBUnexpected
 				},
@@ -157,7 +162,8 @@ func TestInitiateEmailChangeAvailabilityCheck(t *testing.T) {
 			var tokenCreated bool
 			var captured []any
 			uRepo := &mockUserRepo{
-				getUserByID: initiateEmailChangeGetUserByID,
+				getDeletedUserByEmail: noDeletedUser,
+				getUserByID:           initiateEmailChangeGetUserByID,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return &authdomain.User{ID: "someone-else"}, nil
 				},
@@ -183,8 +189,9 @@ func TestInitiateEmailChangeProfileLookup(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		Convey("When fetching the user profile fails unexpectedly", func() {
 			uRepo := &mockUserRepo{
-				getUserByID:    initiateEmailChangeGetUserByID,
-				getUserByEmail: validGetUserByEmail,
+				getDeletedUserByEmail: noDeletedUser,
+				getUserByID:           initiateEmailChangeGetUserByID,
+				getUserByEmail:        validGetUserByEmail,
 				getUserProfileByUserID: func(_ context.Context, _ string) (*authdomain.UserProfile, error) {
 					return nil, testutil.ErrDBUnexpected
 				},
@@ -199,8 +206,9 @@ func TestInitiateEmailChangeProfileLookup(t *testing.T) {
 
 		Convey("When the user profile does not exist", func() {
 			uRepo := &mockUserRepo{
-				getUserByID:    initiateEmailChangeGetUserByID,
-				getUserByEmail: validGetUserByEmail,
+				getDeletedUserByEmail: noDeletedUser,
+				getUserByID:           initiateEmailChangeGetUserByID,
+				getUserByEmail:        validGetUserByEmail,
 				getUserProfileByUserID: func(_ context.Context, _ string) (*authdomain.UserProfile, error) {
 					return nil, authdomain.ErrUserNotFound
 				},
@@ -219,8 +227,9 @@ func TestInitiateEmailChangeTokenIssued(t *testing.T) {
 		Convey("When the token is issued successfully", func() {
 			var captured []any
 			uRepo := &mockUserRepo{
-				getUserByID:    initiateEmailChangeGetUserByID,
-				getUserByEmail: validGetUserByEmail,
+				getDeletedUserByEmail: noDeletedUser,
+				getUserByID:           initiateEmailChangeGetUserByID,
+				getUserByEmail:        validGetUserByEmail,
 				getUserProfileByUserID: func(_ context.Context, _ string) (*authdomain.UserProfile, error) {
 					aliceName := "Alice"
 					return &authdomain.UserProfile{UserID: TestUserID, FirstName: aliceName}, nil
@@ -247,8 +256,9 @@ func TestInitiateEmailChangeTokenCreationFails(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		Convey("When creating the token fails", func() {
 			uRepo := &mockUserRepo{
-				getUserByID:    initiateEmailChangeGetUserByID,
-				getUserByEmail: validGetUserByEmail,
+				getDeletedUserByEmail: noDeletedUser,
+				getUserByID:           initiateEmailChangeGetUserByID,
+				getUserByEmail:        validGetUserByEmail,
 				getUserProfileByUserID: func(_ context.Context, _ string) (*authdomain.UserProfile, error) {
 					return &authdomain.UserProfile{UserID: TestUserID}, nil
 				},
@@ -326,6 +336,7 @@ func TestChangeEmailNewEmailAvailability(t *testing.T) {
 				getEmailChangeToken: validChangeEmailToken,
 			}
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return &authdomain.User{ID: "someone-else"}, nil
 				},
@@ -342,6 +353,7 @@ func TestChangeEmailNewEmailAvailability(t *testing.T) {
 				getEmailChangeToken: validChangeEmailToken,
 			}
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return nil, testutil.ErrDBUnexpected
 				},
@@ -363,8 +375,9 @@ func TestChangeEmailApplyFailures(t *testing.T) {
 		Convey("When updating the email fails", func() {
 			tRepo := &mockTokenRepo{getEmailChangeToken: validChangeEmailToken}
 			uRepo := &mockUserRepo{
-				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) { return nil, authdomain.ErrUserNotFound },
-				updateEmail:    testutil.AlwaysFailsDB2,
+				getDeletedUserByEmail: noDeletedUser,
+				getUserByEmail:        func(_ context.Context, _ string) (*authdomain.User, error) { return nil, authdomain.ErrUserNotFound },
+				updateEmail:           testutil.AlwaysFailsDB2,
 			}
 			srv := newTestService(uRepo, nil, tRepo, nil, nil)
 
@@ -458,6 +471,34 @@ func TestChangeEmailRevokesAllTokens(t *testing.T) {
 			err := srv.ChangeEmail(context.Background(), logoutRequest)
 
 			So(errors.Is(err, authdomain.ErrBlocklistUnavailable), ShouldBeTrue)
+		})
+	})
+}
+
+func TestEmailChangeToDeletedAccountEmail(t *testing.T) {
+	Convey("Given a new email that belongs to a deleted account", t, func() {
+		uRepo := &mockUserRepo{
+			getDeletedUserByEmail: deletedUser,
+			getUserByID:           initiateEmailChangeGetUserByID,
+			getUserByEmail:        func(_ context.Context, _ string) (*authdomain.User, error) { return nil, authdomain.ErrUserNotFound },
+		}
+
+		Convey("When the change is requested, it answers success and emits nothing", func() {
+			var captured []any
+			srv := newTestService(uRepo, nil, &mockTokenRepo{}, testutil.NewCapturingOutbox(&captured), nil)
+
+			err := srv.InitiateEmailChange(context.Background(), validRequestEmailChangeRequest())
+
+			So(err, ShouldBeNil)
+			So(captured, ShouldBeEmpty)
+		})
+
+		Convey("When a token issued earlier is confirmed, the email counts as in use", func() {
+			srv := newTestService(uRepo, nil, &mockTokenRepo{getEmailChangeToken: validChangeEmailToken}, nil, nil)
+
+			err := srv.ChangeEmail(context.Background(), validEmailChangeRequest())
+
+			So(errors.Is(err, authdomain.ErrEmailAlreadyInUse), ShouldBeTrue)
 		})
 	})
 }

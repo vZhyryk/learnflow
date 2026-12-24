@@ -14,15 +14,8 @@ import (
 
 // Register creates a new user account and sends an email verification token.
 func (s *Service) Register(ctx context.Context, req authdomain.RegisterRequest) (string, error) {
-	user, err := s.userRepo.GetUserByEmail(ctx, req.Email)
-	if err != nil && !errors.Is(err, authdomain.ErrUserNotFound) {
-		return "", fmt.Errorf("register: get user by email: %w", err)
-	}
-
-	if user != nil {
-		// Dummy bcrypt (same cost as hashing a new password) keeps this path as slow as a fresh registration.
-		s.compareHash(s.dummyPasswordHash, []byte(req.Password)) //nolint:errcheck,gosec // discarded intentionally, only used to consume constant time
-		return "", s.handleGetUserByEmailRegisterError(ctx, user)
+	if err := s.ensureEmailFree(ctx, req); err != nil {
+		return "", err
 	}
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), s.cost)
@@ -30,7 +23,7 @@ func (s *Service) Register(ctx context.Context, req authdomain.RegisterRequest) 
 		return "", fmt.Errorf("register: hash password: %w", err)
 	}
 
-	user = &authdomain.User{
+	user := &authdomain.User{
 		Email:        req.Email,
 		PasswordHash: string(hash),
 		Role:         authdomain.RoleUser,
@@ -97,6 +90,44 @@ func (s *Service) handleGetUserByEmailRegisterError(ctx context.Context, user *a
 		return fmt.Errorf("register: inform user: %w", emitErr)
 	}
 	return authdomain.ErrUserAlreadyExists
+}
+
+// ensureEmailFree returns ErrUserAlreadyExists when the email has an account, telling an active owner by email.
+// Both taken paths run a dummy bcrypt to stay as slow as a fresh registration.
+func (s *Service) ensureEmailFree(ctx context.Context, req authdomain.RegisterRequest) error {
+	user, err := s.userRepo.GetUserByEmail(ctx, req.Email)
+	if err != nil && !errors.Is(err, authdomain.ErrUserNotFound) {
+		return fmt.Errorf("register: get user by email: %w", err)
+	}
+
+	if user != nil {
+		s.compareHash(s.dummyPasswordHash, []byte(req.Password)) //nolint:errcheck,gosec // discarded intentionally, only used to consume constant time
+		return s.handleGetUserByEmailRegisterError(ctx, user)
+	}
+
+	err = s.ensureNotHeldByDeletedAccount(ctx, req.Email)
+	if errors.Is(err, authdomain.ErrEmailAlreadyInUse) {
+		s.compareHash(s.dummyPasswordHash, []byte(req.Password)) //nolint:errcheck,gosec // discarded intentionally, only used to consume constant time
+		return authdomain.ErrUserAlreadyExists
+	}
+	if err != nil {
+		return fmt.Errorf("register: %w", err)
+	}
+
+	return nil
+}
+
+// ensureNotHeldByDeletedAccount returns ErrEmailAlreadyInUse when a deleted account still owns the email.
+func (s *Service) ensureNotHeldByDeletedAccount(ctx context.Context, email string) error {
+	_, err := s.userRepo.GetDeletedUserByEmail(ctx, email)
+	if errors.Is(err, authdomain.ErrUserNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("get deleted user by email: %w", err)
+	}
+
+	return authdomain.ErrEmailAlreadyInUse
 }
 
 // defaultUILanguage matches user_profiles.ui_language's DB DEFAULT — applied here

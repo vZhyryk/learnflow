@@ -46,12 +46,10 @@ CREATE TABLE users (
     CONSTRAINT users_failed_login_count_non_negative       CHECK (failed_login_count >= 0)
 );
 
--- Unique email only among non-deleted users (case-insensitive)
-CREATE UNIQUE INDEX idx_users_email_active_unique ON users(LOWER(email)) WHERE deleted_at IS NULL;
+-- Unique email (case-insensitive); a deleted account keeps its email.
+CREATE UNIQUE INDEX idx_users_email_unique ON users(LOWER(email));
 
 -- Non-unique lookup index for soft-deleted users by email (case-insensitive).
--- Not UNIQUE: multiple soft-deleted rows can legitimately share an email
--- (register -> delete -> someone else registers the same email -> delete).
 CREATE INDEX idx_users_email_deleted ON users(LOWER(email)) WHERE deleted_at IS NOT NULL;
 
 -- ---------------------------------------------------------------------------

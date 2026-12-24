@@ -29,6 +29,7 @@ func TestRegisterExistingEmailLookupFailures(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		Convey("When checking for an existing user fails unexpectedly", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return nil, testutil.ErrDBUnexpected
 				},
@@ -43,6 +44,7 @@ func TestRegisterExistingEmailLookupFailures(t *testing.T) {
 
 		Convey("When the email is already registered and the profile lookup fails", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return registerExistingUser(), nil
 				},
@@ -64,6 +66,7 @@ func TestRegisterExistingEmailNotifyGuard(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		Convey("When the email is already registered and notifying the user fails", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return registerExistingUser(), nil
 				},
@@ -82,6 +85,7 @@ func TestRegisterExistingEmailNotifyGuard(t *testing.T) {
 		Convey("When the email is already registered (email-enumeration guard)", func() {
 			var captured []any
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return registerExistingUser(), nil
 				},
@@ -119,6 +123,7 @@ func TestRegisterConstantTimeUserEnumeration(t *testing.T) {
 
 		Convey("When the email is already registered, the dummy bcrypt comparison still runs", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return registerExistingUser(), nil
 				},
@@ -156,6 +161,7 @@ func TestRegisterConstantTimeUserEnumeration(t *testing.T) {
 
 func newRegisterNewUserRepo() *mockUserRepo {
 	return &mockUserRepo{
+		getDeletedUserByEmail: noDeletedUser,
 		getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 			return nil, authdomain.ErrUserNotFound
 		},
@@ -345,6 +351,34 @@ func TestNewUserProfileFromRegisterRequest(t *testing.T) {
 			So(*p.Timezone, ShouldEqual, "Europe/Warsaw")
 			So(*p.Bio, ShouldEqual, "hello")
 			So(p.UILanguage, ShouldEqual, "pl")
+		})
+	})
+}
+
+func TestRegisterDeletedEmail(t *testing.T) {
+	Convey("Given an email that belongs to a deleted account", t, func() {
+		var captured []any
+		uRepo := newRegisterNewUserRepo()
+		uRepo.getDeletedUserByEmail = deletedUser
+		srv := newTestService(uRepo, nil, &mockTokenRepo{}, testutil.NewCapturingOutbox(&captured), nil)
+		req := authdomain.RegisterRequest{Email: "user@example.com", Password: "password123", FirstName: "Alice"}
+
+		Convey("When registering, it answers like an existing account and creates and sends nothing", func() {
+			id, err := srv.Register(context.Background(), req)
+
+			So(errors.Is(err, authdomain.ErrUserAlreadyExists), ShouldBeTrue)
+			So(id, ShouldBeEmpty)
+			So(captured, ShouldBeEmpty)
+		})
+
+		Convey("When the lookup fails", func() {
+			uRepo.getDeletedUserByEmail = func(_ context.Context, _ string) (*authdomain.User, error) {
+				return nil, testutil.ErrDB
+			}
+
+			_, err := srv.Register(context.Background(), req)
+
+			So(errors.Is(err, testutil.ErrDB), ShouldBeTrue)
 		})
 	})
 }

@@ -391,3 +391,11 @@ func mockBlocklistUnBlockUser(unblocked *[]string, err error) *mockBlocklist {
 		},
 	}
 }
+
+func noDeletedUser(_ context.Context, _ string) (*authdomain.User, error) {
+	return nil, authdomain.ErrUserNotFound
+}
+
+func deletedUser(_ context.Context, email string) (*authdomain.User, error) {
+	return &authdomain.User{ID: "deleted-user", Email: email, Status: authdomain.StatusDeleted}, nil
+}

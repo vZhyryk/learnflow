@@ -65,9 +65,6 @@ func (rep *Repository) UnBlockUser(ctx context.Context, userID string) error {
 // when the user does not exist, or ErrInvalidUserState when the state/role guard in the query rejected it.
 func (rep *Repository) changeUserField(ctx context.Context, sql, methodName, userID string) error {
 	tag, err := rep.QueryRunner(ctx).Exec(ctx, sql, userID)
-	if db.IsUniqueViolation(err, activeEmailUniqueIndex) {
-		return admindomain.ErrEmailTaken
-	}
 	if err != nil {
 		return fmt.Errorf("repository.%s: %w", methodName, err)
 	}
@@ -89,7 +86,6 @@ func (rep *Repository) changeUserField(ctx context.Context, sql, methodName, use
 }
 
 const (
-	activeEmailUniqueIndex         = "idx_users_email_active_unique"
 	courseAccessActiveUniqueIndex  = "idx_user_course_access_user_id_course_id_active_unique"
 	contentAccessActiveUniqueIndex = "idx_user_content_access_user_id_content_item_id_active_unique"
 )
