@@ -27,24 +27,20 @@ func uniqueEventType(prefix string) string {
 	return fmt.Sprintf("%s:%d:%d", prefix, time.Now().UnixNano(), runTestSeq.Add(1))
 }
 
-// newRunIntegrationWorker wires an EmailWorker[testPayload] to the real docker-compose
-// Redis (localhost:6379) and Postgres (via testutil.NewTestPool) so Run's full
-// BLPop -> validate -> idempotency -> process -> retry -> DLQ loop can be exercised
-// end-to-end, unlike newRealRedisEmailWorker, which only drives handleMessage in isolation.
+// newRunIntegrationWorker wires an EmailWorker to the real Redis and Postgres so Run's whole loop
+// (BLPop, validate, idempotency, process, retry, DLQ) runs end to end.
 func newRunIntegrationWorker(t *testing.T, eventType string, process func(map[string]string) error) (*EmailWorker[testPayload], *pgxpool.Pool) {
 	t.Helper()
 
 	pool := testutil.NewTestPool(t)
 	redisClient := redis.NewClient(&redis.Options{Addr: "localhost:6379"})
+	testutil.CleanupClose(t, redisClient) // registered first: cleanups run last-in first-out, so the Del below still has a live client
 	t.Cleanup(func() {
-		ctx := context.Background()
-		//nolint:errcheck // best-effort cleanup of throwaway test data; errors intentionally ignored
-		redisClient.Del(ctx, eventType)
-		//nolint:errcheck // best-effort cleanup of throwaway test data; errors intentionally ignored
-		pool.Exec(ctx, "DELETE FROM failed_jobs WHERE event_type = $1", eventType)
-		//nolint:errcheck // Close's error is never actionable in test cleanup
-		redisClient.Close()
+		if err := redisClient.Del(context.Background(), eventType).Err(); err != nil {
+			t.Logf("cleanup del: %v", err)
+		}
 	})
+	testutil.CleanupExec(t, pool, "DELETE FROM failed_jobs WHERE event_type = $1", eventType)
 
 	w := &EmailWorker[testPayload]{
 		redisClient: redisClient,
@@ -79,20 +75,24 @@ func pushMessage(t *testing.T, w *EmailWorker[testPayload], eventType string, pa
 	if err != nil {
 		t.Fatalf("pushMessage: marshal: %v", err)
 	}
-	if err := w.redisClient.LPush(context.Background(), eventType, raw).Err(); err != nil {
+	if err = w.redisClient.LPush(context.Background(), eventType, raw).Err(); err != nil {
 		t.Fatalf("pushMessage: lpush: %v", err)
 	}
 }
 
-// startRun launches w.Run in a goroutine and returns a cancel func plus a
-// channel closed once Run has returned.
-func startRun(w *EmailWorker[testPayload]) (cancel context.CancelFunc, done <-chan struct{}) {
+// startRun launches w.Run in a goroutine and returns a cancel func and a channel closed when Run returns;
+// a registered cleanup stops Run, so a failed assertion cannot leak the goroutine.
+func startRun(t *testing.T, w *EmailWorker[testPayload]) (cancel context.CancelFunc, done <-chan struct{}) {
+	t.Helper()
+
 	ctx, cancelFn := context.WithCancel(context.Background())
 	doneCh := make(chan struct{})
 	go func() {
 		w.Run(ctx)
 		close(doneCh)
 	}()
+	t.Cleanup(func() { stopRunAndWait(t, cancelFn, doneCh) })
+
 	return cancelFn, doneCh
 }
 
@@ -114,12 +114,8 @@ func waitForListDrained(t *testing.T, w *EmailWorker[testPayload], eventType str
 	t.Fatalf("waitForListDrained: list %q was not drained within 10s", eventType)
 }
 
-// stopRunAndWait cancels Run's context and fails the test if Run doesn't
-// return afterward. The production Redis client (see redis.InitRedis) never
-// sets ContextTimeoutEnabled, so an in-flight BLPop does not abort the moment
-// ctx is cancelled — it only notices at its next loop iteration, after its own
-// 5s BLPop timeout elapses. The wait here must exceed that 5s, or every
-// cancellation would spuriously time out.
+// stopRunAndWait cancels Run and fails the test if it does not return. The production Redis client never sets
+// ContextTimeoutEnabled, so an in-flight BLPop ends only after its 5s timeout; the wait must exceed that.
 func stopRunAndWait(t *testing.T, cancel context.CancelFunc, done <-chan struct{}) {
 	t.Helper()
 
@@ -131,10 +127,8 @@ func stopRunAndWait(t *testing.T, cancel context.CancelFunc, done <-chan struct{
 	}
 }
 
-// waitForDLQRow polls failed_jobs for eventType's row, returning its
-// attempt_count and error_message once it appears. retry.Do's exponential
-// backoff means the DLQ write can take a while to land — for attempts=3
-// that's roughly 2s+4s+8s=14s of retry sleeps before Run calls dlq.Write.
+// waitForDLQRow polls failed_jobs for eventType's row and returns its attempt_count and error_message;
+// with 3 attempts the retry backoff alone takes about 14s before the row is written.
 func waitForDLQRow(t *testing.T, pool *pgxpool.Pool, eventType string) (attempts int, errMsg string) {
 	t.Helper()
 
@@ -173,7 +167,7 @@ func TestRun_ProcessesMessageSuccessfully_Integration(t *testing.T) {
 			})
 			pushMessage(t, w, eventType, payload)
 
-			cancel, done := startRun(w)
+			cancel, done := startRun(t, w)
 
 			select {
 			case got := <-processedCh:
@@ -205,7 +199,7 @@ func TestRun_SkipsAlreadyProcessedMessage_Integration(t *testing.T) {
 			So(w.redisClient.SetNX(context.Background(), key, 1, time.Hour).Err(), ShouldBeNil)
 
 			pushMessage(t, w, eventType, payload)
-			cancel, done := startRun(w)
+			cancel, done := startRun(t, w)
 
 			// The message is popped and skipped by the idempotency check; once the
 			// list is empty Process had its chance to fire and did not.
@@ -234,7 +228,7 @@ func TestRun_WritesToDLQAfterRetriesExhausted_Integration(t *testing.T) {
 			t.Cleanup(func() { w.redisClient.Del(context.Background(), key) })
 			pushMessage(t, w, eventType, payload)
 
-			cancel, done := startRun(w)
+			cancel, done := startRun(t, w)
 
 			attempts, errMsg := waitForDLQRow(t, pool, eventType)
 			So(attempts, ShouldEqual, 3)

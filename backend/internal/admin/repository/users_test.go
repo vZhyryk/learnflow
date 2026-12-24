@@ -241,6 +241,15 @@ var grantAccessMethods = []grantAccessMethod{
 	},
 }
 
+// insertOnly fails just the insert; the expired-access cleanup that precedes it always succeeds.
+func insertOnly(isInsert bool, execErr error) (pgconn.CommandTag, error) {
+	if !isInsert {
+		return pgconn.NewCommandTag("UPDATE 0"), nil
+	}
+
+	return pgconn.NewCommandTag("INSERT 0 1"), execErr
+}
+
 func TestGrantAccessMethods(t *testing.T) {
 	for _, method := range grantAccessMethods {
 		Convey("Given "+method.name, t, func() {
@@ -250,7 +259,7 @@ func TestGrantAccessMethods(t *testing.T) {
 			repo := newTestRepo(&testutil.MockQueryRunner{
 				ExecFn: func(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 					gotQuery, gotArgs = sql, args
-					return pgconn.NewCommandTag("INSERT 0 1"), execErr
+					return insertOnly(sql == method.sql, execErr)
 				},
 			})
 			call := method.call(repo)

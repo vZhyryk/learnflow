@@ -3,7 +3,9 @@ import * as v from 'valibot'
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
-  devtools: { enabled: true },
+  // Off unless asked for: devtools can run commands on the machine serving the dev server.
+  devtools: { enabled: process.env.NUXT_DEVTOOLS === 'true' },
+  app: { head: { htmlAttrs: { lang: 'en' } } },
 
   modules: [
     '@nuxt/eslint',

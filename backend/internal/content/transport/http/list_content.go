@@ -15,6 +15,10 @@ func (h *Handler) listContentItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	for i, item := range contentList {
+		contentList[i] = item.WithoutMedia()
+	}
+
 	err = helpers.WriteJSON(w, http.StatusOK, helpers.Envelope{"content_items": contentList, "total": total}, nil)
 	if err != nil {
 		h.jsonLogger.Error(err, map[string]any{"path": r.URL.Path})

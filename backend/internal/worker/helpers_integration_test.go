@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"learnflow_backend/internal/infrastructure/db"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const insertTestAnnouncementSQL = `
@@ -39,4 +41,25 @@ func insertAnnouncementDelivery(t *testing.T, q db.QueryRunner, announcementID, 
 		t.Fatalf("insertAnnouncementDelivery: %v", err)
 	}
 	return id
+}
+
+func insertUserProfile(ctx context.Context, t *testing.T, tx pgx.Tx, userID, firstName string) {
+	t.Helper()
+
+	_, err := tx.Exec(ctx, `INSERT INTO user_profiles (user_id, first_name) VALUES ($1, $2)`, userID, firstName)
+	if err != nil {
+		t.Fatalf("insertUserProfile: %v", err)
+	}
+}
+
+func insertNotificationPreferences(ctx context.Context, t *testing.T, tx pgx.Tx, userID string, emailOnAnnouncement, emailOnSupportMessage bool) {
+	t.Helper()
+
+	_, err := tx.Exec(ctx,
+		`INSERT INTO notification_preferences (user_id, email_on_announcement, email_on_support_message) VALUES ($1, $2, $3)`,
+		userID, emailOnAnnouncement, emailOnSupportMessage,
+	)
+	if err != nil {
+		t.Fatalf("insertNotificationPreferences: %v", err)
+	}
 }

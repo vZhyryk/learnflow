@@ -1,0 +1,131 @@
+name: Branch checks
+
+permissions:
+    contents: read
+
+on:
+    push:
+        branches-ignore: [main]
+
+concurrency:
+    group: push-${{ github.ref }}
+    cancel-in-progress: true
+
+jobs:
+    guard:
+        name: guard
+        runs-on: ubuntu-latest
+        permissions:
+            contents: read
+            pull-requests: read
+        outputs:
+            has_pr: ${{ steps.pr.outputs.has_pr }}
+            backend: ${{ steps.changes.outputs.backend }}
+            frontend: ${{ steps.changes.outputs.frontend }}
+
+        steps:
+            - name: Look for an open pull request
+              id: pr
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  GH_REPO: ${{ github.repository }}
+                  BRANCH: ${{ github.ref_name }}
+              run: |
+                  count=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq length)
+                  if [ "$count" -gt 0 ]; then echo "has_pr=true"; else echo "has_pr=false"; fi >> "$GITHUB_OUTPUT"
+
+            - name: Checkout
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+
+            - name: Find changed parts
+              id: changes
+              run: |
+                  files=$(git diff --name-only origin/main...HEAD)
+                  for part in backend frontend; do
+                      if grep -qE "^($part/|\.github/|makefile$)" <<<"$files"; then echo "$part=true"; else echo "$part=false"; fi
+                  done >> "$GITHUB_OUTPUT"
+
+    backend:
+        name: backend (fast)
+        needs: guard
+        if: needs.guard.outputs.has_pr == 'false' && needs.guard.outputs.backend == 'true'
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+            - name: Set up Go
+              uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+              with:
+                  go-version: "1.26.12"
+                  cache-dependency-path: backend/go.sum
+
+            - name: golangci-lint
+              uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+              with:
+                  version: v2.12
+                  working-directory: backend
+
+            - name: Unit tests
+              working-directory: backend
+              run: go test ./...
+
+    frontend:
+        name: frontend (fast)
+        needs: guard
+        if: needs.guard.outputs.has_pr == 'false' && needs.guard.outputs.frontend == 'true'
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+            - name: Set up Node
+              uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+              with:
+                  node-version: "22"
+                  cache: "npm"
+                  cache-dependency-path: frontend/package-lock.json
+
+            - name: Install, lint, type check
+              working-directory: frontend
+              run: |
+                  npm ci
+                  npm run lint
+                  npm run type-check
+
+    secrets:
+        name: secret scan (fast)
+        needs: guard
+        if: needs.guard.outputs.has_pr == 'false'
+        runs-on: ubuntu-latest
+
+        steps:
+            - name: Checkout
+              uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+              with:
+                  fetch-depth: 0
+
+            - name: gitleaks
+              run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /repo --log-opts="origin/main..HEAD" --redact --no-banner
+
+    gemini:
+        name: gemini
+        needs: [guard, backend, frontend, secrets]
+        # backend and frontend may be skipped (nothing changed there), but never failed.
+        if: >-
+            !failure() && !cancelled() &&
+            needs.secrets.result == 'success' &&
+            needs.guard.outputs.has_pr == 'false'
+        uses: ./.github/workflows/gemini-review.yml
+        with:
+            mode: push
+            scope: branch-${{ github.ref_name }}
+            base: origin/main
+            head: ${{ github.sha }}
+        secrets:
+            GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

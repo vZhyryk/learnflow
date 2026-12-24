@@ -33,11 +33,17 @@ func softDeleteTestUser(t *testing.T, ctx context.Context, tx pgx.Tx, userID str
 	}
 }
 
+// insertTestProfile stores p; a nil FirstName becomes "Test", since user_profiles.first_name is NOT NULL (migration 000020).
 func insertTestProfile(t *testing.T, ctx context.Context, tx pgx.Tx, p *usersdomain.UserProfile) {
 	t.Helper()
 
+	firstName := "Test"
+	if p.FirstName != nil {
+		firstName = *p.FirstName
+	}
+
 	_, err := tx.Exec(ctx, insertTestProfileSQL,
-		p.UserID, p.FirstName, p.LastName, p.PhoneNumber, p.Country, p.City,
+		p.UserID, firstName, p.LastName, p.PhoneNumber, p.Country, p.City,
 		p.DateOfBirth, p.Gender, p.UILanguage, p.AvatarURL, p.Timezone, p.Bio,
 	)
 	if err != nil {
@@ -102,8 +108,10 @@ func TestGetUserProfileByID_Integration(t *testing.T) {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := &Repository{repository.BaseRepository{DB: tx}}
 				userID := testutil.InsertRandomTestUser(t, tx)
+				firstName := "Ada"
 				seed := &usersdomain.UserProfile{
 					UserID:     userID,
+					FirstName:  &firstName,
 					UILanguage: "uk",
 				}
 				insertTestProfile(t, ctx, tx, seed)
@@ -112,7 +120,7 @@ func TestGetUserProfileByID_Integration(t *testing.T) {
 
 				So(err, ShouldBeNil)
 				So(got.DateOfBirth, ShouldBeNil)
-				So(got.FirstName, ShouldBeNil)
+				So(got.LastName, ShouldBeNil)
 				So(got.Country, ShouldBeNil)
 				So(got.Gender, ShouldBeNil)
 			})

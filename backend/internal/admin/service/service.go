@@ -17,6 +17,8 @@ type Service struct {
 	transactor      admindomain.Transactor
 	outbox          *events.OutboxWriter
 	blocklist       admindomain.UserBlockList
+	bookings        admindomain.BookingCanceller
+	progress        admindomain.CourseProgressSyncer
 	operations      map[admindomain.UserAdminOperation]userOperation
 }
 
@@ -35,6 +37,8 @@ type Utils struct {
 	Transactor admindomain.Transactor
 	Outbox     *events.OutboxWriter
 	Blocklist  admindomain.UserBlockList
+	Bookings   admindomain.BookingCanceller
+	Progress   admindomain.CourseProgressSyncer
 }
 
 var _ admindomain.Service = (*Service)(nil)
@@ -44,7 +48,7 @@ func New(
 	repos Repos,
 	utils Utils,
 ) *Service {
-	srv := &Service{
+	s := &Service{
 		announRepo:      repos.AnnounRepo,
 		userRepo:        repos.UserRepo,
 		actionRepo:      repos.ActionRepo,
@@ -54,15 +58,17 @@ func New(
 		transactor:      utils.Transactor,
 		outbox:          utils.Outbox,
 		blocklist:       utils.Blocklist,
+		bookings:        utils.Bookings,
+		progress:        utils.Progress,
 	}
-	srv.operations = map[admindomain.UserAdminOperation]userOperation{
-		admindomain.RevokeUserRole: {srv.userRepo.RevokeUserRole, auditdomain.ActionRevokeSubadmin},
-		admindomain.AssignUserRole: {srv.userRepo.AssignUserRole, auditdomain.ActionAssignSubadmin},
-		admindomain.DeleteUser:     {srv.userRepo.DeleteUser, auditdomain.ActionDeleteUser},
-		admindomain.RestoreUser:    {srv.userRepo.RestoreUser, auditdomain.ActionRestoreUser},
-		admindomain.BlockUser:      {srv.userRepo.BlockUser, auditdomain.ActionBlockUser},
-		admindomain.UnBlockUser:    {srv.userRepo.UnBlockUser, auditdomain.ActionUnblockUser},
+	s.operations = map[admindomain.UserAdminOperation]userOperation{
+		admindomain.RevokeUserRole: {s.userRepo.RevokeUserRole, auditdomain.ActionRevokeSubadmin},
+		admindomain.AssignUserRole: {s.userRepo.AssignUserRole, auditdomain.ActionAssignSubadmin},
+		admindomain.DeleteUser:     {s.userRepo.DeleteUser, auditdomain.ActionDeleteUser},
+		admindomain.RestoreUser:    {s.userRepo.RestoreUser, auditdomain.ActionRestoreUser},
+		admindomain.BlockUser:      {s.userRepo.BlockUser, auditdomain.ActionBlockUser},
+		admindomain.UnBlockUser:    {s.userRepo.UnBlockUser, auditdomain.ActionUnblockUser},
 	}
 
-	return srv
+	return s
 }

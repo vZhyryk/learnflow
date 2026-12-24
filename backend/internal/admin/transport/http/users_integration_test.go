@@ -66,7 +66,7 @@ func newHTTPIntegrationFixture(t *testing.T) *httpIntegrationFixture {
 	adminRepo := adminrepository.NewRepository(pool)
 	svc := adminservice.New(
 		adminservice.Repos{AnnounRepo: adminRepo, UserRepo: adminRepo, ActionRepo: auditrepository.New(pool), SessionRepo: authrepository.NewRepository(pool)},
-		adminservice.Utils{Transactor: db.NewTransactor(pool), Outbox: events.NewOutboxWriter(pool), Blocklist: realRedis},
+		adminservice.Utils{Transactor: db.NewTransactor(pool), Outbox: events.NewOutboxWriter(pool), Blocklist: realRedis, Bookings: noBookings{}, Progress: noProgress{}},
 	)
 
 	asAdmin := func(next http.Handler) http.Handler {
@@ -229,3 +229,13 @@ func (f *httpIntegrationFixture) promoteTarget(t *testing.T, role string) {
 		t.Fatalf("set target role: %v", err)
 	}
 }
+
+// noBookings stands in for the consultations module: these users hold no bookings.
+type noBookings struct{}
+
+func (noBookings) CancelBookingsOfUser(context.Context, string) error { return nil }
+
+// noProgress stands in for the progress module, which the status routes never reach.
+type noProgress struct{}
+
+func (noProgress) SyncCourseCompletion(context.Context, string, string) error { return nil }

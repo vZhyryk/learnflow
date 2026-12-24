@@ -17,7 +17,7 @@ type DLQRetryWorker struct{}
 // the mark-failed UPDATE resolves a row as max_retries_exceeded when it reaches it.
 const dlqMaxAttempts = 6
 
-var selectFailedJobSQL = fmt.Sprintf(`
+var querySelectFailedJobs = fmt.Sprintf(`
 			SELECT id, event_type, queue_name, payload_json, attempt_count
 			FROM failed_jobs
 			WHERE resolved_at IS NULL AND attempt_count < %d
@@ -27,7 +27,7 @@ var selectFailedJobSQL = fmt.Sprintf(`
 		`, dlqMaxAttempts)
 
 const (
-	markAsRetriedSuccessSQL = `
+	queryMarkFailedJobRetried = `
 	  		UPDATE failed_jobs
   				SET resolved_at = now(),
 				resolution_note = 'retried_successfully',
@@ -36,7 +36,7 @@ const (
 			WHERE id = ANY($1::uuid[])
 	`
 
-	markAsRetriedFailedSQL = `
+	queryMarkFailedJobRetryFailed = `
   			UPDATE failed_jobs
 			SET attempt_count     = attempt_count + 1,
 				error_message     = $2,
@@ -48,7 +48,7 @@ const (
 	`
 )
 
-// scanFailedJob reads the 5 columns selectFailedJobSQL selects — failed_jobs has
+// scanFailedJob reads the 5 columns querySelectFailedJobs selects — failed_jobs has
 // queue_name/attempt_count, unlike event_outbox.
 func scanFailedJob(row repository.RowScanner) (PollerEntry[DLQRetryWorker], error) {
 	var entry PollerEntry[DLQRetryWorker]
@@ -58,10 +58,10 @@ func scanFailedJob(row repository.RowScanner) (PollerEntry[DLQRetryWorker], erro
 
 // NewDLQRetryWorker returns a Poller that retries failed_jobs entries on a 5-minute ticker.
 func NewDLQRetryWorker(queryRunner db.QueryRunner, publisher events.Publisher, jsonLogger *logger.Logger, transactor Transactor) *Poller[DLQRetryWorker] {
-	return NewPoller[DLQRetryWorker](queryRunner, publisher, jsonLogger, transactor, "failedJobs", 5*time.Minute, dlqMaxAttempts, SQLList[DLQRetryWorker]{
-		selectSQL:      selectFailedJobSQL,
-		markSuccessSQL: markAsRetriedSuccessSQL,
-		markFailedSQL:  markAsRetriedFailedSQL,
+	return NewPoller[DLQRetryWorker](queryRunner, publisher, jsonLogger, transactor, nameDLQRetryPoller, 5*time.Minute, dlqMaxAttempts, SQLList[DLQRetryWorker]{
+		selectSQL:      querySelectFailedJobs,
+		markSuccessSQL: queryMarkFailedJobRetried,
+		markFailedSQL:  queryMarkFailedJobRetryFailed,
 		scanEntry:      scanFailedJob,
 	})
 }

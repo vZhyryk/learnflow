@@ -138,25 +138,55 @@ func (route *RouteHandler) Timeout(next http.Handler) http.Handler {
 	})
 }
 
+// statusResponseWriter remembers the status the client got: the first one, as net/http ignores later WriteHeader calls.
 type statusResponseWriter struct {
 	http.ResponseWriter
 	status int
+	wrote  bool
+}
+
+// wrapStatus returns w when an outer middleware already wraps it, so one writer serves the metrics and the logger.
+func wrapStatus(w http.ResponseWriter) *statusResponseWriter {
+	if sw, ok := w.(*statusResponseWriter); ok {
+		return sw
+	}
+
+	return &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
 }
 
 func (sw *statusResponseWriter) WriteHeader(code int) {
-	sw.status = code
+	if !sw.wrote {
+		sw.status, sw.wrote = code, true
+	}
 	sw.ResponseWriter.WriteHeader(code)
+}
+
+func (sw *statusResponseWriter) Write(b []byte) (int, error) {
+	sw.wrote = true
+	return sw.ResponseWriter.Write(b)
 }
 
 func (sw *statusResponseWriter) Unwrap() http.ResponseWriter {
 	return sw.ResponseWriter
 }
 
+// RequestMetrics counts every request by method, route pattern and status, and times it. It runs outside RecoverPanic,
+// so a recovered panic is counted as the 500 it became; the route pattern is set by the mux before the chain starts.
+func (routes *RouteHandler) RequestMetrics(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		end := routes.App.Metrics.Begin()
+		sw := wrapStatus(w)
+		defer func() { end(r.Method, r.Pattern, sw.status) }()
+
+		next.ServeHTTP(sw, r)
+	})
+}
+
 // RequestLogger logs completed HTTP requests with method, path, status, elapsed time, IP, and request ID.
 func (routes *RouteHandler) RequestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now().UTC()
-		sw := &statusResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		sw := wrapStatus(w)
 
 		next.ServeHTTP(sw, r)
 
@@ -354,4 +384,17 @@ func (route *RouteHandler) roleAllowed(w http.ResponseWriter, r *http.Request, u
 	})
 
 	return !answered
+}
+
+// RejectNULBytes answers 400 to a path or query holding %00, which Postgres text cannot store and would turn into a 500.
+func (route *RouteHandler) RejectNULBytes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.ContainsRune(r.URL.Path, 0) || strings.Contains(r.URL.RawQuery, "%00") {
+			helpers.LogRespondError(route.App.Logger, r, "nul_byte_response_write", map[string]any{"method": r.Method}, func() error {
+				return helpers.WriteJSON(w, http.StatusBadRequest, helpers.Envelope{"error": "request must not contain null characters"}, nil)
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

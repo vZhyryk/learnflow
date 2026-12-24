@@ -146,7 +146,7 @@ type AuthTokens struct {
 // provided); UILanguage stays plain string since its column is NOT NULL DEFAULT 'uk'.
 type UserProfile struct {
 	UserID      string
-	FirstName   *string
+	FirstName   string
 	LastName    *string
 	PhoneNumber *string
 	Country     *string
@@ -159,15 +159,6 @@ type UserProfile struct {
 	Bio         *string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
-}
-
-// GetFirstName returns the first name, or "User" when the profile or name is not set, so emails always have a greeting.
-func (u *UserProfile) GetFirstName() string {
-	if u != nil && u.FirstName != nil && *u.FirstName != "" {
-		return *u.FirstName
-	}
-
-	return "User"
 }
 
 // RegisterRequest carries credentials and profile data for new account creation.
@@ -223,7 +214,7 @@ func (r *RegisterRequest) validateCredentials() error {
 }
 
 func (r *RegisterRequest) validateNames() error {
-	if r.FirstName != "" && !validator.IsValidFirstName(r.FirstName) {
+	if !validator.IsValidFirstName(r.FirstName) {
 		return ErrInvalidFirstName
 	}
 	if !validator.IsValidLastName(r.LastName) {

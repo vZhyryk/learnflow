@@ -20,13 +20,8 @@ const (
 	envDBSSLMode  = "DB_SSLMODE"
 )
 
-// setRequiredEnv sets the four vars BuildDSNFromEnv requires, plus resets the
-// two optional ones to unset. Everything goes through t.Setenv/unsetEnv so
-// each var is restored to its pre-test value once TestBuildDSNFromEnv
-// returns — a raw os.Setenv/Unsetenv leaks DB_* overrides for the rest of the
-// process, breaking any test running later in the same binary that needs the
-// real DB_* env (e.g. testutil.NewTestPool, used by other _test.go files in
-// this package for real-Postgres integration tests).
+// setRequiredEnv sets the four vars BuildDSNFromEnv requires and unsets the two optional ones, all through t.Setenv, so
+// DB_* overrides are restored after the test instead of leaking to later tests that need the real DB_* env.
 func setRequiredEnv(t *testing.T) {
 	t.Helper()
 	testutil.SetRequiredDBEnv(t)

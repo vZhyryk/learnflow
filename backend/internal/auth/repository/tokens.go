@@ -5,27 +5,28 @@ import (
 	"errors"
 	"fmt"
 	authdomain "learnflow_backend/internal/auth/domain"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
 
-// DeleteExpiredTokens removes expired tokens of all types and returns the total count deleted.
-func (rep *Repository) DeleteExpiredTokens(ctx context.Context) (int, error) {
-	queries := []string{
-		deleteExpiredEmailVerificationTokensSQL,
-		deleteExpiredPasswordResetTokensSQL,
-		deleteExpiredEmailChangeTokensSQL,
-		deleteExpiredAccountRecoveryTokensSQL,
+// InvalidatePasswordResetTokens makes every unused password reset token of the user unusable.
+func (rep *Repository) InvalidatePasswordResetTokens(ctx context.Context, userID string) error {
+	if _, err := rep.QueryRunner(ctx).Exec(ctx, invalidatePasswordResetTokensSQL, userID); err != nil {
+		return fmt.Errorf("repository.InvalidatePasswordResetTokens: %w", err)
 	}
-	total := 0
-	for _, q := range queries {
-		tag, err := rep.QueryRunner(ctx).Exec(ctx, q)
-		if err != nil {
-			return total, fmt.Errorf("repository.DeleteExpiredTokens: %w", err)
-		}
-		total += int(tag.RowsAffected())
+
+	return nil
+}
+
+// HasRecentEmailChangeToken reports whether the user was issued an email change token within the period.
+func (rep *Repository) HasRecentEmailChangeToken(ctx context.Context, userID string, within time.Duration) (bool, error) {
+	var recent bool
+	if err := rep.QueryRunner(ctx).QueryRow(ctx, hasRecentEmailChangeTokenSQL, userID, within.Seconds()).Scan(&recent); err != nil {
+		return false, fmt.Errorf("repository.HasRecentEmailChangeToken: %w", err)
 	}
-	return total, nil
+
+	return recent, nil
 }
 
 // CreateEmailVerificationToken persists a new email verification token and returns it with DB-generated fields.

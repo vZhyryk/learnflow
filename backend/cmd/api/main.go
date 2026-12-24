@@ -15,7 +15,13 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
+
+// defaultMetricsAddr is where the API serves /metrics, apart from the public listener; API_METRICS_ADDR overrides it
+// (an empty value means the default).
+const defaultMetricsAddr = ":9092"
 
 func main() {
 	environment := env.GetStringEnv("ENVIRONMENT", "production")
@@ -29,18 +35,23 @@ func main() {
 	dbInstance, redisClient, cleanup := bootstrap.MustInitInfra(appConfig.Database, jsonLogger)
 	defer cleanup()
 
-	metrics.RegisterDBMetrics(dbInstance)
+	metrics.RegisterDBMetrics(prometheus.DefaultRegisterer, dbInstance)
+	metrics.RegisterRedisPoolMetrics(prometheus.DefaultRegisterer, redisClient.Raw())
+
+	stopMetrics := metrics.StartServer(env.GetStringEnv("API_METRICS_ADDR", defaultMetricsAddr), prometheus.DefaultGatherer, jsonLogger)
+	defer stopMetrics()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	application := &app.App{
-		Config: appConfig,
-		Logger: jsonLogger,
-		DB:     dbInstance,
-		Ctx:    ctx,
-		Cancel: cancel,
-		Redis:  redisClient,
+		Config:  appConfig,
+		Logger:  jsonLogger,
+		DB:      dbInstance,
+		Ctx:     ctx,
+		Cancel:  cancel,
+		Redis:   redisClient,
+		Metrics: metrics.NewHTTPMetrics(prometheus.DefaultRegisterer),
 	}
 
 	r, err := router.NewRouter(application)

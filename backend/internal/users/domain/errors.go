@@ -7,6 +7,8 @@ import (
 var (
 	// ErrUserNotFound is returned when no user matches the lookup criteria.
 	ErrUserNotFound = errors.New("user not found")
+	// ErrNoPreferencesProvided is returned when a notification preferences update names no flag.
+	ErrNoPreferencesProvided = errors.New("at least one notification preference must be provided")
 	// ErrFirstNameInvalid is returned when first name is empty or exceeds 100 characters.
 	ErrFirstNameInvalid = errors.New("first name must be between 1 and 100 characters")
 	// ErrLastNameTooLong is returned when last name exceeds 100 characters.

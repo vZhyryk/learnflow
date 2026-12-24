@@ -37,3 +37,12 @@ func scanUserProfile(row repository.RowScanner) (*usersdomain.UserProfile, error
 	user.DateOfBirth = convert.FormatNullableDate(dob, dobLayout)
 	return user, nil
 }
+
+func scanNotificationPreferences(row repository.RowScanner) (*usersdomain.NotificationPreferences, error) {
+	prefs := &usersdomain.NotificationPreferences{}
+	err := row.Scan(&prefs.EmailOnAnnouncement, &prefs.EmailOnSupportReply, &prefs.EmailOnSupportMessage)
+	if err != nil {
+		return nil, err
+	}
+	return prefs, nil
+}

@@ -1,7 +1,6 @@
 package authrepository
 
 import (
-	"fmt"
 	authdomain "learnflow_backend/internal/auth/domain"
 	"learnflow_backend/internal/shared/repository"
 	"learnflow_backend/internal/shared/testutil"
@@ -14,14 +13,6 @@ func newTestRepo(runner *testutil.MockQueryRunner) *Repository {
 	return &Repository{repository.BaseRepository{DB: runner}}
 }
 
-func castPtrRevokeReason(v any, idx int) **authdomain.RevokeReason {
-	s, ok := v.(**authdomain.RevokeReason)
-	if !ok {
-		panic(fmt.Sprintf("dest[%d]: expected **authdomain.RevokeReason, got %T", idx, v))
-	}
-	return s
-}
-
 func fakeProfile(now time.Time) *authdomain.UserProfile {
 	firstName, lastName, phoneNumber := "John", "Doe", "+380991234567"
 	country, city, gender := "UA", "Kyiv", "male"
@@ -29,7 +20,7 @@ func fakeProfile(now time.Time) *authdomain.UserProfile {
 	avatarURL := ""
 	return &authdomain.UserProfile{
 		UserID:      TestUserID,
-		FirstName:   &firstName,
+		FirstName:   firstName,
 		LastName:    &lastName,
 		PhoneNumber: &phoneNumber,
 		Country:     &country,
@@ -49,7 +40,7 @@ func fakeScanProfile(now time.Time) func(dest ...any) error {
 	p := fakeProfile(now)
 	return func(dest ...any) error {
 		*testutil.CastStr(dest[0], 0) = p.UserID
-		*testutil.CastPtrStr(dest[1], 1) = p.FirstName
+		*testutil.CastStr(dest[1], 1) = p.FirstName
 		*testutil.CastPtrStr(dest[2], 2) = p.LastName
 		*testutil.CastPtrStr(dest[3], 3) = p.PhoneNumber
 		*testutil.CastPtrStr(dest[4], 4) = p.Country
@@ -140,13 +131,13 @@ func fakeScanUserSession(now time.Time) func(dest ...any) error {
 		*testutil.CastPtrStr(dest[4], 4) = userSession.IPAddress
 		*testutil.CastTime(dest[5], 5) = userSession.ExpiresAt
 		*testutil.CastPtrTime(dest[6], 6) = userSession.RevokedAt
-		*castPtrRevokeReason(dest[7], 7) = userSession.RevokeReason
+		*testutil.CastEnum[*authdomain.RevokeReason](dest[7], 7) = userSession.RevokeReason
 		*testutil.CastPtrStr(dest[8], 8) = userSession.RevokedByUserID
 		*testutil.CastTime(dest[9], 9) = userSession.CreatedAt
-		*testutil.CastInt(dest[10], 10) = userSession.TokenVersion
+		*testutil.CastInt(dest[10], 10) = userSession.FailedAttemptCount
 		*testutil.CastPtrTime(dest[11], 11) = userSession.LastAttemptAt
 		*testutil.CastPtrTime(dest[12], 12) = userSession.LockedUntil
-		*testutil.CastInt(dest[13], 13) = userSession.FailedAttemptCount
+		*testutil.CastInt(dest[13], 13) = userSession.TokenVersion
 		*testutil.CastPtrStr(dest[14], 14) = userSession.PreviousRefreshHash
 		*testutil.CastPtrTime(dest[15], 15) = userSession.LastSeenAt
 		*testutil.CastPtrStr(dest[16], 16) = userSession.LastSeenIP

@@ -1,11 +1,12 @@
 FROM node:22-alpine
 
 WORKDIR /app
+RUN chown node:node /app
+USER node
 
+# The source is not copied: compose mounts frontend/ over /app.
 COPY package.json package-lock.json ./
-RUN npm ci
-
-COPY . .
+RUN npm ci --ignore-scripts
 
 ENV HOST=0.0.0.0
 ENV PORT=3000

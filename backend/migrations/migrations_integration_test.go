@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
+
 	"learnflow_backend/internal/infrastructure/db"
 
 	"github.com/golang-migrate/migrate/v4"
@@ -24,11 +26,8 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-// newThrowawayDatabase creates a uniquely-named database on the same Postgres instance
-// as the shared integration test DB, and returns a DSN pointing at it plus a cleanup
-// func that drops it. Migrations up/down cycles run destructively (they create and drop
-// every table in the schema); running them against the shared learnflow_test database
-// would corrupt state for every other integration test in the suite.
+// newThrowawayDatabase creates a uniquely named database next to the shared test DB and returns its DSN plus a cleanup
+// that drops it. The up/down cycles create and drop every table, so they must not run on the shared database.
 func newThrowawayDatabase(t *testing.T) (dsn string, cleanup func()) {
 	t.Helper()
 
@@ -47,9 +46,7 @@ func newThrowawayDatabase(t *testing.T) (dsn string, cleanup func()) {
 	if _, err := rand.Read(buf); err != nil {
 		t.Fatalf("newThrowawayDatabase: %v", err)
 	}
-	// dbName is derived only from hex-encoded random bytes (never external input), so
-	// string formatting here carries no SQL-injection risk — CREATE/DROP DATABASE don't
-	// support parameterized identifiers at all, this is the only way to issue them.
+	// dbName is random hex, never external input; CREATE/DROP DATABASE take no parameterized identifiers.
 	dbName := "migrate_rollback_test_" + hex.EncodeToString(buf)
 
 	ctx := context.Background()
@@ -81,9 +78,8 @@ func newThrowawayDatabase(t *testing.T) (dsn string, cleanup func()) {
 	return dsn, cleanup
 }
 
-// stepDownToBottom steps m down one migration at a time until it hits the bottom
-// (ErrNilVersion / ErrNotExist), failing the test if that never happens within 100
-// steps. Returns the number of steps taken.
+// stepDownToBottom steps m down one migration at a time until ErrNilVersion / ErrNotExist (fails after 100 steps)
+// and returns the number of steps taken.
 func stepDownToBottom(t *testing.T, m *migrate.Migrate) int {
 	t.Helper()
 
@@ -182,6 +178,39 @@ func TestMigrationsStepDownUpOneAtATime_Integration(t *testing.T) {
 				So(dirty, ShouldBeFalse)
 				So(version, ShouldEqual, topVersion)
 			})
+		})
+	})
+}
+
+// Rows the newer schema allows and the older one does not must not stop the rollback.
+func TestMigrationsDownWithData_Integration(t *testing.T) {
+	Convey("Given consultation data only the newest schema allows", t, func() {
+		dsn, cleanup := newThrowawayDatabase(t)
+		defer cleanup()
+
+		m := newMigrator(t, dsn)
+		defer func() { _, _ = m.Close() }()
+		So(m.Up(), ShouldBeNil)
+
+		ctx := context.Background()
+		conn, err := pgx.Connect(ctx, dsn)
+		So(err, ShouldBeNil)
+		defer func() { _ = conn.Close(ctx) }()
+
+		_, err = conn.Exec(ctx, `
+			WITH u AS (INSERT INTO users (email, password_hash, role, status) VALUES ('down@example.com', 'x', 'admin', 'active') RETURNING id),
+			s AS (INSERT INTO consultation_slots (consultant_id, date, start_time, duration_minutes)
+				SELECT id, '2041-01-01', '10:00', 60 FROM u RETURNING id),
+			b AS (INSERT INTO consultation_briefs (user_id, slot_id, goal_type, goal, context)
+				SELECT u.id, s.id, 'analyze_situation', 'goal', 'context' FROM u, s, generate_series(1, 2) RETURNING id, user_id, slot_id),
+			n AS (SELECT *, row_number() OVER () AS rn FROM b)
+			INSERT INTO consultation_bookings (brief_id, user_id, slot_id, scheduled_at, status)
+			SELECT id, user_id, slot_id, now(), CASE rn WHEN 1 THEN 'cancelled' ELSE 'no_show' END FROM n`)
+		So(err, ShouldBeNil)
+
+		Convey("The schema rolls back past the booking flow and applies again", func() {
+			So(m.Migrate(18), ShouldBeNil)
+			So(m.Up(), ShouldBeNil)
 		})
 	})
 }

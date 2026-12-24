@@ -6,6 +6,7 @@ import (
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/shared/testutil"
 	"testing"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -132,12 +133,36 @@ func TestHandleMessage(t *testing.T) {
 			So(idempotencyKey, ShouldBeEmpty)
 		})
 
-		Convey("No redis (broken SetNX)", func() {
+		Convey("An unreachable Redis fails the idempotency check and keeps the message to requeue", func() {
 			w := newTestEmailWorker()
+			w.redisClient = testutil.UnreachableRedis()
+			defer func() { So(w.redisClient.Close(), ShouldBeNil) }()
 
-			So(func() {
-				_, _, _ = w.handleMessage(context.Background(), `{"value": "value"}`) //nolint:errcheck // panics before returning; asserted via ShouldPanic
-			}, ShouldPanic)
+			result, _, err := w.handleMessage(context.Background(), `{"value": "value"}`)
+
+			So(err, ShouldNotBeNil)
+			So(result, ShouldBeNil)
+		})
+	})
+}
+
+func TestWaitAfterBLPopError(t *testing.T) {
+	Convey("Given a backoff after a failed BLPop", t, func() {
+		Convey("It waits for the whole pause while the context is alive", func() {
+			start := time.Now()
+			waitAfterBLPopError(context.Background(), 30*time.Millisecond)
+
+			So(time.Since(start), ShouldBeGreaterThanOrEqualTo, 30*time.Millisecond)
+		})
+
+		Convey("It returns at once when the context is already done", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			start := time.Now()
+			waitAfterBLPopError(ctx, time.Minute)
+
+			So(time.Since(start), ShouldBeLessThan, time.Second)
 		})
 	})
 }

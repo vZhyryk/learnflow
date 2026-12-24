@@ -27,4 +27,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, chain alice.Chain) {
 	mux.Handle("GET /api/v1/users/profile", chain.ThenFunc(h.getProfile))
 
 	mux.Handle("PATCH /api/v1/users/profile", chain.ThenFunc(h.changeProfile))
+
+	mux.Handle("GET /api/v1/users/notification-preferences", chain.ThenFunc(h.getNotificationPreferences))
+
+	mux.Handle("PATCH /api/v1/users/notification-preferences", chain.ThenFunc(h.changeNotificationPreferences))
 }

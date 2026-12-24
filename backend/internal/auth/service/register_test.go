@@ -29,6 +29,7 @@ func TestRegisterExistingEmailLookupFailures(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		Convey("When checking for an existing user fails unexpectedly", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return nil, testutil.ErrDBUnexpected
 				},
@@ -43,6 +44,7 @@ func TestRegisterExistingEmailLookupFailures(t *testing.T) {
 
 		Convey("When the email is already registered and the profile lookup fails", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return registerExistingUser(), nil
 				},
@@ -64,6 +66,7 @@ func TestRegisterExistingEmailNotifyGuard(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		Convey("When the email is already registered and notifying the user fails", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return registerExistingUser(), nil
 				},
@@ -82,12 +85,13 @@ func TestRegisterExistingEmailNotifyGuard(t *testing.T) {
 		Convey("When the email is already registered (email-enumeration guard)", func() {
 			var captured []any
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return registerExistingUser(), nil
 				},
 				getUserProfileByUserID: func(_ context.Context, _ string) (*authdomain.UserProfile, error) {
 					aliceName := "Alice"
-					return &authdomain.UserProfile{UserID: TestUserID, FirstName: &aliceName}, nil
+					return &authdomain.UserProfile{UserID: TestUserID, FirstName: aliceName}, nil
 				},
 			}
 			srv := newTestService(uRepo, nil, nil, testutil.NewCapturingOutbox(&captured), nil)
@@ -100,25 +104,6 @@ func TestRegisterExistingEmailNotifyGuard(t *testing.T) {
 			So(captured[0], ShouldEqual, "user")
 			So(captured[1], ShouldEqual, TestUserID)
 			So(captured[3], ShouldContainSubstring, `"user_name":"Alice"`)
-		})
-
-		Convey("When the email is already registered and the profile has no first name, the warning still names the user", func() {
-			var captured []any
-			uRepo := &mockUserRepo{
-				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
-					return registerExistingUser(), nil
-				},
-				getUserProfileByUserID: func(_ context.Context, _ string) (*authdomain.UserProfile, error) {
-					return &authdomain.UserProfile{UserID: TestUserID}, nil
-				},
-			}
-			srv := newTestService(uRepo, nil, nil, testutil.NewCapturingOutbox(&captured), nil)
-
-			_, err := srv.Register(context.Background(), fakeRegisterRequest())
-
-			So(errors.Is(err, authdomain.ErrUserAlreadyExists), ShouldBeTrue)
-			So(captured, ShouldHaveLength, 4)
-			So(captured[3], ShouldContainSubstring, `"user_name":"User"`)
 		})
 	})
 }
@@ -138,6 +123,7 @@ func TestRegisterConstantTimeUserEnumeration(t *testing.T) {
 
 		Convey("When the email is already registered, the dummy bcrypt comparison still runs", func() {
 			uRepo := &mockUserRepo{
+				getDeletedUserByEmail: noDeletedUser,
 				getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 					return registerExistingUser(), nil
 				},
@@ -175,6 +161,7 @@ func TestRegisterConstantTimeUserEnumeration(t *testing.T) {
 
 func newRegisterNewUserRepo() *mockUserRepo {
 	return &mockUserRepo{
+		getDeletedUserByEmail: noDeletedUser,
 		getUserByEmail: func(_ context.Context, _ string) (*authdomain.User, error) {
 			return nil, authdomain.ErrUserNotFound
 		},
@@ -278,7 +265,7 @@ func TestRegisterSuccess(t *testing.T) {
 			So(err, ShouldBeNil)
 			So(id, ShouldEqual, TestUserID)
 			So(capturedProfile.UserID, ShouldEqual, TestUserID)
-			So(*capturedProfile.FirstName, ShouldEqual, "Alice")
+			So(capturedProfile.FirstName, ShouldEqual, "Alice")
 			So(captured, ShouldNotBeEmpty)
 			So(captured[0], ShouldEqual, "user")
 			So(captured[1], ShouldEqual, TestUserID)
@@ -319,7 +306,7 @@ func TestNewUserProfileFromRegisterRequest(t *testing.T) {
 			p := newUserProfileFromRegisterRequest(TestUserID, req)
 
 			So(p.UserID, ShouldEqual, TestUserID)
-			So(p.FirstName, ShouldBeNil)
+			So(p.FirstName, ShouldBeEmpty)
 			So(p.LastName, ShouldBeNil)
 			So(p.PhoneNumber, ShouldBeNil)
 			So(p.Country, ShouldBeNil)
@@ -353,7 +340,7 @@ func TestNewUserProfileFromRegisterRequest(t *testing.T) {
 			p := newUserProfileFromRegisterRequest("user-456", req)
 
 			So(p.UserID, ShouldEqual, "user-456")
-			So(*p.FirstName, ShouldEqual, "Alice")
+			So(p.FirstName, ShouldEqual, "Alice")
 			So(*p.LastName, ShouldEqual, "Doe")
 			So(*p.PhoneNumber, ShouldEqual, "+48123456789")
 			So(*p.Country, ShouldEqual, "PL")
@@ -364,6 +351,34 @@ func TestNewUserProfileFromRegisterRequest(t *testing.T) {
 			So(*p.Timezone, ShouldEqual, "Europe/Warsaw")
 			So(*p.Bio, ShouldEqual, "hello")
 			So(p.UILanguage, ShouldEqual, "pl")
+		})
+	})
+}
+
+func TestRegisterDeletedEmail(t *testing.T) {
+	Convey("Given an email that belongs to a deleted account", t, func() {
+		var captured []any
+		uRepo := newRegisterNewUserRepo()
+		uRepo.getDeletedUserByEmail = deletedUser
+		srv := newTestService(uRepo, nil, &mockTokenRepo{}, testutil.NewCapturingOutbox(&captured), nil)
+		req := authdomain.RegisterRequest{Email: "user@example.com", Password: "password123", FirstName: "Alice"}
+
+		Convey("When registering, it answers like an existing account and creates and sends nothing", func() {
+			id, err := srv.Register(context.Background(), req)
+
+			So(errors.Is(err, authdomain.ErrUserAlreadyExists), ShouldBeTrue)
+			So(id, ShouldBeEmpty)
+			So(captured, ShouldBeEmpty)
+		})
+
+		Convey("When the lookup fails", func() {
+			uRepo.getDeletedUserByEmail = func(_ context.Context, _ string) (*authdomain.User, error) {
+				return nil, testutil.ErrDB
+			}
+
+			_, err := srv.Register(context.Background(), req)
+
+			So(errors.Is(err, testutil.ErrDB), ShouldBeTrue)
 		})
 	})
 }

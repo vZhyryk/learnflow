@@ -1,6 +1,7 @@
 package helpers
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,12 +37,18 @@ func WriteJSON(w http.ResponseWriter, status int, data Envelope, headers http.He
 // ReadJSON decodes a JSON request body into dst, enforcing a 1 MB size limit, rejecting
 // unknown fields, and rejecting bodies that contain more than one JSON value.
 func ReadJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, 1_048_576)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1_048_576))
+	if err != nil {
+		return parseJSONError(err)
+	}
+	if hasNULString(body) {
+		return errors.New("body must not contain null characters")
+	}
 
-	dec := json.NewDecoder(r.Body)
+	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
 
-	err := dec.Decode(dst)
+	err = dec.Decode(dst)
 	if err != nil {
 		return parseJSONError(err)
 	}
@@ -52,6 +59,25 @@ func ReadJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 	}
 
 	return nil
+}
+
+// hasNULString reports whether a key or string value decodes to text with U+0000, which Postgres cannot store.
+// A malformed body is left for the decoder to report.
+func hasNULString(body []byte) bool {
+	if !bytes.Contains(body, []byte(`\u0000`)) {
+		return false
+	}
+
+	dec := json.NewDecoder(bytes.NewReader(body))
+	for {
+		token, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if s, ok := token.(string); ok && strings.ContainsRune(s, 0) {
+			return true
+		}
+	}
 }
 
 // LogRespondError runs fn and logs (never returns) a write failure; props (may be nil) is

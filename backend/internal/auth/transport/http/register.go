@@ -19,7 +19,8 @@ func (h *Handler) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = helpers.WriteJSON(w, http.StatusCreated, helpers.Envelope{"message": "verify your email, before login"}, nil)
+	// The same answer as for a taken email, so registration cannot be used to probe addresses.
+	err = helpers.WriteJSON(w, http.StatusAccepted, helpers.Envelope{"message": registerAcceptedMessage}, nil)
 	if err != nil {
 		h.jsonLogger.Error(err, map[string]any{"event": registerEvent, "path": r.URL.Path})
 	}

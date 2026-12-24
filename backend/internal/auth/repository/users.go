@@ -6,9 +6,13 @@ import (
 	"fmt"
 	authdomain "learnflow_backend/internal/auth/domain"
 
+	"learnflow_backend/internal/infrastructure/db"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
+
+const emailUniqueIndex = "idx_users_email_unique"
 
 // CreateUser inserts a new user and returns the generated ID.
 func (rep *Repository) CreateUser(ctx context.Context, user *authdomain.User) (string, error) {
@@ -174,6 +178,9 @@ func (rep *Repository) UpdatePasswordHash(ctx context.Context, userID, passwordH
 // UpdateEmail changes the email address for the given user.
 func (rep *Repository) UpdateEmail(ctx context.Context, userID, newEmail string) error {
 	tag, err := rep.QueryRunner(ctx).Exec(ctx, updateEmailSQL, newEmail, userID)
+	if db.IsUniqueViolation(err, emailUniqueIndex) {
+		return authdomain.ErrEmailAlreadyInUse
+	}
 	if err != nil {
 		return fmt.Errorf("repository.UpdateEmail: %w", err)
 	}

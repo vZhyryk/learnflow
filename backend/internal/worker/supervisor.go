@@ -4,29 +4,37 @@ import (
 	"context"
 	"fmt"
 	"runtime/debug"
-	"strings"
 	"time"
 
-	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/logger"
-	"learnflow_backend/internal/shared/mailer"
+	"learnflow_backend/internal/infrastructure/metrics"
 )
 
 // restartBackoff is the pause before restarting w.Run after it returns or panics —
 // intentionally no max-retry cap, since a worker that exits forever on a transient error is worse.
 const restartBackoff = time.Second
 
-// RunWithRecovery runs w.Run in a loop, recovering/logging panics and restarting after
-// restartBackoff, until ctx is done. Callers own their own WaitGroup bookkeeping.
-func RunWithRecovery(ctx context.Context, log *logger.Logger, w Worker) {
+// PanicAlerter is told about a worker panic after it was logged; the worker is restarted either way.
+type PanicAlerter interface {
+	WorkerPanicked(ctx context.Context, workerName string)
+}
+
+// Supervision says who is told about a worker's panics and restarts; a zero value only logs.
+type Supervision struct {
+	Alerter PanicAlerter
+	Metrics *metrics.WorkerMetrics
+}
+
+// RunSupervised runs w.Run in a loop until ctx is done: a panic is logged, counted and reported to the alerter, and the
+// worker is restarted after restartBackoff. Callers own their own WaitGroup bookkeeping.
+func RunSupervised(ctx context.Context, log *logger.Logger, sup Supervision, w Worker) {
+	label := workerLabel(w)
 	for {
-		func() {
-			defer handleRecover(log)
-			w.Run(ctx)
-		}()
+		runRecovered(ctx, log, sup, label, w)
 		if ctx.Err() != nil {
 			return
 		}
+		sup.Metrics.WorkerRestarted(label)
 		select {
 		case <-ctx.Done():
 			return
@@ -35,58 +43,41 @@ func RunWithRecovery(ctx context.Context, log *logger.Logger, w Worker) {
 	}
 }
 
-func handleRecover(log *logger.Logger) {
-	if r := recover(); r != nil {
-		log.Error(fmt.Errorf("worker panic: %v", r), map[string]any{
-			"stack": string(debug.Stack()),
-		})
-	}
-}
-
-// requiredFielder is a payload that lists its mandatory fields and the parts of its idempotency key.
-type requiredFielder interface {
-	RequiredFields() []events.Field
-	GetIdempotencyKey() []string
-	GetEmail() string
-}
-
-// SchemaField maps one template variable to a value computed from the payload.
-type SchemaField[T any] struct {
-	Name  string
-	Value func(p T, baseURL string) string
-}
-
-// ValidatePayload returns an error naming every empty required field of p, prefixed with event.
-func ValidatePayload[T requiredFielder](event string, p T) error {
-	var missing []string
-	for _, f := range p.RequiredFields() {
-		if !f.IsValid() {
-			missing = append(missing, f.Name)
+// runRecovered runs w.Run once; a panic is logged, counted and, while the context is alive, reported to the alerter.
+func runRecovered(ctx context.Context, log *logger.Logger, sup Supervision, label string, w Worker) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			return
 		}
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("%s: invalid payload: missing fields: %v", event, missing)
-	}
-	return nil
+		logPanic(log, r)
+		sup.Metrics.WorkerPanicked(label)
+		if sup.Alerter != nil && ctx.Err() == nil {
+			alertPanic(ctx, log, sup.Alerter, label)
+		}
+	}()
+	w.Run(ctx)
 }
 
-// GenerateIdempotencyKey builds the Redis dedupe key: processed:{event}:{key parts joined by ':'}.
-func GenerateIdempotencyKey[T requiredFielder](event string, p T) string {
-	val := strings.Builder{}
-	fmt.Fprintf(&val, "processed:%s", event)
-	for _, key := range p.GetIdempotencyKey() {
-		fmt.Fprintf(&val, ":%s", key)
-	}
+// alertPanicTimeout bounds the panic alert, so a stuck Redis or database cannot keep the worker from restarting.
+const alertPanicTimeout = 10 * time.Second
 
-	return val.String()
+// alertPanic reports a worker panic to the alerter; a panic or a hang in the alerter must not take the process down.
+func alertPanic(ctx context.Context, log *logger.Logger, alerter PanicAlerter, label string) {
+	defer func() {
+		if r := recover(); r != nil {
+			logPanic(log, r)
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(ctx, alertPanicTimeout)
+	defer cancel()
+
+	alerter.WorkerPanicked(ctx, label)
 }
 
-// HandleProcess renders template with the values of fields and sends it to the payload's recipient.
-func HandleProcess[T requiredFielder](p T, m Mailer, fields []SchemaField[T], baseURL, template string) error {
-	data := make(map[string]string, len(fields))
-	for _, f := range fields {
-		data[f.Name] = f.Value(p, baseURL)
-	}
-
-	return m.Send(template, data, mailer.CCUser{Mail: p.GetEmail()}, nil)
+func logPanic(log *logger.Logger, r any) {
+	log.Error(fmt.Errorf("worker panic: %v", r), map[string]any{
+		"stack": string(debug.Stack()),
+	})
 }

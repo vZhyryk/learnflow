@@ -3,6 +3,7 @@ package events
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strconv"
 	"time"
 )
 
@@ -44,6 +45,12 @@ func (p TokenPayload) GetEmail() string {
 	return p.Email
 }
 
+// Redacted is what a failed delivery leaves in failed_jobs: the user and the token's SHA-256 instead of a usable token.
+func (p TokenPayload) Redacted() any {
+	sum := sha256.Sum256([]byte(p.RawToken))
+	return map[string]any{"user_id": p.UserID, "expires_at": p.ExpiresAt, "token_sha256": hex.EncodeToString(sum[:])}
+}
+
 // RegistrationAttemptPayload carries data for a registration attempt event.
 type RegistrationAttemptPayload struct {
 	UserID   string `json:"user_id"`
@@ -71,21 +78,52 @@ func (p RegistrationAttemptPayload) GetIdempotencyKey() []string {
 	return []string{p.UserID}
 }
 
-// BriefSubmittedPayload is the event payload emitted when a consultation brief is submitted.
-type BriefSubmittedPayload struct {
-	BriefID string `json:"brief_id"`
-	UserID  string `json:"user_id"`
-}
-
 // AnnouncementPayload is the event payload emitted when an announcement is approved.
 type AnnouncementPayload struct {
 	AnnouncementID string `json:"announcement_id"`
 }
 
-// BookingCreatedPayload is the event payload emitted when a booking is created.
+// BookingCreatedPayload tells one party about a new booking.
+// The recipient's own name is the first name; the other party's is the full name. Goal is sent to the consultant only.
 type BookingCreatedPayload struct {
-	BookingID string `json:"booking_id"`
-	UserID    string `json:"user_id"`
+	RecipientID    string `json:"recipient_id"`
+	BookingID      string `json:"booking_id"`
+	ConsultantName string `json:"consultant_name"`
+	ClientName     string `json:"client_name"`
+	Start          string `json:"start"`
+	Duration       string `json:"duration"`
+	GoalType       string `json:"goal_type"`
+	Goal           string `json:"goal,omitempty"`
+	Email          string `json:"email"`
+}
+
+// GetIdempotencyKey returns the fields that identify a unique notification.
+func (p BookingCreatedPayload) GetIdempotencyKey() []string {
+	return []string{p.BookingID}
+}
+
+// GetEmail returns the recipient address.
+func (p BookingCreatedPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingCreatedPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p BookingCreatedPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "BookingID", IsValid: func() bool { return p.BookingID != "" }},
+		{Name: "ConsultantName", IsValid: func() bool { return p.ConsultantName != "" }},
+		{Name: "ClientName", IsValid: func() bool { return p.ClientName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "Start", IsValid: func() bool { return p.Start != "" }},
+		{Name: "Duration", IsValid: func() bool { return p.Duration != "" }},
+		{Name: "GoalType", IsValid: func() bool { return p.GoalType != "" }},
+	}
 }
 
 // PaymentCompletedPayload is the event payload emitted when a payment is completed.
@@ -153,4 +191,289 @@ func (p GrantAccessPayload) GetIdempotencyKey() []string {
 // GetEmail returns the recipient address.
 func (p GrantAccessPayload) GetEmail() string {
 	return p.Email
+}
+
+// BookingRescheduleChangedPayload tells the previous consultant that a client moved their booking to another consultant.
+// ConsultantName is the recipient's first name, ClientName the client's full name.
+type BookingRescheduleChangedPayload struct {
+	RecipientID    string `json:"recipient_id"`
+	BookingID      string `json:"booking_id"`
+	ConsultantName string `json:"consultant_name"`
+	ClientName     string `json:"client_name"`
+	OldStart       string `json:"old_start"`
+	Duration       string `json:"duration"`
+	Email          string `json:"email"`
+	RescheduledAt  string `json:"rescheduled_at"`
+}
+
+// GetIdempotencyKey identifies one reschedule: RescheduledAt tells apart two moves of the same booking within the dedupe window.
+func (p BookingRescheduleChangedPayload) GetIdempotencyKey() []string {
+	return []string{p.BookingID, p.RescheduledAt}
+}
+
+// GetEmail returns the recipient address.
+func (p BookingRescheduleChangedPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingRescheduleChangedPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p BookingRescheduleChangedPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "BookingID", IsValid: func() bool { return p.BookingID != "" }},
+		{Name: "ConsultantName", IsValid: func() bool { return p.ConsultantName != "" }},
+		{Name: "ClientName", IsValid: func() bool { return p.ClientName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "OldStart", IsValid: func() bool { return p.OldStart != "" }},
+		{Name: "Duration", IsValid: func() bool { return p.Duration != "" }},
+	}
+}
+
+// BookingRescheduleAdminPayload tells the consultant that a client rescheduled a booking into their calendar.
+// ConsultantName is the recipient's first name, ClientName the client's full name.
+type BookingRescheduleAdminPayload struct {
+	RecipientID    string `json:"recipient_id"`
+	BookingID      string `json:"booking_id"`
+	ConsultantName string `json:"consultant_name"`
+	ClientName     string `json:"client_name"`
+	OldStart       string `json:"old_start"`
+	NewStart       string `json:"new_start"`
+	Duration       string `json:"duration"`
+	Email          string `json:"email"`
+	RescheduledAt  string `json:"rescheduled_at"`
+}
+
+// GetIdempotencyKey identifies one reschedule: RescheduledAt tells apart two moves of the same booking within the dedupe window.
+func (p BookingRescheduleAdminPayload) GetIdempotencyKey() []string {
+	return []string{p.BookingID, p.RescheduledAt}
+}
+
+// GetEmail returns the recipient address.
+func (p BookingRescheduleAdminPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingRescheduleAdminPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p BookingRescheduleAdminPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "BookingID", IsValid: func() bool { return p.BookingID != "" }},
+		{Name: "ConsultantName", IsValid: func() bool { return p.ConsultantName != "" }},
+		{Name: "ClientName", IsValid: func() bool { return p.ClientName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "OldStart", IsValid: func() bool { return p.OldStart != "" }},
+		{Name: "NewStart", IsValid: func() bool { return p.NewStart != "" }},
+		{Name: "Duration", IsValid: func() bool { return p.Duration != "" }},
+	}
+}
+
+// BookingRescheduleUserPayload tells the client that their booking was rescheduled.
+// ClientName is the recipient's first name, ConsultantName the consultant's full name.
+type BookingRescheduleUserPayload struct {
+	RecipientID    string `json:"recipient_id"`
+	BookingID      string `json:"booking_id"`
+	ConsultantName string `json:"consultant_name"`
+	ClientName     string `json:"client_name"`
+	OldStart       string `json:"old_start"`
+	NewStart       string `json:"new_start"`
+	Duration       string `json:"duration"`
+	Email          string `json:"email"`
+	RescheduledAt  string `json:"rescheduled_at"`
+}
+
+// GetIdempotencyKey identifies one reschedule: RescheduledAt tells apart two moves of the same booking within the dedupe window.
+func (p BookingRescheduleUserPayload) GetIdempotencyKey() []string {
+	return []string{p.BookingID, p.RescheduledAt}
+}
+
+// GetEmail returns the recipient address.
+func (p BookingRescheduleUserPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingRescheduleUserPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p BookingRescheduleUserPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "BookingID", IsValid: func() bool { return p.BookingID != "" }},
+		{Name: "ConsultantName", IsValid: func() bool { return p.ConsultantName != "" }},
+		{Name: "ClientName", IsValid: func() bool { return p.ClientName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "OldStart", IsValid: func() bool { return p.OldStart != "" }},
+		{Name: "NewStart", IsValid: func() bool { return p.NewStart != "" }},
+		{Name: "Duration", IsValid: func() bool { return p.Duration != "" }},
+	}
+}
+
+// BookingReminderPayload reminds one party of a confirmed consultation HoursBefore hours ahead.
+// The recipient's own name is the first name; the other party's is the full name.
+type BookingReminderPayload struct {
+	RecipientID    string `json:"recipient_id"`
+	BookingID      string `json:"booking_id"`
+	ConsultantName string `json:"consultant_name"`
+	ClientName     string `json:"client_name"`
+	Start          string `json:"start"`
+	Duration       string `json:"duration"`
+	HoursBefore    int    `json:"hours_before"`
+	Email          string `json:"email"`
+}
+
+// GetIdempotencyKey returns the fields that identify a unique reminder: Start changes when the booking is moved, so the
+// reminders of the new time are not dropped as duplicates of the old ones.
+func (p BookingReminderPayload) GetIdempotencyKey() []string {
+	return []string{p.BookingID, p.RecipientID, strconv.Itoa(p.HoursBefore), p.Start}
+}
+
+// GetEmail returns the recipient address.
+func (p BookingReminderPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingReminderPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p BookingReminderPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "BookingID", IsValid: func() bool { return p.BookingID != "" }},
+		{Name: "ConsultantName", IsValid: func() bool { return p.ConsultantName != "" }},
+		{Name: "ClientName", IsValid: func() bool { return p.ClientName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "Start", IsValid: func() bool { return p.Start != "" }},
+		{Name: "Duration", IsValid: func() bool { return p.Duration != "" }},
+		{Name: "HoursBefore", IsValid: func() bool { return p.HoursBefore > 0 }},
+	}
+}
+
+// FailedJobDigestPayload tells one admin how many jobs reached the dead-letter queue since the previous digest;
+// BatchID (the alerted_at of the reported rows) lets the email worker attach the details as a CSV file.
+type FailedJobDigestPayload struct {
+	RecipientID string `json:"recipient_id"`
+	AdminName   string `json:"admin_name"`
+	Email       string `json:"email"`
+	BatchID     string `json:"batch_id"`
+	Total       int    `json:"total"`
+	Summary     string `json:"summary"`
+}
+
+// GetIdempotencyKey returns the fields that identify a unique digest: one per admin and batch.
+func (p FailedJobDigestPayload) GetIdempotencyKey() []string {
+	return []string{p.RecipientID, p.BatchID}
+}
+
+// GetEmail returns the recipient address.
+func (p FailedJobDigestPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: no addresses, names or error texts.
+func (p FailedJobDigestPayload) NotificationData() map[string]any {
+	return map[string]any{"batch_id": p.BatchID, "total": p.Total}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p FailedJobDigestPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "AdminName", IsValid: func() bool { return p.AdminName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "BatchID", IsValid: func() bool { return p.BatchID != "" }},
+		{Name: "Total", IsValid: func() bool { return p.Total > 0 }},
+		{Name: "Summary", IsValid: func() bool { return p.Summary != "" }},
+	}
+}
+
+// FailedJobCriticalPayload tells one admin at once about a critical problem: a worker panic or a burst of failed jobs.
+type FailedJobCriticalPayload struct {
+	RecipientID string `json:"recipient_id"`
+	AdminName   string `json:"admin_name"`
+	Email       string `json:"email"`
+	Reason      string `json:"reason"`
+	Detail      string `json:"detail"`
+	OccurredAt  string `json:"occurred_at"`
+}
+
+// GetIdempotencyKey returns the fields that identify a unique alert: admin, reason, detail and time.
+func (p FailedJobCriticalPayload) GetIdempotencyKey() []string {
+	return []string{p.RecipientID, p.Reason, p.Detail, p.OccurredAt}
+}
+
+// GetEmail returns the recipient address.
+func (p FailedJobCriticalPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the reason only.
+func (p FailedJobCriticalPayload) NotificationData() map[string]any {
+	return map[string]any{"reason": p.Reason}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p FailedJobCriticalPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "AdminName", IsValid: func() bool { return p.AdminName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "Reason", IsValid: func() bool { return p.Reason != "" }},
+		{Name: "Detail", IsValid: func() bool { return p.Detail != "" }},
+		{Name: "OccurredAt", IsValid: func() bool { return p.OccurredAt != "" }},
+	}
+}
+
+// BookingCancelPayload tells one party that a booking was cancelled by the other.
+// The recipient's own name is the first name; the other party's is the full name.
+type BookingCancelPayload struct {
+	RecipientID    string `json:"recipient_id"`
+	BookingID      string `json:"booking_id"`
+	ConsultantName string `json:"consultant_name"`
+	ClientName     string `json:"client_name"`
+	Start          string `json:"start"`
+	Duration       string `json:"duration"`
+	Email          string `json:"email"`
+}
+
+// GetIdempotencyKey returns the fields that identify a unique notification.
+func (p BookingCancelPayload) GetIdempotencyKey() []string {
+	return []string{p.BookingID}
+}
+
+// GetEmail returns the recipient address.
+func (p BookingCancelPayload) GetEmail() string {
+	return p.Email
+}
+
+// NotificationData is what the notifications table keeps of this email: the booking, no addresses or names.
+func (p BookingCancelPayload) NotificationData() map[string]any {
+	return map[string]any{"booking_id": p.BookingID}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p BookingCancelPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "BookingID", IsValid: func() bool { return p.BookingID != "" }},
+		{Name: "ConsultantName", IsValid: func() bool { return p.ConsultantName != "" }},
+		{Name: "ClientName", IsValid: func() bool { return p.ClientName != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "Start", IsValid: func() bool { return p.Start != "" }},
+		{Name: "Duration", IsValid: func() bool { return p.Duration != "" }},
+	}
 }

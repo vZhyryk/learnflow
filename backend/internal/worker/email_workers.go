@@ -1,31 +1,33 @@
 package worker
 
-import (
-	"learnflow_backend/internal/infrastructure/db"
-	"learnflow_backend/internal/infrastructure/logger"
-
-	"github.com/redis/go-redis/v9"
-)
-
 // NewEmailWorkers returns every email-sending worker, so cmd/worker registers them in one place.
-func NewEmailWorkers(
-	queryRunner db.QueryRunner,
-	redisClient *redis.Client,
-	jsonLogger *logger.Logger,
-	m Mailer,
-	baseURL string,
-) []Worker {
+func NewEmailWorkers(deps EmailDeps) []Worker {
 	return []Worker{
-		NewEmailVerificationWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewEmailChangeWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewPasswordResetWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewRegistrationAttemptsWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewAccountRecoveryWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewAnnouncementDeliveryWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewEmailUserBlockWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewEmailUserUnBlockWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewEmailUserDeleteWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewEmailUserRestoreWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
-		NewEmailGrantAccessWorker(queryRunner, redisClient, jsonLogger, m, baseURL),
+		NewEmailVerificationWorker(deps),
+		NewEmailChangeWorker(deps),
+		NewPasswordResetWorker(deps),
+		NewRegistrationAttemptsWorker(deps),
+		NewAccountRecoveryWorker(deps),
+		NewAnnouncementDeliveryWorker(deps),
+		NewEmailUserBlockWorker(deps),
+		NewEmailUserUnBlockWorker(deps),
+		NewEmailUserDeleteWorker(deps),
+		NewEmailUserRestoreWorker(deps),
+		NewEmailGrantAccessWorker(deps),
+
+		NewBookingConsultantChanged(deps),
+		NewBookingRescheduleAdmin(deps),
+		NewBookingRescheduleUser(deps),
+
+		NewBookingCancelAdmin(deps),
+		NewBookingCancelUser(deps),
+		NewBookingCreatedAdmin(deps),
+		NewBookingCreatedUser(deps),
+
+		NewBookingReminderAdmin(deps),
+		NewBookingReminderUser(deps),
+
+		NewFailedJobDigestEmail(deps),
+		NewFailedJobCriticalEmail(deps),
 	}
 }

@@ -1,6 +1,6 @@
 # ADR-001: Storage Provider
 
-**Status:** Accepted
+**Status:** Accepted — not implemented yet (checked 2026-11-19): no S3 client, `storage/` package or `STORAGE_*` config in the code; planned for Phase 6
 
 ## Context
 

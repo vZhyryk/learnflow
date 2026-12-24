@@ -10,8 +10,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"strings"
+	"time"
+
 	"learnflow_backend/cmd/api/app"
 	"learnflow_backend/internal/access"
+	"learnflow_backend/internal/activity"
+	activityrepository "learnflow_backend/internal/activity/repository"
+	activityservice "learnflow_backend/internal/activity/service"
 	"learnflow_backend/internal/admin"
 	adminrepository "learnflow_backend/internal/admin/repository"
 	adminservice "learnflow_backend/internal/admin/service"
@@ -24,6 +31,10 @@ import (
 	authrepository "learnflow_backend/internal/auth/repository"
 	authservice "learnflow_backend/internal/auth/service"
 	authhttp "learnflow_backend/internal/auth/transport/http"
+	"learnflow_backend/internal/consultations"
+	consultationsdomain "learnflow_backend/internal/consultations/domain"
+	consultationsrepository "learnflow_backend/internal/consultations/repository"
+	consultationsservice "learnflow_backend/internal/consultations/service"
 	"learnflow_backend/internal/content"
 	contentrepository "learnflow_backend/internal/content/repository"
 	contentservice "learnflow_backend/internal/content/service"
@@ -36,6 +47,12 @@ import (
 	"learnflow_backend/internal/notes"
 	notesrepository "learnflow_backend/internal/notes/repository"
 	notesservice "learnflow_backend/internal/notes/service"
+	"learnflow_backend/internal/notifications"
+	notificationsrepository "learnflow_backend/internal/notifications/repository"
+	notificationsservice "learnflow_backend/internal/notifications/service"
+	"learnflow_backend/internal/progress"
+	progressrepository "learnflow_backend/internal/progress/repository"
+	progressservice "learnflow_backend/internal/progress/service"
 	"learnflow_backend/internal/review"
 	reviewrepository "learnflow_backend/internal/review/repository"
 	reviewservice "learnflow_backend/internal/review/service"
@@ -44,12 +61,8 @@ import (
 	"learnflow_backend/internal/users"
 	usersrepository "learnflow_backend/internal/users/repository"
 	usersservice "learnflow_backend/internal/users/service"
-	"net/http"
-	"strings"
-	"time"
 
 	"github.com/justinas/alice"
-	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 // RouteHandler holds the compiled ServeMux and a reference to the shared App container.
@@ -69,12 +82,14 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 	}
 
 	adminAction := auditrepository.New(a.DB)
+	activityRepo := activityrepository.NewRepository(a.DB)
 
 	transactor := db.NewTransactor(a.DB)
 	outbox := events.NewOutboxWriter(a.DB)
 
 	chains := route.buildChains()
 	adminStaticWithAuth := chains.StaticWithAuth.Append(route.RequireRole(authdomain.RoleAdmin, authdomain.RoleSubAdmin))
+	onlyAdminStaticWithAuth := chains.StaticWithAuth.Append(route.RequireRole(authdomain.RoleAdmin))
 
 	// Auth Routes
 	authRepo := authrepository.NewRepository(a.DB)
@@ -100,23 +115,10 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 
 	// User Routes
 	usersrepo := usersrepository.NewRepository(a.DB)
-	userSvc := usersservice.New(usersrepo)
+	userSvc := usersservice.New(usersrepo, usersrepo)
 	users.RegisterUsersRoutes(router, userSvc, chains.StaticWithAuth, a.Logger)
 
-	// Course Routes
-	courseRepo := courserepository.NewRepository(a.DB)
-	courseSvc := courseservice.New(courseRepo, adminAction, transactor)
-	courses.RegisterCourseRoutes(router, courseSvc, chains.Static, adminStaticWithAuth, a.Logger)
-
-	// Content Routes
-	contentRepo := contentrepository.NewRepository(a.DB)
-	contentSvc := contentservice.New(contentRepo, adminAction, transactor)
-	content.RegisterContentRoutes(router, contentSvc, chains.Static, adminStaticWithAuth, a.Logger)
-
-	// Article Routes
-	articleRepo := articlerepository.NewRepository(a.DB)
-	articleSvc := articleservice.New(articleRepo, adminAction, transactor)
-	article.RegisterArticleRoutes(router, articleSvc, chains.Static, adminStaticWithAuth, a.Logger)
+	courseRepo, contentRepo := route.registerCatalogRoutes(router, chains, adminStaticWithAuth, adminAction, transactor)
 
 	// Review Routes
 	reviewRepo := reviewrepository.NewRepository(a.DB)
@@ -129,45 +131,115 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 	notesSvc := notesservice.New(notesRepo, courseRepo, contentRepo, transactor)
 	notes.RegisterNotesRoutes(router, notesSvc, chains.StaticWithAuth, a.Logger)
 
-	// Admin Routes
-	adminRepo := adminrepository.NewRepository(a.DB)
-	adminSvc := adminservice.New(
-		adminservice.Repos{
-			AnnounRepo:      adminRepo,
-			UserRepo:        adminRepo,
-			ActionRepo:      adminAction,
-			SessionRepo:     authRepo,
-			CourseRepo:      courseRepo,
-			ContentItemRepo: contentRepo,
-		}, adminservice.Utils{
-			Transactor: transactor,
-			Outbox:     outbox,
-			Blocklist:  a.Redis,
-		})
-	admin.RegisterAdminRoutes(router, adminSvc, adminStaticWithAuth, chains.StaticWithAuth, a.Logger)
+	route.registerUserDataRoutes(router, chains.StaticWithAuth, activityRepo)
 
-	route.registerHelperRoutes(router)
+	progressSvc := route.registerProgressRoutes(router, contentRepo, accessChecker, activityRepo, transactor, chains.StaticWithAuth, adminStaticWithAuth)
+
+	consultationSvc, err := route.registerConsultationRoutes(router, adminAction, activityRepo, transactor, outbox, chains.StaticWithAuth, adminStaticWithAuth, onlyAdminStaticWithAuth)
+	if err != nil {
+		return nil, fmt.Errorf("router: NewRouter: %w", err)
+	}
+
+	route.registerAdminRoutes(router, adminservice.Repos{
+		ActionRepo:      adminAction,
+		SessionRepo:     authRepo,
+		CourseRepo:      courseRepo,
+		ContentItemRepo: contentRepo,
+	}, adminservice.Utils{
+		Transactor: transactor,
+		Outbox:     outbox,
+		Blocklist:  a.Redis,
+		Bookings:   consultationSvc,
+		Progress:   progressSvc,
+	}, adminStaticWithAuth, chains.StaticWithAuth)
+
+	route.registerHelperRoutes(router, chains.Static)
 
 	return route, nil
 }
 
-// registerHelperRoutes registers the JSON 404 fallback and the unauthenticated health, readiness and metrics endpoints.
-func (route *RouteHandler) registerHelperRoutes(router *http.ServeMux) {
-	router.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// registerAdminRoutes wires the admin module; repos carries everything but its own repository.
+func (route *RouteHandler) registerAdminRoutes(router *http.ServeMux, repos adminservice.Repos, utils adminservice.Utils, adminChain, userChain alice.Chain) {
+	adminRepo := adminrepository.NewRepository(route.App.DB)
+	repos.AnnounRepo, repos.UserRepo = adminRepo, adminRepo
+	admin.RegisterAdminRoutes(router, adminservice.New(repos, utils), adminChain, userChain, route.App.Logger)
+}
+
+// registerCatalogRoutes wires the courses, content and articles modules and returns the repositories other modules reuse.
+func (route *RouteHandler) registerCatalogRoutes(router *http.ServeMux, chains authhttp.AuthRouteChains, adminChain alice.Chain, adminAction *auditrepository.Audit, transactor *db.PgxTransactor) (courseRepo *courserepository.Repository, contentRepo *contentrepository.Repository) {
+	courseRepo = courserepository.NewRepository(route.App.DB)
+	courseSvc := courseservice.New(courseRepo, adminAction, transactor)
+	courses.RegisterCourseRoutes(router, courseSvc, chains.Static, adminChain, route.App.Logger)
+
+	contentRepo = contentrepository.NewRepository(route.App.DB)
+	contentSvc := contentservice.New(contentRepo, adminAction, transactor)
+	content.RegisterContentRoutes(router, contentSvc, chains.Static, adminChain, route.App.Logger)
+
+	articleRepo := articlerepository.NewRepository(route.App.DB)
+	articleSvc := articleservice.New(articleRepo, adminAction, transactor)
+	article.RegisterArticleRoutes(router, articleSvc, chains.Static, adminChain, route.App.Logger)
+
+	return courseRepo, contentRepo
+}
+
+// registerUserDataRoutes wires the per-user read modules: the activity history and the in-app notification inbox.
+func (route *RouteHandler) registerUserDataRoutes(router *http.ServeMux, authChain alice.Chain, activityRepo *activityrepository.Repository) {
+	activity.RegisterActivityRoutes(router, activityservice.New(activityRepo), authChain, route.App.Logger)
+
+	notificationsSvc := notificationsservice.New(notificationsrepository.NewRepository(route.App.DB))
+	notifications.RegisterNotificationsRoutes(router, notificationsSvc, authChain, route.App.Logger)
+}
+
+// registerProgressRoutes wires the progress module: userChain for the signed-in user, adminChain for admins and subadmins.
+func (route *RouteHandler) registerProgressRoutes(router *http.ServeMux, contentRepo *contentrepository.Repository, accessChecker *access.Checker, activityRepo *activityrepository.Repository, transactor *db.PgxTransactor, userChain, adminChain alice.Chain) *progressservice.Service {
+	svc := progressservice.New(progressrepository.NewRepository(route.App.DB), contentRepo, accessChecker, activityRepo, transactor)
+	progress.RegisterProgressRoutes(router, svc, userChain, adminChain, route.App.Logger)
+
+	return svc
+}
+
+// registerConsultationRoutes wires the consultations module: userChain for clients, adminChain for admins and subadmins, onlyAdminChain for admin-only actions.
+func (route *RouteHandler) registerConsultationRoutes(router *http.ServeMux, adminAction consultationsdomain.AdminActionRepository, activityRecorder consultationsdomain.ActivityRecorder, transactor consultationsdomain.Transactor, outbox *events.OutboxWriter, userChain, adminChain, onlyAdminChain alice.Chain) (*consultationsservice.Service, error) {
+	slotSchedule, err := consultations.LoadSlotSchedule()
+	if err != nil {
+		return nil, fmt.Errorf("registerConsultationRoutes: %w", err)
+	}
+
+	repo := consultationsrepository.NewRepository(route.App.DB)
+	svc := consultationsservice.New(
+		consultationsservice.Repos{
+			SlotRepo:    repo,
+			BriefRepo:   repo,
+			BookingRepo: repo,
+			ActionRepo:  adminAction,
+			ActivityLog: activityRecorder,
+		},
+		transactor, slotSchedule, outbox)
+	consultations.RegisterConsultationsRoutes(router, svc, userChain, adminChain, onlyAdminChain, route.App.Logger)
+
+	return svc, nil
+}
+
+// registerHelperRoutes registers the JSON 404 fallback (behind the standard chain) and the health and readiness
+// endpoints. Probes get panic recovery and request ids but no request logger; /readiness, which hits the database and
+// Redis, also has a per-IP limiter. /metrics is not served here: it has its own listener (see cmd/api/main.go).
+func (route *RouteHandler) registerHelperRoutes(router *http.ServeMux, notFoundChain alice.Chain) {
+	router.Handle("/", notFoundChain.ThenFunc(func(w http.ResponseWriter, r *http.Request) {
 		helpers.LogRespondError(route.App.Logger, r, "not_found_response_write", nil, func() error {
 			return helpers.NotFoundResponse(w)
 		})
 	}))
 
-	router.Handle("GET /health", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	probes := alice.New(route.SetIPAddress, route.SetRequestID, route.RecoverPanic)
+	readiness := probes.Append(route.NewRouteRateLimiter("readiness", 1, time.Second, 5, ipKey))
+
+	router.Handle("GET /health", probes.ThenFunc(func(w http.ResponseWriter, r *http.Request) {
 		helpers.LogRespondError(route.App.Logger, r, "health_response_write", map[string]any{"method": r.Method}, func() error {
 			return helpers.WriteJSON(w, http.StatusOK, helpers.Envelope{"status": "ok"}, nil)
 		})
 	}))
 
-	router.Handle("GET /readiness", http.HandlerFunc(route.Readiness))
-
-	router.Handle("GET /metrics", promhttp.Handler())
+	router.Handle("GET /readiness", readiness.ThenFunc(route.Readiness))
 }
 
 const rateLimitBodyLimit = 4_096
@@ -264,41 +336,34 @@ func (route *RouteHandler) buildChains() authhttp.AuthRouteChains {
 }
 
 // Readiness checks DB and Redis connectivity and returns 200 if the service is ready to handle traffic.
-func (h *RouteHandler) Readiness(w http.ResponseWriter, r *http.Request) {
+func (route *RouteHandler) Readiness(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
 
-	if err := h.App.DB.Ping(ctx); err != nil {
-		if respErr := helpers.WriteJSON(w, http.StatusServiceUnavailable, helpers.Envelope{"status": "unavailable", "reason": "database"}, nil); respErr != nil {
-			h.App.Logger.Error(respErr, map[string]any{
-				"status":   http.StatusServiceUnavailable,
-				"envelope": helpers.Envelope{"status": "unavailable", "reason": "database"},
-			})
-		}
+	if err := route.App.DB.Ping(ctx); err != nil {
+		route.writeReadiness(w, http.StatusServiceUnavailable, helpers.Envelope{"status": "unavailable", "reason": "database"})
 		return
 	}
-	if err := h.App.Redis.Raw().Ping(ctx).Err(); err != nil {
-		if respErr := helpers.WriteJSON(w, http.StatusServiceUnavailable, helpers.Envelope{"status": "unavailable", "reason": "redis"}, nil); respErr != nil {
-			h.App.Logger.Error(respErr, map[string]any{
-				"status":   http.StatusServiceUnavailable,
-				"envelope": helpers.Envelope{"status": "unavailable", "reason": "redis"},
-			})
-		}
+	if err := route.App.Redis.Raw().Ping(ctx).Err(); err != nil {
+		route.writeReadiness(w, http.StatusServiceUnavailable, helpers.Envelope{"status": "unavailable", "reason": "redis"})
 		return
 	}
-	if respErr := helpers.WriteJSON(w, http.StatusOK, helpers.Envelope{"status": "ready"}, nil); respErr != nil {
-		h.App.Logger.Error(respErr, map[string]any{
-			"status":   http.StatusOK,
-			"envelope": helpers.Envelope{"status": "ready"},
-		})
+
+	route.writeReadiness(w, http.StatusOK, helpers.Envelope{"status": "ready"})
+}
+
+func (route *RouteHandler) writeReadiness(w http.ResponseWriter, status int, envelope helpers.Envelope) {
+	if err := helpers.WriteJSON(w, status, envelope, nil); err != nil {
+		route.App.Logger.Error(err, map[string]any{"status": status, "envelope": envelope})
 	}
 }
 
 // SetChain builds the standard middleware chain, inserting the limiters (in order) for rate limiting.
 // RecoverPanic sits right after the request-scoped setup so a recovered panic carries the request ID and IP,
-// and RequestLogger still logs the resulting 500.
+// and RequestMetrics and RequestLogger still see the resulting 500. CORS precedes the limiters so a 429 is readable.
 func (route *RouteHandler) SetChain(limiters ...alice.Constructor) alice.Chain {
-	return alice.New(route.SetIPAddress, route.SetRequestID, route.RequestLogger, route.RecoverPanic).
+	return alice.New(route.SetIPAddress, route.SetRequestID, route.RequestMetrics, route.RequestLogger, route.RecoverPanic).
+		Append(route.EnableCORS, route.RejectNULBytes).
 		Append(limiters...).
-		Append(route.EnableCORS, route.Timeout, route.SetSecurityHeaders)
+		Append(route.Timeout, route.SetSecurityHeaders)
 }

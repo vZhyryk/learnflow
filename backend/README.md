@@ -9,4 +9,4 @@ The backend is a Go modular monolith.
 - `internal/infrastructure` holds infrastructure wiring like config, database, redis, metrics, and logging
 - `internal/events` and `internal/worker` support event-driven flows
 - `migrations` stores SQL migration files
-- `tests/integration` is for end-to-end and DB-backed tests
+- DB-backed tests are `*_integration_test.go` files next to the code (`make test_integration`)

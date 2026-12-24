@@ -67,7 +67,7 @@ func runEmailWorkerCase[T requiredFielder](t *testing.T, name string, c emailWor
 				return nil
 			}}
 
-			err := HandleProcess(c.valid, m, cfg.SchemaFields, testBaseURL, cfg.Schema)
+			err := sendEmail(c.valid, m, cfg.SchemaFields, testBaseURL, cfg.Schema, nil)
 
 			So(err, ShouldBeNil)
 			So(gotTemplate, ShouldEqual, cfg.Schema)
@@ -86,7 +86,7 @@ func runEmailWorkerCase[T requiredFielder](t *testing.T, name string, c emailWor
 				return errSendFailed
 			}}
 
-			err := HandleProcess(c.valid, m, cfg.SchemaFields, testBaseURL, cfg.Schema)
+			err := sendEmail(c.valid, m, cfg.SchemaFields, testBaseURL, cfg.Schema, nil)
 
 			So(err, ShouldEqual, errSendFailed)
 		})

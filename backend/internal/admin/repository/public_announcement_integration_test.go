@@ -95,16 +95,37 @@ func TestGetPublicAnnouncements_Integration(t *testing.T) {
 			})
 		})
 
-		Convey("When an announcement is scoped to an article", func() {
+		Convey("When an announcement is scoped to a published article", func() {
 			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
 				repo := &Repository{repository.BaseRepository{DB: tx}}
-				et, eid := entityRef(admindomain.ArticleEntityType, "00000000-0000-0000-0000-000000000001")
+				et, eid := entityRef(admindomain.ArticleEntityType, insertArticle(t, ctx, tx, "published"))
 				id := seedPublicAnnouncement(t, ctx, tx, repo, publicSeed{entityType: et, entityID: eid})
 
 				So(visiblePublicIDs(t, ctx, repo, testutil.InsertRandomTestUser(t, tx)), ShouldContain, id)
 			})
 		})
+
+		Convey("When the linked article is still a draft, the banner is hidden", func() {
+			testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+				repo := &Repository{repository.BaseRepository{DB: tx}}
+				et, eid := entityRef(admindomain.ArticleEntityType, insertArticle(t, ctx, tx, "draft"))
+				id := seedPublicAnnouncement(t, ctx, tx, repo, publicSeed{entityType: et, entityID: eid})
+
+				So(visiblePublicIDs(t, ctx, repo, testutil.InsertRandomTestUser(t, tx)), ShouldNotContain, id)
+			})
+		})
 	})
+}
+
+func insertArticle(t *testing.T, ctx context.Context, tx pgx.Tx, status string) string {
+	t.Helper()
+
+	var id string
+	So(tx.QueryRow(ctx, `INSERT INTO articles (title, slug, body, status, created_by_user_id, published_at, published_by_user_id)
+		VALUES ('Banner article', gen_random_uuid()::text, 'body', $1, $2, CASE WHEN $1 = 'published' THEN now() END, CASE WHEN $1 = 'published' THEN $2::uuid END) RETURNING id`,
+		status, testutil.InsertRandomTestUser(t, tx)).Scan(&id), ShouldBeNil)
+
+	return id
 }
 
 func TestGetPublicAnnouncementsCourseAccess_Integration(t *testing.T) {

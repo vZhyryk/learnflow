@@ -21,6 +21,9 @@ var withUser = testutil.WithUser
 type mockService struct {
 	getUserProfile    func(ctx context.Context, userID string) (*usersdomain.UserProfile, error)
 	changeUserProfile func(ctx context.Context, req usersdomain.ChangeUserProfileRequest) error
+
+	getNotificationPreferences    func(ctx context.Context, userID string) (*usersdomain.NotificationPreferences, error)
+	changeNotificationPreferences func(ctx context.Context, req usersdomain.ChangeNotificationPreferencesRequest) (*usersdomain.NotificationPreferences, error)
 }
 
 func (m *mockService) GetUserProfile(ctx context.Context, userID string) (*usersdomain.UserProfile, error) {
@@ -35,4 +38,18 @@ func (m *mockService) ChangeUserProfile(ctx context.Context, req usersdomain.Cha
 		panic("mockService.changeUserProfile not set")
 	}
 	return m.changeUserProfile(ctx, req)
+}
+
+func (m *mockService) GetNotificationPreferences(ctx context.Context, userID string) (*usersdomain.NotificationPreferences, error) {
+	if m.getNotificationPreferences == nil {
+		panic("mockService.getNotificationPreferences not set")
+	}
+	return m.getNotificationPreferences(ctx, userID)
+}
+
+func (m *mockService) ChangeNotificationPreferences(ctx context.Context, req usersdomain.ChangeNotificationPreferencesRequest) (*usersdomain.NotificationPreferences, error) {
+	if m.changeNotificationPreferences == nil {
+		panic("mockService.changeNotificationPreferences not set")
+	}
+	return m.changeNotificationPreferences(ctx, req)
 }

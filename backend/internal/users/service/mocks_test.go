@@ -26,6 +26,30 @@ func (m *mockUserProfileRepo) UpdateUserProfile(ctx context.Context, userProfile
 	return m.updateUserProfile(ctx, userProfile)
 }
 
+// mockPrefsRepo implements usersdomain.NotificationPreferencesRepository via function fields.
+type mockPrefsRepo struct {
+	getNotificationPreferences    func(ctx context.Context, userID string) (*usersdomain.NotificationPreferences, error)
+	upsertNotificationPreferences func(ctx context.Context, req usersdomain.ChangeNotificationPreferencesRequest) (*usersdomain.NotificationPreferences, error)
+}
+
+func (m *mockPrefsRepo) GetNotificationPreferences(ctx context.Context, userID string) (*usersdomain.NotificationPreferences, error) {
+	if m.getNotificationPreferences == nil {
+		panic("mockPrefsRepo.getNotificationPreferences not set")
+	}
+	return m.getNotificationPreferences(ctx, userID)
+}
+
+func (m *mockPrefsRepo) UpsertNotificationPreferences(ctx context.Context, req usersdomain.ChangeNotificationPreferencesRequest) (*usersdomain.NotificationPreferences, error) {
+	if m.upsertNotificationPreferences == nil {
+		panic("mockPrefsRepo.upsertNotificationPreferences not set")
+	}
+	return m.upsertNotificationPreferences(ctx, req)
+}
+
 func newTestService(repo *mockUserProfileRepo) *Service {
-	return New(repo)
+	return New(repo, &mockPrefsRepo{})
+}
+
+func newTestPrefsService(prefs *mockPrefsRepo) *Service {
+	return New(&mockUserProfileRepo{}, prefs)
 }

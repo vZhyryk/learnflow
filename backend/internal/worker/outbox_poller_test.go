@@ -22,7 +22,7 @@ func newTestOutboxPoller(runner *testutil.MockQueryRunner, publisher *mockPublis
 func fakeOutboxEntryScan(entry PollerEntry[OutboxPoller]) func(dest ...any) error {
 	return func(dest ...any) error {
 		*testutil.CastStr(dest[0], 0) = entry.ID
-		*castEventType(dest[1], 1) = entry.EventType
+		*testutil.CastEnum[events.EventType](dest[1], 1) = entry.EventType
 		*testutil.CastStr(dest[2], 2) = entry.PayloadJSON
 		return nil
 	}
@@ -124,10 +124,10 @@ func TestHandleOutboxEntryUnknownEventType(t *testing.T) {
 	})
 }
 
-func unAvailablePublisher() *mockPublisher {
+func rejectingPublisher() *mockPublisher {
 	return &mockPublisher{
 		publish: func(_ context.Context, _ events.EventType, _ any) error {
-			return testutil.ErrRedisUnavailable
+			return errQueueRejected
 		},
 	}
 }
@@ -148,14 +148,14 @@ func TestHandleOutboxEntryPublishFails(t *testing.T) {
 			runner := &testutil.MockQueryRunner{
 				ExecFn: capturingExecFn(&gotQuery, &gotArgs),
 			}
-			publisher := unAvailablePublisher()
+			publisher := rejectingPublisher()
 			p := newTestOutboxPoller(runner, publisher)
 
 			p.handleEntry(context.Background(), PollerEntry[OutboxPoller]{ID: "entry-1", EventType: events.EventUserRegistered})
 
 			So(gotQuery, ShouldEqual, queryMarkFailed)
 			So(gotArgs[0], ShouldEqual, "entry-1")
-			So(gotArgs[1], ShouldContainSubstring, testutil.ErrRedisUnavailable.Error())
+			So(gotArgs[1], ShouldContainSubstring, errQueueRejected.Error())
 			So(gotArgs[2], ShouldEqual, p.maxAttemptsCount)
 		})
 	})
@@ -167,7 +167,7 @@ func TestHandleOutboxEntryMarkFailedItselfFails(t *testing.T) {
 			runner := &testutil.MockQueryRunner{
 				ExecFn: testutil.AlwaysFailsExec,
 			}
-			publisher := unAvailablePublisher()
+			publisher := rejectingPublisher()
 			p := newTestOutboxPoller(runner, publisher)
 
 			// Nothing to assert beyond "this does not panic" — the Exec error is only logged.
@@ -184,7 +184,7 @@ func TestHandleOutboxEntryMarkFailedNoRowsAffected(t *testing.T) {
 					return pgconn.NewCommandTag("UPDATE 0"), nil
 				},
 			}
-			publisher := unAvailablePublisher()
+			publisher := rejectingPublisher()
 			p := newTestOutboxPoller(runner, publisher)
 
 			// Nothing to assert beyond "this does not panic" — a zero-rows update is only logged.
@@ -276,7 +276,7 @@ func TestHandleOutboxEntriesBatchesMarkPublished(t *testing.T) {
 				publish: func(_ context.Context, _ events.EventType, _ any) error {
 					publishCalls++
 					if publishCalls == 2 {
-						return testutil.ErrRedisUnavailable
+						return errQueueRejected
 					}
 					return nil
 				},
@@ -354,6 +354,48 @@ func TestOutboxPollerPoll(t *testing.T) {
 
 			So(queryCalls, ShouldEqual, 1)
 			So(publishCalls, ShouldEqual, 1)
+		})
+	})
+}
+
+// queueRejection is a Redis error reply, unlike a network failure.
+type queueRejection string
+
+func (e queueRejection) Error() string { return string(e) }
+
+// RedisError marks the type as a redis.Error.
+func (queueRejection) RedisError() {}
+
+const errQueueRejected = queueRejection("WRONGTYPE Operation against a key holding the wrong kind of value")
+
+func TestHandleOutboxEntriesRedisUnavailable(t *testing.T) {
+	Convey("Given a batch and a Redis that cannot be reached", t, func() {
+		var execQueries []string
+		runner := &testutil.MockQueryRunner{
+			ExecFn: func(_ context.Context, query string, _ ...any) (pgconn.CommandTag, error) {
+				execQueries = append(execQueries, query)
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			},
+		}
+		publishCalls := 0
+		p := newTestOutboxPoller(runner, &mockPublisher{publish: func(context.Context, events.EventType, any) error {
+			publishCalls++
+			if publishCalls == 1 {
+				return nil
+			}
+			return testutil.ErrRedisUnavailable
+		}})
+
+		published := p.handleEntries(context.Background(), []PollerEntry[OutboxPoller]{
+			{ID: "e1", EventType: events.EventUserRegistered, PayloadJSON: `{}`},
+			{ID: "e2", EventType: events.EventUserRegistered, PayloadJSON: `{}`},
+			{ID: "e3", EventType: events.EventUserRegistered, PayloadJSON: `{}`},
+		})
+
+		Convey("The batch stops and the unpublished rows keep their attempts", func() {
+			So(published, ShouldEqual, 1)
+			So(publishCalls, ShouldEqual, 2)
+			So(execQueries, ShouldResemble, []string{queryMarkPublished})
 		})
 	})
 }

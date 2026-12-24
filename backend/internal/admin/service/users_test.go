@@ -535,7 +535,7 @@ func TestSendEmailEventTypes(t *testing.T) {
 		for action, wantEvent := range cases {
 			Convey("When the action is "+string(action), func() {
 				var args []any
-				srv := newService(&mockAnnouncementRepo{}, &mockUserRepo{}, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{}, testutil.NewCapturingOutbox(&args), noopBlocklist())
+				srv := newService(&testutil.MockAnnouncementRepo{}, &mockUserRepo{}, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{}, testutil.NewCapturingOutbox(&args), noopBlocklist())
 
 				err := srv.sendEmail(context.Background(), action, target)
 
@@ -551,7 +551,7 @@ func TestSendEmailEventTypes(t *testing.T) {
 
 		Convey("When the action has no email notification", func() {
 			var args []any
-			srv := newService(&mockAnnouncementRepo{}, &mockUserRepo{}, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{}, testutil.NewCapturingOutbox(&args), noopBlocklist())
+			srv := newService(&testutil.MockAnnouncementRepo{}, &mockUserRepo{}, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{}, testutil.NewCapturingOutbox(&args), noopBlocklist())
 
 			err := srv.sendEmail(context.Background(), auditdomain.ActionAssignSubadmin, target)
 
@@ -560,7 +560,7 @@ func TestSendEmailEventTypes(t *testing.T) {
 		})
 
 		Convey("When the outbox fails", func() {
-			srv := newService(&mockAnnouncementRepo{}, &mockUserRepo{}, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{}, testutil.NewFailingOutbox(testutil.ErrDBUnexpected), noopBlocklist())
+			srv := newService(&testutil.MockAnnouncementRepo{}, &mockUserRepo{}, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{}, testutil.NewFailingOutbox(testutil.ErrDBUnexpected), noopBlocklist())
 
 			err := srv.sendEmail(context.Background(), auditdomain.ActionBlockUser, target)
 
@@ -581,7 +581,7 @@ func TestSendEmailSkipsTargetWithoutEmail(t *testing.T) {
 		for name, target := range cases {
 			Convey("When the target has "+name+", nothing is emitted and no error is returned", func() {
 				var args []any
-				srv := newService(&mockAnnouncementRepo{}, &mockUserRepo{}, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{}, testutil.NewCapturingOutbox(&args), noopBlocklist())
+				srv := newService(&testutil.MockAnnouncementRepo{}, &mockUserRepo{}, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{}, testutil.NewCapturingOutbox(&args), noopBlocklist())
 
 				err := srv.sendEmail(context.Background(), auditdomain.ActionBlockUser, target)
 
@@ -605,7 +605,7 @@ func TestChangeUserFieldTouchesRedisOnlyAfterTheOutboxEmit(t *testing.T) {
 			revoked = true
 			return nil
 		}}
-		srv := newService(&mockAnnouncementRepo{}, users, noopAdminActions(), sessions, &testutil.NoopTransactor{},
+		srv := newService(&testutil.MockAnnouncementRepo{}, users, noopAdminActions(), sessions, &testutil.NoopTransactor{},
 			testutil.NewFailingOutbox(testutil.ErrDBUnexpected), recordingBlocklist(&calls, nil, nil))
 
 		for _, operation := range []admindomain.UserAdminOperation{admindomain.BlockUser, admindomain.UnBlockUser} {
@@ -633,7 +633,7 @@ func TestChangeUserFieldTouchesRedisOnlyAfterTheOutboxEmit(t *testing.T) {
 				return data, err
 			},
 		}
-		srv := newService(&mockAnnouncementRepo{}, users, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{},
+		srv := newService(&testutil.MockAnnouncementRepo{}, users, noopAdminActions(), noopSessions(), &testutil.NoopTransactor{},
 			testutil.NewNoopOutbox(), recordingBlocklist(&calls, nil, nil))
 
 		Convey("Blocking still succeeds and marks the user blocked in Redis", func() {
@@ -760,14 +760,14 @@ func newGrantFixture() *grantFixture {
 	}
 	f.srv = New(
 		Repos{
-			AnnounRepo:      &mockAnnouncementRepo{},
+			AnnounRepo:      &testutil.MockAnnouncementRepo{},
 			UserRepo:        f.users,
 			ActionRepo:      f.capturingActions(),
 			SessionRepo:     noopSessions(),
 			CourseRepo:      f.courses,
 			ContentItemRepo: f.content,
 		},
-		Utils{Transactor: &testutil.NoopTransactor{}, Outbox: testutil.NewCapturingOutbox(&f.outbox), Blocklist: noopBlocklist()},
+		Utils{Transactor: &testutil.NoopTransactor{}, Outbox: testutil.NewCapturingOutbox(&f.outbox), Blocklist: noopBlocklist(), Bookings: &mockBookings{}, Progress: &mockProgress{}},
 	)
 
 	return f
@@ -1083,4 +1083,54 @@ func TestGrantAccessActorChecks(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestChangeUserFieldCancelsBookings(t *testing.T) {
+	Convey("Given an admin service", t, func() {
+		srv, _ := newBlocklistFixture(nil, nil, nil)
+		bookings, ok := srv.bookings.(*mockBookings)
+		So(ok, ShouldBeTrue)
+
+		for _, operation := range []admindomain.UserAdminOperation{admindomain.BlockUser, admindomain.DeleteUser} {
+			Convey(string(operation)+" cancels the user's bookings", func() {
+				So(srv.ChangeUserField(context.Background(), validUserID, testAdminID, operation), ShouldBeNil)
+				So(bookings.cancelled, ShouldResemble, []string{validUserID})
+			})
+		}
+
+		Convey("Unblocking leaves bookings alone", func() {
+			So(srv.ChangeUserField(context.Background(), validUserID, testAdminID, admindomain.UnBlockUser), ShouldBeNil)
+			So(bookings.cancelled, ShouldBeEmpty)
+		})
+
+		Convey("A failed cancellation fails the operation", func() {
+			bookings.err = testutil.ErrDBUnexpected
+
+			err := srv.ChangeUserField(context.Background(), validUserID, testAdminID, admindomain.BlockUser)
+
+			So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
+		})
+	})
+}
+
+func TestGrantCourseAccessSyncsCompletion(t *testing.T) {
+	Convey("Given an admin granting a course", t, func() {
+		f := newGrantFixture()
+		progress := &mockProgress{}
+		f.srv.progress = progress
+		grant := func() error {
+			return f.srv.GrantUserCourseAccess(context.Background(), validUserID, grantItemID, testAdminID, auditdomain.ActionGrantItemAccess)
+		}
+
+		Convey("The course completion is checked for the user", func() {
+			So(grant(), ShouldBeNil)
+			So(progress.synced, ShouldResemble, []string{validUserID + ":" + grantItemID})
+		})
+
+		Convey("A failed check fails the grant", func() {
+			progress.err = testutil.ErrDBUnexpected
+
+			So(errors.Is(grant(), testutil.ErrDBUnexpected), ShouldBeTrue)
+		})
+	})
 }

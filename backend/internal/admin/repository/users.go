@@ -14,7 +14,7 @@ import (
 
 // GetUsersData returns a page of users including soft-deleted ones (deliberate: admin view) and the total user count.
 func (rep *Repository) GetUsersData(ctx context.Context, params pagination.Params) ([]*admindomain.UserData, int, error) {
-	return repository.GetCountAndParseListWithArgs(ctx, &rep.BaseRepository, getUserDataSQL, countUsersSQL, "GetUsersData", params, scanUserData, nil)
+	return repository.GetCountAndParseListWithArgs(ctx, &rep.BaseRepository, getUserDataSQL, countUsersSQL, "GetUsersData", &params, scanUserData, nil)
 }
 
 // GetUserDataByID returns one user's admin view, including soft-deleted ones (deliberate: admin view).
@@ -92,6 +92,10 @@ const (
 
 // GrantUserCourseAccess inserts an admin-granted course access; ErrAccessAlreadyGranted if the user already has an active one.
 func (rep *Repository) GrantUserCourseAccess(ctx context.Context, userID, courseID string) error {
+	if _, err := rep.QueryRunner(ctx).Exec(ctx, revokeExpiredCourseAccessSQL, userID, courseID); err != nil {
+		return fmt.Errorf("repository.GrantUserCourseAccess: expired access: %w", err)
+	}
+
 	_, err := rep.QueryRunner(ctx).Exec(ctx, grantUserCourseAccessSQL, userID, courseID)
 	if db.IsUniqueViolation(err, courseAccessActiveUniqueIndex) {
 		return admindomain.ErrAccessAlreadyGranted
@@ -105,6 +109,10 @@ func (rep *Repository) GrantUserCourseAccess(ctx context.Context, userID, course
 
 // GrantUserContentAccess inserts an admin-granted content access; ErrAccessAlreadyGranted if the user already has an active one.
 func (rep *Repository) GrantUserContentAccess(ctx context.Context, userID, contentItemID string) error {
+	if _, err := rep.QueryRunner(ctx).Exec(ctx, revokeExpiredContentAccessSQL, userID, contentItemID); err != nil {
+		return fmt.Errorf("repository.GrantUserContentAccess: expired access: %w", err)
+	}
+
 	_, err := rep.QueryRunner(ctx).Exec(ctx, grantUserContentAccessSQL, userID, contentItemID)
 	if db.IsUniqueViolation(err, contentAccessActiveUniqueIndex) {
 		return admindomain.ErrAccessAlreadyGranted

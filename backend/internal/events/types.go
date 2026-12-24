@@ -1,5 +1,7 @@
 package events
 
+import "slices"
+
 // EventType identifies the kind of domain event being emitted.
 type EventType string
 
@@ -13,39 +15,60 @@ const (
 	EventEmailChange                        EventType = "email.change"
 	EventAccountRecovery                    EventType = "account.recovery"
 	EventPasswordReset                      EventType = "password.reset"
-	EventBriefSubmitted                     EventType = "brief.submitted"
-	EventBookingCreated                     EventType = "booking.created"
+	EventBookingAdminCreated                EventType = "booking.admin.created"
+	EventBookingUserCreated                 EventType = "booking.user.created"
+	EventBookingChangedRescheduled          EventType = "booking.changed.rescheduled"
+	EventBookingAdminRescheduled            EventType = "booking.admin.rescheduled"
+	EventBookingUserRescheduled             EventType = "booking.user.rescheduled"
+	EventBookingAdminCancelled              EventType = "booking.admin.cancelled"
+	EventBookingUserCancelled               EventType = "booking.user.cancelled"
+	EventBookingAdminReminder               EventType = "booking.admin.reminder"
+	EventBookingUserReminder                EventType = "booking.user.reminder"
 	EventPaymentCompleted                   EventType = "payment.completed"
-	EventNotificationSend                   EventType = "notification.send"
 	EventAnnouncementApprove                EventType = "announcement.approved"
 	EventRegistrationAttemptOnExistingEmail EventType = "user.existed.register"
 	EventAnnouncementDeliver                EventType = "announcement.deliver"
 	EventGrantAccess                        EventType = "user.grant.access"
+	EventFailedJobDigest                    EventType = "failed_job.digest"
+	EventFailedJobCritical                  EventType = "failed_job.critical"
 )
+
+// knownEventTypes lists every registered event type; each one names the Redis list its consumer reads.
+var knownEventTypes = []EventType{
+	EventUserRegistered,
+	EventUserBlocked,
+	EventUserUnBlocked,
+	EventUserRestored,
+	EventUserDeleted,
+	EventEmailChange,
+	EventAccountRecovery,
+	EventPasswordReset,
+	EventBookingChangedRescheduled,
+	EventBookingAdminRescheduled,
+	EventBookingUserRescheduled,
+	EventBookingAdminCreated,
+	EventBookingUserCreated,
+	EventPaymentCompleted,
+	EventAnnouncementApprove,
+	EventRegistrationAttemptOnExistingEmail,
+	EventAnnouncementDeliver,
+	EventBookingAdminCancelled,
+	EventBookingUserCancelled,
+	EventBookingAdminReminder,
+	EventBookingUserReminder,
+	EventFailedJobDigest,
+	EventFailedJobCritical,
+	EventGrantAccess,
+}
+
+// KnownEventTypes returns a copy of the registered event types.
+func KnownEventTypes() []EventType {
+	return slices.Clone(knownEventTypes)
+}
 
 // IsKnownEventType reports whether t is a registered event type.
 func IsKnownEventType(t EventType) bool {
-	switch t {
-	case
-		EventUserRegistered,
-		EventUserBlocked,
-		EventUserUnBlocked,
-		EventUserRestored,
-		EventUserDeleted,
-		EventEmailChange,
-		EventAccountRecovery,
-		EventPasswordReset,
-		EventBriefSubmitted,
-		EventBookingCreated,
-		EventPaymentCompleted,
-		EventNotificationSend,
-		EventAnnouncementApprove,
-		EventRegistrationAttemptOnExistingEmail,
-		EventAnnouncementDeliver,
-		EventGrantAccess:
-		return true
-	}
-	return false
+	return slices.Contains(knownEventTypes, t)
 }
 
 // AggregationType identifies the domain aggregate that owns the event.
@@ -61,4 +84,5 @@ const (
 	AggregationTypeBooking      AggregationType = "booking"
 	AggregationTypePayment      AggregationType = "payment"
 	AggregationTypeAnnouncement AggregationType = "announcement"
+	AggregationTypeFailedJob    AggregationType = "failed_job"
 )

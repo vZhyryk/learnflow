@@ -64,7 +64,7 @@ func TestCreateUserProfile(t *testing.T) {
 		Convey("When creation succeeds", func() {
 			firstName, lastName := "John", "Doe"
 			err := repo.CreateUserProfile(context.Background(), &authdomain.UserProfile{
-				UserID: TestUserID, FirstName: &firstName, LastName: &lastName,
+				UserID: TestUserID, FirstName: firstName, LastName: &lastName,
 			})
 			So(err, ShouldBeNil)
 		})
@@ -245,7 +245,7 @@ func TestGetUserProfileByUserID(t *testing.T) {
 			got, err := repo.GetUserProfileByUserID(context.Background(), TestUserID)
 			So(err, ShouldBeNil)
 			So(got.UserID, ShouldEqual, TestUserID)
-			So(*got.FirstName, ShouldEqual, "John")
+			So(got.FirstName, ShouldEqual, "John")
 			So(*got.LastName, ShouldEqual, "Doe")
 		})
 
@@ -387,6 +387,12 @@ func TestUpdateEmail(t *testing.T) {
 			ExecFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
 				return execTag, fakeErr
 			},
+		})
+
+		Convey("When another account holds the email", func() {
+			fakeErr = &pgconn.PgError{Code: "23505", ConstraintName: emailUniqueIndex}
+			err := repo.UpdateEmail(context.Background(), TestUserID, "taken@example.com")
+			So(errors.Is(err, authdomain.ErrEmailAlreadyInUse), ShouldBeTrue)
 		})
 
 		Convey("When the database returns an unexpected error", func() {

@@ -12,11 +12,8 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-// withRequirePass enables requirepass on the shared docker-compose.tests.yml
-// Redis instance for the duration of fn, then unsets it again via t.Cleanup.
-// Each of the three integration tests below has exactly one Convey leaf, so
-// GoConvey's top-down re-execution (which would otherwise replay this setup
-// mid-test and leak requirepass into unrelated leaves) never applies here.
+// withRequirePass enables requirepass on the shared test Redis for the test and unsets it in t.Cleanup. Each caller has
+// one Convey leaf, so GoConvey's re-execution never replays this setup and leaks the password into other leaves.
 func withRequirePass(t *testing.T, password string) {
 	admin := goredis.NewClient(&goredis.Options{Addr: "localhost:6379"})
 	if err := admin.ConfigSet(context.Background(), "requirepass", password).Err(); err != nil {

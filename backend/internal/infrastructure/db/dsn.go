@@ -32,10 +32,8 @@ func BuildDSNFromEnv() (string, error) {
 	return fmt.Sprintf("postgres://%s@%s:%d/%s?sslmode=%s", url.UserPassword(dbUser, dbPassword), dbHost, dbPort, dbName, dbSSLMode), nil
 }
 
-// MaskDSN redacts dsn's password for logging (CWE-532: the field sanitizer misses
-// credentials inline in a URL). Fails closed: returns a fixed redacted sentinel if
-// dsn is unparseable (never the raw dsn, which may contain a plaintext password).
-// Returns dsn unchanged only if it parses cleanly and has no userinfo component.
+// MaskDSN redacts the password of dsn for logging (CWE-532). It fails closed: an unparseable dsn yields a fixed
+// sentinel, never the raw string; a dsn that parses and has no userinfo is returned unchanged.
 func MaskDSN(dsn string) string {
 	u, err := url.Parse(dsn)
 	if err != nil {

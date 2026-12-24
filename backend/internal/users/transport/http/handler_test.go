@@ -144,10 +144,10 @@ func TestChangeProfileServiceOutcomes(t *testing.T) {
 			So(w.Code, ShouldEqual, http.StatusNotFound)
 		})
 
-		Convey("When the service returns a domain validation error", func() {
+		Convey("When the service returns a domain validation error, it is a 400 like every other validation failure", func() {
 			f.svcErr = usersdomain.ErrFirstNameInvalid
 			w := testutil.ServeHTTP(f.mux, withUser(f.patch(`{"first_name":"Jane"}`)))
-			So(w.Code, ShouldEqual, http.StatusUnprocessableEntity)
+			So(w.Code, ShouldEqual, http.StatusBadRequest)
 		})
 
 		Convey("When the service returns an unexpected error", func() {

@@ -33,6 +33,15 @@ func (s *Service) InitiateEmailChange(ctx context.Context, req authdomain.Reques
 	}
 
 	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		// Answered like a sent one, so a repeated request cannot tell a free address from a taken one.
+		recent, err := s.tokenRepo.HasRecentEmailChangeToken(ctx, req.UserID, emailChangeCooldown)
+		if err != nil {
+			return fmt.Errorf("init_email_change: check cooldown: %w", err)
+		}
+		if recent {
+			return nil
+		}
+
 		return s.emitTokenEvent(ctx, req.UserID, emailChangeTokenTTL, events.AggregationTypeEmail, events.EventEmailChange,
 			func(ctx context.Context, rawToken, hashToken string, expiresAt time.Time) (any, error) {
 				token := &authdomain.EmailChangeToken{
@@ -48,7 +57,7 @@ func (s *Service) InitiateEmailChange(ctx context.Context, req authdomain.Reques
 					return nil, fmt.Errorf("init_email_change: create token: %w", err)
 				}
 
-				return newTokenPayload(req.UserID, req.NewEmail, rawToken, expiresAt, userProfile), nil
+				return newTokenPayload(req.UserID, req.NewEmail, userProfile.FirstName, rawToken, expiresAt), nil
 			})
 	})
 }
@@ -73,6 +82,10 @@ func (s *Service) getProfileForNewEmail(ctx context.Context, req authdomain.Requ
 
 	if existingUserAtNewEmail != nil && existingUserAtNewEmail.ID != req.UserID {
 		return nil, authdomain.ErrEmailAlreadyInUse
+	}
+
+	if err = s.ensureNotHeldByDeletedAccount(ctx, req.NewEmail); err != nil {
+		return nil, fmt.Errorf("init_email_change: %w", err)
 	}
 
 	userProfile, err := s.userRepo.GetUserProfileByUserID(ctx, userID)
@@ -133,6 +146,10 @@ func (s *Service) getTokenAndValidateUserChangeEmail(ctx context.Context, req au
 
 	if err != nil && !errors.Is(err, authdomain.ErrUserNotFound) {
 		return nil, fmt.Errorf("change_email: check email taken: %w", err)
+	}
+
+	if err = s.ensureNotHeldByDeletedAccount(ctx, token.NewEmail); err != nil {
+		return nil, fmt.Errorf("change_email: %w", err)
 	}
 
 	return token, nil

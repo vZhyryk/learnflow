@@ -3,6 +3,7 @@ package adminservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	admindomain "learnflow_backend/internal/admin/domain"
 	auditdomain "learnflow_backend/internal/audit/domain"
 	"learnflow_backend/internal/shared/pagination"
@@ -15,11 +16,11 @@ import (
 
 func TestCreateAnnouncement(t *testing.T) {
 	Convey("Given an admin service", t, func() {
-		repo := &mockAnnouncementRepo{}
+		repo := &testutil.MockAnnouncementRepo{}
 		srv := newTestService(repo)
 
 		Convey("When the repository returns an error", func() {
-			repo.createAnnouncement = func(_ context.Context, _ *admindomain.Announcement) (*admindomain.Announcement, error) {
+			repo.CreateAnnouncementFn = func(_ context.Context, _ *admindomain.Announcement) (*admindomain.Announcement, error) {
 				return nil, testutil.ErrDBUnexpected
 			}
 
@@ -31,7 +32,7 @@ func TestCreateAnnouncement(t *testing.T) {
 
 		Convey("When it succeeds", func() {
 			var got *admindomain.Announcement
-			repo.createAnnouncement = func(_ context.Context, announcement *admindomain.Announcement) (*admindomain.Announcement, error) {
+			repo.CreateAnnouncementFn = func(_ context.Context, announcement *admindomain.Announcement) (*admindomain.Announcement, error) {
 				got = announcement
 				return &admindomain.Announcement{ID: "announcement-123"}, nil
 			}
@@ -45,7 +46,7 @@ func TestCreateAnnouncement(t *testing.T) {
 		Convey("When it succeeds the audit entry is written", func() {
 			var actions []*auditdomain.AdminAction
 			srv = newTestServiceWithActions(repo, capturingAdminActions(&actions, nil))
-			repo.createAnnouncement = func(_ context.Context, _ *admindomain.Announcement) (*admindomain.Announcement, error) {
+			repo.CreateAnnouncementFn = func(_ context.Context, _ *admindomain.Announcement) (*admindomain.Announcement, error) {
 				return &admindomain.Announcement{ID: "announcement-123"}, nil
 			}
 
@@ -62,7 +63,7 @@ func TestCreateAnnouncement(t *testing.T) {
 		Convey("When the audit write fails", func() {
 			var actions []*auditdomain.AdminAction
 			srv = newTestServiceWithActions(repo, capturingAdminActions(&actions, testutil.ErrDBUnexpected))
-			repo.createAnnouncement = func(_ context.Context, _ *admindomain.Announcement) (*admindomain.Announcement, error) {
+			repo.CreateAnnouncementFn = func(_ context.Context, _ *admindomain.Announcement) (*admindomain.Announcement, error) {
 				return &admindomain.Announcement{ID: "announcement-123"}, nil
 			}
 
@@ -83,8 +84,8 @@ func getValidAnnouncement(_ context.Context, _ string) (*admindomain.Announcemen
 	}, nil
 }
 
-func newUpdateAnnouncementFixture() (*mockAnnouncementRepo, *Service) {
-	repo := &mockAnnouncementRepo{getAnnouncementByID: getValidAnnouncement}
+func newUpdateAnnouncementFixture() (*testutil.MockAnnouncementRepo, *Service) {
+	repo := &testutil.MockAnnouncementRepo{GetAnnouncementByIDFn: getValidAnnouncement}
 	return repo, newTestService(repo)
 }
 
@@ -93,7 +94,7 @@ func TestUpdateAnnouncement(t *testing.T) {
 		repo, srv := newUpdateAnnouncementFixture()
 
 		Convey("When fetching the existing announcement fails", func() {
-			repo.getAnnouncementByID = func(_ context.Context, _ string) (*admindomain.Announcement, error) {
+			repo.GetAnnouncementByIDFn = func(_ context.Context, _ string) (*admindomain.Announcement, error) {
 				return nil, admindomain.ErrAnnouncementNotFound
 			}
 
@@ -102,7 +103,7 @@ func TestUpdateAnnouncement(t *testing.T) {
 		})
 
 		Convey("When the resulting announcement has entityID set but no entityType", func() {
-			repo.getAnnouncementByID = func(_ context.Context, _ string) (*admindomain.Announcement, error) {
+			repo.GetAnnouncementByIDFn = func(_ context.Context, _ string) (*admindomain.Announcement, error) {
 				entityID := "course-123"
 				return &admindomain.Announcement{ID: "announcement-123", EntityID: &entityID, EntityType: nil}, nil
 			}
@@ -113,7 +114,7 @@ func TestUpdateAnnouncement(t *testing.T) {
 
 		Convey("When the announcement is already approved", func() {
 			approvedAt := time.Now()
-			repo.getAnnouncementByID = func(_ context.Context, _ string) (*admindomain.Announcement, error) {
+			repo.GetAnnouncementByIDFn = func(_ context.Context, _ string) (*admindomain.Announcement, error) {
 				return &admindomain.Announcement{ID: "announcement-123", ApprovedAt: &approvedAt}, nil
 			}
 
@@ -122,10 +123,10 @@ func TestUpdateAnnouncement(t *testing.T) {
 		})
 
 		Convey("When a concurrent approve wins between the read and the update", func() {
-			repo.getAnnouncementByID = func(_ context.Context, _ string) (*admindomain.Announcement, error) {
+			repo.GetAnnouncementByIDFn = func(_ context.Context, _ string) (*admindomain.Announcement, error) {
 				return &admindomain.Announcement{ID: "announcement-123"}, nil
 			}
-			repo.updateAnnouncement = func(_ context.Context, _ *admindomain.Announcement) error {
+			repo.UpdateAnnouncementFn = func(_ context.Context, _ *admindomain.Announcement) error {
 				return admindomain.ErrAnnouncementNotFound
 			}
 
@@ -140,7 +141,7 @@ func TestUpdateAnnouncementPersistence(t *testing.T) {
 		repo, srv := newUpdateAnnouncementFixture()
 
 		Convey("When the repository update fails", func() {
-			repo.updateAnnouncement = func(_ context.Context, _ *admindomain.Announcement) error {
+			repo.UpdateAnnouncementFn = func(_ context.Context, _ *admindomain.Announcement) error {
 				return testutil.ErrDBUnexpected
 			}
 
@@ -151,7 +152,7 @@ func TestUpdateAnnouncementPersistence(t *testing.T) {
 
 		Convey("When it succeeds", func() {
 			var applied *admindomain.Announcement
-			repo.updateAnnouncement = func(_ context.Context, a *admindomain.Announcement) error {
+			repo.UpdateAnnouncementFn = func(_ context.Context, a *admindomain.Announcement) error {
 				applied = a
 				return nil
 			}
@@ -167,7 +168,7 @@ func TestUpdateAnnouncementPersistence(t *testing.T) {
 		Convey("When it succeeds the audit entry is written", func() {
 			var actions []*auditdomain.AdminAction
 			srv = newTestServiceWithActions(repo, capturingAdminActions(&actions, nil))
-			repo.updateAnnouncement = func(_ context.Context, _ *admindomain.Announcement) error { return nil }
+			repo.UpdateAnnouncementFn = func(_ context.Context, _ *admindomain.Announcement) error { return nil }
 
 			err := srv.UpdateAnnouncement(context.Background(), admindomain.UpdateAnnouncementRequest{
 				ID: "announcement-123", UpdatedByUserID: "user-2",
@@ -184,7 +185,7 @@ func TestUpdateAnnouncementPersistence(t *testing.T) {
 		Convey("When the audit write fails", func() {
 			var actions []*auditdomain.AdminAction
 			srv = newTestServiceWithActions(repo, capturingAdminActions(&actions, testutil.ErrDBUnexpected))
-			repo.updateAnnouncement = func(_ context.Context, _ *admindomain.Announcement) error { return nil }
+			repo.UpdateAnnouncementFn = func(_ context.Context, _ *admindomain.Announcement) error { return nil }
 
 			err := srv.UpdateAnnouncement(context.Background(), admindomain.UpdateAnnouncementRequest{ID: "announcement-123"})
 			So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
@@ -196,7 +197,7 @@ const testAnnouncementID = "44444444-4444-4444-4444-444444444444"
 
 func TestApproveAnnouncement(t *testing.T) {
 	Convey("Given an admin service", t, func() {
-		repo := &mockAnnouncementRepo{}
+		repo := &testutil.MockAnnouncementRepo{}
 		srv := newTestService(repo)
 
 		Convey("When the announcement id is not a UUID", func() {
@@ -205,14 +206,14 @@ func TestApproveAnnouncement(t *testing.T) {
 		})
 
 		Convey("When the repository returns an error", func() {
-			repo.approveAnnouncement = testutil.AlwaysFailsDB2
+			repo.ApproveAnnouncementFn = testutil.AlwaysFailsDB2
 			err := srv.ApproveAnnouncement(context.Background(), testAnnouncementID, "user-1")
 			So(err, ShouldNotBeNil)
 			So(err.Error(), ShouldContainSubstring, "db connection lost")
 		})
 
 		Convey("When it succeeds", func() {
-			repo.approveAnnouncement = testutil.AlwaysNil2
+			repo.ApproveAnnouncementFn = testutil.AlwaysNil2
 			err := srv.ApproveAnnouncement(context.Background(), testAnnouncementID, "user-1")
 			So(err, ShouldBeNil)
 		})
@@ -220,7 +221,7 @@ func TestApproveAnnouncement(t *testing.T) {
 		Convey("When it succeeds the approve audit entry is written", func() {
 			var actions []*auditdomain.AdminAction
 			srv = newTestServiceWithActions(repo, capturingAdminActions(&actions, nil))
-			repo.approveAnnouncement = testutil.AlwaysNil2
+			repo.ApproveAnnouncementFn = testutil.AlwaysNil2
 
 			err := srv.ApproveAnnouncement(context.Background(), testAnnouncementID, "user-1")
 			So(err, ShouldBeNil)
@@ -232,10 +233,28 @@ func TestApproveAnnouncement(t *testing.T) {
 			}})
 		})
 
+		Convey("When it succeeds the fan-out event is written to the outbox", func() {
+			var emitted []any
+			srv.outbox = testutil.NewCapturingOutbox(&emitted)
+			repo.ApproveAnnouncementFn = testutil.AlwaysNil2
+
+			So(srv.ApproveAnnouncement(context.Background(), testAnnouncementID, "user-1"), ShouldBeNil)
+			So(fmt.Sprintf("%s", emitted), ShouldContainSubstring, testAnnouncementID)
+		})
+
+		Convey("When the outbox write fails the approval fails with the cause", func() {
+			srv.outbox = testutil.NewFailingOutbox(testutil.ErrDBUnexpected)
+			repo.ApproveAnnouncementFn = testutil.AlwaysNil2
+
+			err := srv.ApproveAnnouncement(context.Background(), testAnnouncementID, "user-1")
+
+			So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
+		})
+
 		Convey("When the audit write fails", func() {
 			var actions []*auditdomain.AdminAction
 			srv = newTestServiceWithActions(repo, capturingAdminActions(&actions, testutil.ErrDBUnexpected))
-			repo.approveAnnouncement = testutil.AlwaysNil2
+			repo.ApproveAnnouncementFn = testutil.AlwaysNil2
 
 			err := srv.ApproveAnnouncement(context.Background(), testAnnouncementID, "user-1")
 			So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
@@ -245,7 +264,7 @@ func TestApproveAnnouncement(t *testing.T) {
 
 func TestSetExpiredNowAnnouncement(t *testing.T) {
 	Convey("Given an admin service", t, func() {
-		repo := &mockAnnouncementRepo{}
+		repo := &testutil.MockAnnouncementRepo{}
 		var actions []*auditdomain.AdminAction
 		srv := newTestServiceWithActions(repo, capturingAdminActions(&actions, nil))
 
@@ -257,7 +276,7 @@ func TestSetExpiredNowAnnouncement(t *testing.T) {
 		})
 
 		Convey("When the repository returns an error no audit entry is written", func() {
-			repo.setExpiredNowAnnouncement = func(_ context.Context, _ string) error { return testutil.ErrDBUnexpected }
+			repo.SetExpiredNowAnnouncementFn = func(_ context.Context, _ string) error { return testutil.ErrDBUnexpected }
 
 			err := srv.SetExpiredNowAnnouncement(context.Background(), testAnnouncementID, "user-1")
 
@@ -267,7 +286,7 @@ func TestSetExpiredNowAnnouncement(t *testing.T) {
 		})
 
 		Convey("When the announcement does not exist the sentinel is preserved", func() {
-			repo.setExpiredNowAnnouncement = func(_ context.Context, _ string) error { return admindomain.ErrAnnouncementNotFound }
+			repo.SetExpiredNowAnnouncementFn = func(_ context.Context, _ string) error { return admindomain.ErrAnnouncementNotFound }
 
 			err := srv.SetExpiredNowAnnouncement(context.Background(), testAnnouncementID, "user-1")
 
@@ -276,7 +295,7 @@ func TestSetExpiredNowAnnouncement(t *testing.T) {
 
 		Convey("When it succeeds the id is passed through and the update audit entry is written", func() {
 			var gotID string
-			repo.setExpiredNowAnnouncement = func(_ context.Context, id string) error {
+			repo.SetExpiredNowAnnouncementFn = func(_ context.Context, id string) error {
 				gotID = id
 				return nil
 			}
@@ -296,7 +315,7 @@ func TestSetExpiredNowAnnouncement(t *testing.T) {
 
 		Convey("When the audit write fails the error is returned", func() {
 			srv = newTestServiceWithActions(repo, capturingAdminActions(&actions, testutil.ErrDBUnexpected))
-			repo.setExpiredNowAnnouncement = func(_ context.Context, _ string) error { return nil }
+			repo.SetExpiredNowAnnouncementFn = func(_ context.Context, _ string) error { return nil }
 
 			err := srv.SetExpiredNowAnnouncement(context.Background(), testAnnouncementID, "user-1")
 
@@ -307,12 +326,12 @@ func TestSetExpiredNowAnnouncement(t *testing.T) {
 
 func TestGetAnnouncements(t *testing.T) {
 	Convey("Given an admin service", t, func() {
-		repo := &mockAnnouncementRepo{}
+		repo := &testutil.MockAnnouncementRepo{}
 		srv := newTestService(repo)
 		params := pagination.NewParams(1, 20)
 
 		Convey("When the repository returns an error", func() {
-			repo.getAnnouncements = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
+			repo.GetAnnouncementsFn = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
 				return nil, 0, testutil.ErrDBUnexpected
 			}
 			_, _, err := srv.GetAnnouncements(context.Background(), params)
@@ -322,7 +341,7 @@ func TestGetAnnouncements(t *testing.T) {
 
 		Convey("When it succeeds", func() {
 			want := []*admindomain.Announcement{{ID: "announcement-1"}}
-			repo.getAnnouncements = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
+			repo.GetAnnouncementsFn = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
 				return want, 7, nil
 			}
 			got, total, err := srv.GetAnnouncements(context.Background(), params)
@@ -335,12 +354,12 @@ func TestGetAnnouncements(t *testing.T) {
 
 func TestGetUnApprovedAnnouncements(t *testing.T) {
 	Convey("Given an admin service", t, func() {
-		repo := &mockAnnouncementRepo{}
+		repo := &testutil.MockAnnouncementRepo{}
 		srv := newTestService(repo)
 		params := pagination.NewParams(1, 20)
 
 		Convey("When the repository returns an error", func() {
-			repo.getUnApprovedAnnouncements = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
+			repo.GetUnApprovedAnnouncementsFn = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
 				return nil, 0, testutil.ErrDBUnexpected
 			}
 			_, _, err := srv.GetUnApprovedAnnouncements(context.Background(), params)
@@ -350,7 +369,7 @@ func TestGetUnApprovedAnnouncements(t *testing.T) {
 
 		Convey("When it succeeds", func() {
 			want := []*admindomain.Announcement{{ID: "announcement-1"}}
-			repo.getUnApprovedAnnouncements = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
+			repo.GetUnApprovedAnnouncementsFn = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
 				return want, 7, nil
 			}
 			got, total, err := srv.GetUnApprovedAnnouncements(context.Background(), params)
@@ -363,12 +382,12 @@ func TestGetUnApprovedAnnouncements(t *testing.T) {
 
 func TestGetApprovedAnnouncements(t *testing.T) {
 	Convey("Given an admin service", t, func() {
-		repo := &mockAnnouncementRepo{}
+		repo := &testutil.MockAnnouncementRepo{}
 		srv := newTestService(repo)
 		params := pagination.NewParams(1, 20)
 
 		Convey("When the repository returns an error", func() {
-			repo.getApprovedAnnouncements = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
+			repo.GetApprovedAnnouncementsFn = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
 				return nil, 0, testutil.ErrDBUnexpected
 			}
 			_, _, err := srv.GetApprovedAnnouncements(context.Background(), params)
@@ -378,7 +397,7 @@ func TestGetApprovedAnnouncements(t *testing.T) {
 
 		Convey("When it succeeds", func() {
 			want := []*admindomain.Announcement{{ID: "announcement-1"}}
-			repo.getApprovedAnnouncements = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
+			repo.GetApprovedAnnouncementsFn = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
 				return want, 7, nil
 			}
 			got, total, err := srv.GetApprovedAnnouncements(context.Background(), params)
@@ -391,12 +410,12 @@ func TestGetApprovedAnnouncements(t *testing.T) {
 
 func TestGetPublicAnnouncements(t *testing.T) {
 	Convey("Given an admin service", t, func() {
-		repo := &mockAnnouncementRepo{}
+		repo := &testutil.MockAnnouncementRepo{}
 		srv := newTestService(repo)
 		params := pagination.NewParams(1, 20)
 
 		Convey("When the repository returns an error", func() {
-			repo.getPublicAnnouncements = func(_ context.Context, _ pagination.Params, _ string) ([]*admindomain.AnnouncementPublic, int, error) {
+			repo.GetPublicAnnouncementsFn = func(_ context.Context, _ pagination.Params, _ string) ([]*admindomain.AnnouncementPublic, int, error) {
 				return nil, 0, testutil.ErrDBUnexpected
 			}
 			_, _, err := srv.GetPublicAnnouncements(context.Background(), params, "user-1")
@@ -409,7 +428,7 @@ func TestGetPublicAnnouncements(t *testing.T) {
 			var gotUserID string
 			var gotParams pagination.Params
 			want := []*admindomain.AnnouncementPublic{{ID: "announcement-1"}}
-			repo.getPublicAnnouncements = func(_ context.Context, p pagination.Params, userID string) ([]*admindomain.AnnouncementPublic, int, error) {
+			repo.GetPublicAnnouncementsFn = func(_ context.Context, p pagination.Params, userID string) ([]*admindomain.AnnouncementPublic, int, error) {
 				gotParams, gotUserID = p, userID
 				return want, 7, nil
 			}
@@ -425,12 +444,12 @@ func TestGetPublicAnnouncements(t *testing.T) {
 
 func TestGetExpiredAnnouncements(t *testing.T) {
 	Convey("Given an admin service", t, func() {
-		repo := &mockAnnouncementRepo{}
+		repo := &testutil.MockAnnouncementRepo{}
 		srv := newTestService(repo)
 		params := pagination.NewParams(1, 20)
 
 		Convey("When the repository returns an error", func() {
-			repo.getExpiredAnnouncements = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
+			repo.GetExpiredAnnouncementsFn = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
 				return nil, 0, testutil.ErrDBUnexpected
 			}
 			_, _, err := srv.GetExpiredAnnouncements(context.Background(), params)
@@ -440,7 +459,7 @@ func TestGetExpiredAnnouncements(t *testing.T) {
 
 		Convey("When it succeeds", func() {
 			want := []*admindomain.Announcement{{ID: "announcement-1"}}
-			repo.getExpiredAnnouncements = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
+			repo.GetExpiredAnnouncementsFn = func(_ context.Context, _ pagination.Params) ([]*admindomain.Announcement, int, error) {
 				return want, 7, nil
 			}
 			got, total, err := srv.GetExpiredAnnouncements(context.Background(), params)

@@ -116,8 +116,14 @@ func TestIsValidFirstName(t *testing.T) {
 			So(validator.IsValidFirstName(""), ShouldBeFalse)
 		})
 
-		Convey("1 rune is valid (boundary)", func() {
-			So(validator.IsValidFirstName("A"), ShouldBeTrue)
+		Convey("1 rune is invalid (boundary)", func() {
+			So(validator.IsValidFirstName("A"), ShouldBeFalse)
+			So(validator.IsValidFirstName("Я"), ShouldBeFalse)
+		})
+
+		Convey("2 runes is valid (boundary)", func() {
+			So(validator.IsValidFirstName("Al"), ShouldBeTrue)
+			So(validator.IsValidFirstName("Яр"), ShouldBeTrue)
 		})
 
 		Convey("100 runes is valid (boundary)", func() {
@@ -194,8 +200,10 @@ func TestIsValidCountryCode(t *testing.T) {
 			So(validator.IsValidCountryCode("USA"), ShouldBeFalse)
 		})
 
-		Convey("counts runes, not bytes", func() {
-			So(validator.IsValidCountryCode("ПЛ"), ShouldBeTrue)
+		Convey("an unassigned or non-Latin pair is invalid, lower case is accepted", func() {
+			So(validator.IsValidCountryCode("ПЛ"), ShouldBeFalse)
+			So(validator.IsValidCountryCode("ZZ"), ShouldBeFalse)
+			So(validator.IsValidCountryCode("pl"), ShouldBeTrue)
 		})
 	})
 }

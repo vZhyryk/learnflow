@@ -20,6 +20,8 @@ const (
 	ActionBlockUser         AdminActionType = "block_user"
 	ActionUnblockUser       AdminActionType = "unblock_user"
 	ActionConfirmBooking    AdminActionType = "confirm_booking"
+	ActionCompleteBooking   AdminActionType = "complete_booking"
+	ActionSetNoShowBooking  AdminActionType = "set_no_show"
 	ActionCancelBooking     AdminActionType = "cancel_booking"
 	ActionGrantItemAccess   AdminActionType = "grant_item_access"
 	ActionIssueRefund       AdminActionType = "issue_refund"
@@ -34,22 +36,25 @@ const (
 	ActionCreateItem        AdminActionType = "create_item"
 	ActionUpdateItem        AdminActionType = "update_item"
 	ActionApproveItem       AdminActionType = "approve_item"
+	ActionAddNotes          AdminActionType = "add_notes"
 )
 
 // Admin target types.
 const (
-	TargetUser         AdminTargetType = "user"
-	TargetBooking      AdminTargetType = "booking"
-	TargetCourse       AdminTargetType = "course"
-	TargetFailedJob    AdminTargetType = "failed_job"
-	TargetPayment      AdminTargetType = "payment"
-	TargetSupportChat  AdminTargetType = "support_chat"
-	TargetReview       AdminTargetType = "review"
-	TargetAnnouncement AdminTargetType = "announcement"
-	TargetArticle      AdminTargetType = "article"
-	TargetGiftCoupon   AdminTargetType = "gift_coupon"
-	TargetContentItem  AdminTargetType = "content_item"
-	TargetExpense      AdminTargetType = "expense"
+	TargetUser             AdminTargetType = "user"
+	TargetBooking          AdminTargetType = "booking"
+	TargetBrief            AdminTargetType = "brief"
+	TargetCourse           AdminTargetType = "course"
+	TargetFailedJob        AdminTargetType = "failed_job"
+	TargetPayment          AdminTargetType = "payment"
+	TargetSupportChat      AdminTargetType = "support_chat"
+	TargetReview           AdminTargetType = "review"
+	TargetAnnouncement     AdminTargetType = "announcement"
+	TargetConsultationSlot AdminTargetType = "consultation_slot"
+	TargetArticle          AdminTargetType = "article"
+	TargetGiftCoupon       AdminTargetType = "gift_coupon"
+	TargetContentItem      AdminTargetType = "content_item"
+	TargetExpense          AdminTargetType = "expense"
 )
 
 var adminActionTypes = map[AdminActionType]struct{}{
@@ -60,6 +65,7 @@ var adminActionTypes = map[AdminActionType]struct{}{
 	ActionBlockUser:         {},
 	ActionUnblockUser:       {},
 	ActionConfirmBooking:    {},
+	ActionCompleteBooking:   {},
 	ActionCancelBooking:     {},
 	ActionGrantItemAccess:   {},
 	ActionIssueRefund:       {},
@@ -74,21 +80,25 @@ var adminActionTypes = map[AdminActionType]struct{}{
 	ActionCreateItem:        {},
 	ActionUpdateItem:        {},
 	ActionApproveItem:       {},
+	ActionAddNotes:          {},
+	ActionSetNoShowBooking:  {},
 }
 
 var adminTargetTypes = map[AdminTargetType]struct{}{
-	TargetUser:         {},
-	TargetBooking:      {},
-	TargetCourse:       {},
-	TargetFailedJob:    {},
-	TargetPayment:      {},
-	TargetSupportChat:  {},
-	TargetReview:       {},
-	TargetAnnouncement: {},
-	TargetArticle:      {},
-	TargetGiftCoupon:   {},
-	TargetContentItem:  {},
-	TargetExpense:      {},
+	TargetUser:             {},
+	TargetBooking:          {},
+	TargetBrief:            {},
+	TargetCourse:           {},
+	TargetFailedJob:        {},
+	TargetPayment:          {},
+	TargetSupportChat:      {},
+	TargetReview:           {},
+	TargetAnnouncement:     {},
+	TargetConsultationSlot: {},
+	TargetArticle:          {},
+	TargetGiftCoupon:       {},
+	TargetContentItem:      {},
+	TargetExpense:          {},
 }
 
 // AdminAction is an audit-trail entry for an admin operation.

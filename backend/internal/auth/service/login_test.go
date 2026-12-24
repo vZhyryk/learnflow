@@ -76,11 +76,8 @@ func TestLoginUserLookup(t *testing.T) {
 	})
 }
 
-// TestLoginConstantTimeUserEnumeration is a regression test for the timing-attack
-// mitigation documented on Login/loginGetUser: when the email does not exist, a dummy
-// bcrypt comparison must still run so the response time matches the "wrong password"
-// path. It spies on the service's compareHash field to assert the
-// dummy comparison actually executes, rather than asserting on wall-clock timing (flaky).
+// TestLoginConstantTimeUserEnumeration checks that a missing email still runs a dummy bcrypt comparison, so the response
+// matches the "wrong password" path. It spies on the compareHash field instead of timing the call, which would be flaky.
 func TestLoginConstantTimeUserEnumeration(t *testing.T) {
 	Convey("Given an auth service", t, func() {
 		var calls int
@@ -266,10 +263,8 @@ func TestLoginAccountStatus(t *testing.T) {
 			So(errors.Is(err, authdomain.ErrInvalidCredentials), ShouldBeTrue)
 		})
 
-		// Regression test for the security invariant documented on Login: status checks run
-		// after bcrypt, so a blocked account with a WRONG password must still fail as
-		// ErrInvalidCredentials, not ErrAccountBlocked — reordering the checks in login.go
-		// would turn account status into a timing/response oracle.
+		// Regression: status checks run after bcrypt, so a blocked account with a WRONG password must fail as
+		// ErrInvalidCredentials; reordering the checks would turn account status into a response oracle.
 		Convey("When the account is blocked and the password is also wrong, bcrypt failure wins over status", func() {
 			user := newLoginTestUser("actual-password", authdomain.StatusBlocked)
 			var incremented bool

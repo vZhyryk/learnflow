@@ -1,6 +1,6 @@
 # ADR-003: Payment Providers
 
-**Status:** Accepted
+**Status:** Accepted — not implemented yet (checked 2026-11-19): no Stripe/Przelewy24 SDK, `payments/` module, webhook routes or `STRIPE_*`/`P24_*` config; planned for Phase 7
 
 ## Context
 
@@ -27,8 +27,7 @@ The platform sells courses and consultations. It needs to support international 
 
 ```
 payments.payment_method = 'card'          → Stripe
-payments.payment_method = 'blik'          → Przelewy24
-payments.payment_method = 'bank_transfer' → Przelewy24
+payments.payment_method = 'bank_transfer' → Przelewy24 (BLIK needs a new CHECK value when payments are built)
 ```
 
 The backend implements a `PaymentProvider` interface:

@@ -10,95 +10,11 @@ import (
 	"time"
 )
 
-// mockAnnouncementRepo implements admindomain.AnnouncementRepository via function fields.
-type mockAnnouncementRepo struct {
-	createAnnouncement         func(ctx context.Context, announcement *admindomain.Announcement) (*admindomain.Announcement, error)
-	updateAnnouncement         func(ctx context.Context, announcement *admindomain.Announcement) error
-	approveAnnouncement        func(ctx context.Context, announcementID, userID string) error
-	setExpiredNowAnnouncement  func(ctx context.Context, announcementID string) error
-	getAnnouncements           func(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error)
-	getUnApprovedAnnouncements func(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error)
-	getApprovedAnnouncements   func(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error)
-	getExpiredAnnouncements    func(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error)
-	getAnnouncementByID        func(ctx context.Context, id string) (*admindomain.Announcement, error)
-	getPublicAnnouncements     func(ctx context.Context, params pagination.Params, userID string) ([]*admindomain.AnnouncementPublic, int, error)
-}
-
-func (m *mockAnnouncementRepo) CreateAnnouncement(ctx context.Context, announcement *admindomain.Announcement) (*admindomain.Announcement, error) {
-	if m.createAnnouncement == nil {
-		panic("mockAnnouncementRepo.CreateAnnouncement not set")
-	}
-	return m.createAnnouncement(ctx, announcement)
-}
-
-func (m *mockAnnouncementRepo) UpdateAnnouncement(ctx context.Context, announcement *admindomain.Announcement) error {
-	if m.updateAnnouncement == nil {
-		panic("mockAnnouncementRepo.UpdateAnnouncement not set")
-	}
-	return m.updateAnnouncement(ctx, announcement)
-}
-
-func (m *mockAnnouncementRepo) ApproveAnnouncement(ctx context.Context, announcementID, userID string) error {
-	if m.approveAnnouncement == nil {
-		panic("mockAnnouncementRepo.ApproveAnnouncement not set")
-	}
-	return m.approveAnnouncement(ctx, announcementID, userID)
-}
-
-func (m *mockAnnouncementRepo) SetExpiredNowAnnouncement(ctx context.Context, announcementID string) error {
-	if m.setExpiredNowAnnouncement == nil {
-		panic("mockAnnouncementRepo.SetExpiredNowAnnouncement not set")
-	}
-	return m.setExpiredNowAnnouncement(ctx, announcementID)
-}
-
-func (m *mockAnnouncementRepo) GetAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
-	if m.getAnnouncements == nil {
-		panic("mockAnnouncementRepo.GetAnnouncements not set")
-	}
-	return m.getAnnouncements(ctx, params)
-}
-
-func (m *mockAnnouncementRepo) GetUnApprovedAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
-	if m.getUnApprovedAnnouncements == nil {
-		panic("mockAnnouncementRepo.GetUnApprovedAnnouncements not set")
-	}
-	return m.getUnApprovedAnnouncements(ctx, params)
-}
-
-func (m *mockAnnouncementRepo) GetApprovedAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
-	if m.getApprovedAnnouncements == nil {
-		panic("mockAnnouncementRepo.GetApprovedAnnouncements not set")
-	}
-	return m.getApprovedAnnouncements(ctx, params)
-}
-
-func (m *mockAnnouncementRepo) GetExpiredAnnouncements(ctx context.Context, params pagination.Params) ([]*admindomain.Announcement, int, error) {
-	if m.getExpiredAnnouncements == nil {
-		panic("mockAnnouncementRepo.GetExpiredAnnouncements not set")
-	}
-	return m.getExpiredAnnouncements(ctx, params)
-}
-
-func (m *mockAnnouncementRepo) GetAnnouncementByID(ctx context.Context, id string) (*admindomain.Announcement, error) {
-	if m.getAnnouncementByID == nil {
-		panic("mockAnnouncementRepo.GetAnnouncementByID not set")
-	}
-	return m.getAnnouncementByID(ctx, id)
-}
-
-func (m *mockAnnouncementRepo) GetPublicAnnouncements(ctx context.Context, params pagination.Params, userID string) ([]*admindomain.AnnouncementPublic, int, error) {
-	if m.getPublicAnnouncements == nil {
-		panic("mockAnnouncementRepo.GetPublicAnnouncements not set")
-	}
-	return m.getPublicAnnouncements(ctx, params, userID)
-}
-
-func newTestService(repo *mockAnnouncementRepo) *Service {
+func newTestService(repo *testutil.MockAnnouncementRepo) *Service {
 	return newTestServiceWithActions(repo, noopAdminActions())
 }
 
-func newTestServiceWithActions(repo *mockAnnouncementRepo, actions *mockAdminActionRepo) *Service {
+func newTestServiceWithActions(repo *testutil.MockAnnouncementRepo, actions *mockAdminActionRepo) *Service {
 	return newService(repo, &mockUserRepo{}, actions, noopSessions(), &testutil.NoopTransactor{}, testutil.NewNoopOutbox(), noopBlocklist())
 }
 
@@ -173,7 +89,7 @@ func newService(
 			CourseRepo:      &mockCourseRepo{},
 			ContentItemRepo: &mockContentItemRepo{},
 		},
-		Utils{Transactor: transactor, Outbox: outbox, Blocklist: blocklist},
+		Utils{Transactor: transactor, Outbox: outbox, Blocklist: blocklist, Bookings: &mockBookings{}, Progress: &mockProgress{}},
 	)
 }
 
@@ -289,7 +205,7 @@ func newTestUserServiceWithSessions(users *mockUserRepo, actions *mockAdminActio
 }
 
 func newTestUserServiceFull(users *mockUserRepo, actions *mockAdminActionRepo, sessions *mockSessionRepo, blocklist *mockBlocklist) *Service {
-	return newService(&mockAnnouncementRepo{}, users, actions, sessions, &testutil.NoopTransactor{}, testutil.NewNoopOutbox(), blocklist)
+	return newService(&testutil.MockAnnouncementRepo{}, users, actions, sessions, &testutil.NoopTransactor{}, testutil.NewNoopOutbox(), blocklist)
 }
 
 // mockBlocklist implements admindomain.UserBlockList via function fields.
@@ -392,4 +308,26 @@ func (m *mockSessionRepo) RevokeAllUserSessionsAdmin(ctx context.Context, userID
 
 func noopSessions() *mockSessionRepo {
 	return &mockSessionRepo{revokeAllUserSessionsAdmin: func(_ context.Context, _, _ string) error { return nil }}
+}
+
+// mockBookings records whose bookings were cancelled; err makes the cancellation fail.
+type mockBookings struct {
+	cancelled []string
+	err       error
+}
+
+func (m *mockBookings) CancelBookingsOfUser(_ context.Context, userID string) error {
+	m.cancelled = append(m.cancelled, userID)
+	return m.err
+}
+
+// mockProgress records the course completions the service asked to check; err makes the check fail.
+type mockProgress struct {
+	synced []string
+	err    error
+}
+
+func (m *mockProgress) SyncCourseCompletion(_ context.Context, userID, courseID string) error {
+	m.synced = append(m.synced, userID+":"+courseID)
+	return m.err
 }

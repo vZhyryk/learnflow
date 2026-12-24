@@ -47,7 +47,12 @@ const (
 
 	restoreUserSQL = `
 		UPDATE users
-		SET status = 'active',
+		SET status = CASE
+			WHEN (SELECT a.action_type FROM admin_actions a
+				WHERE a.target_type = 'user' AND a.target_id = users.id AND a.action_type IN ('block_user', 'unblock_user')
+				ORDER BY a.created_at DESC LIMIT 1) = 'block_user' THEN 'blocked'
+			WHEN email_verified_at IS NULL THEN 'pending_verification'
+			ELSE 'active' END,
 		deleted_at = NULL,
 		updated_at = now()
 		WHERE id = $1 AND status = 'deleted' AND role <> 'admin'
@@ -78,6 +83,16 @@ const (
 		FROM users u
 		LEFT JOIN user_profiles up ON up.user_id = u.id
 		WHERE u.id = $1
+	`
+
+	revokeExpiredCourseAccessSQL = `
+		UPDATE user_course_access SET status = 'revoked'
+		WHERE user_id = $1 AND course_id = $2 AND status = 'active' AND expires_at <= now()
+	`
+
+	revokeExpiredContentAccessSQL = `
+		UPDATE user_content_access SET status = 'revoked'
+		WHERE user_id = $1 AND content_item_id = $2 AND status = 'active' AND expires_at <= now()
 	`
 
 	grantUserCourseAccessSQL = `

@@ -2,7 +2,7 @@ package contentdomain
 
 import (
 	"errors"
-	"strings"
+	"learnflow_backend/internal/shared/testutil"
 	"testing"
 
 	. "github.com/smartystreets/goconvey/convey"
@@ -38,231 +38,48 @@ func TestContentTypeValid(t *testing.T) {
 	})
 }
 
-func TestContentItemCheckTitleReady(t *testing.T) {
-	Convey("checkTitleReady", t, func() {
-		Convey("valid title", func() {
+func TestContentItemReadinessChecks(t *testing.T) {
+	Convey("Publish readiness checks", t, func() {
+		testutil.RunFieldSpecs(
+			testutil.Field("description", func(i *ContentItem, v *string) { i.Description = v }, (*ContentItem).checkDescriptionReady, testutil.ReadyCases("not empty", ErrInvalidDescription)),
+			testutil.Field("thumbnail URL", func(i *ContentItem, v *string) { i.ThumbnailURL = v }, (*ContentItem).checkThumbnailURL, testutil.ReadyCases("https://example.com/thumb.png", ErrInvalidThumbnailURL)),
+			testutil.Field("seo title", func(i *ContentItem, v *string) { i.SeoTitle = v }, (*ContentItem).checkSeoTitleReady, testutil.ReadyCases("not empty", ErrInvalidSeoTitle)),
+			testutil.Field("seo description", func(i *ContentItem, v *string) { i.SeoDescription = v }, (*ContentItem).checkSeoDescriptionReady, testutil.ReadyCases("not empty", ErrInvalidSeoDescription)),
+			testutil.Field("video URL", func(i *ContentItem, v *string) { i.ContentType, i.VideoURL = VideoContent, v }, (*ContentItem).checkMediaReady, testutil.ReadyCases("https://example.com/video.mp4", ErrInvalidMedia)),
+			testutil.Field("book body", func(i *ContentItem, v *string) { i.ContentType, i.Body = BookContent, v }, (*ContentItem).checkMediaReady, testutil.ReadyCases("book contents", ErrInvalidMedia)),
+			testutil.Field("presentation file URL", func(i *ContentItem, v *string) { i.ContentType, i.FileURL = PresentationContent, v }, (*ContentItem).checkMediaReady, testutil.ReadyCases("https://example.com/presentation.pdf", ErrInvalidMedia)),
+		)
+
+		Convey("title: a non-empty title is ready, an empty one is not", func() {
 			item := ContentItem{Title: "title"}
 			So(item.checkTitleReady(), ShouldBeNil)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
 
-		Convey("invalid title", func() {
-			item := ContentItem{Title: ""}
+			item = ContentItem{Title: ""}
 			So(errors.Is(item.checkTitleReady(), ErrInvalidTitle), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-	})
-}
-
-func TestContentItemCheckDescriptionReady(t *testing.T) {
-	Convey("checkDescriptionReady", t, func() {
-		Convey("nil description is invalid", func() {
-			item := ContentItem{Title: "title", Description: nil}
-			So(errors.Is(item.checkDescriptionReady(), ErrInvalidDescription), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
 		})
 
-		Convey("empty description is invalid", func() {
-			empty := ""
-			item := ContentItem{Title: "title", Description: &empty}
-			So(errors.Is(item.checkDescriptionReady(), ErrInvalidDescription), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-
-		Convey("non-empty description is valid", func() {
-			notEmpty := "not empty"
-			item := ContentItem{Title: "title", Description: &notEmpty}
-			So(item.checkDescriptionReady(), ShouldBeNil)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-	})
-}
-
-func TestContentItemCheckThumbnailURL(t *testing.T) {
-	Convey("checkThumbnailURL", t, func() {
-		Convey("nil ThumbnailURL is invalid", func() {
-			item := ContentItem{Title: "title", ThumbnailURL: nil}
-			So(errors.Is(item.checkThumbnailURL(), ErrInvalidThumbnailURL), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-
-		Convey("empty ThumbnailURL is invalid", func() {
-			empty := ""
-			item := ContentItem{Title: "title", ThumbnailURL: &empty}
-			So(errors.Is(item.checkThumbnailURL(), ErrInvalidThumbnailURL), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-
-		Convey("non-empty ThumbnailURL is valid", func() {
-			notEmpty := "https://example.com/thumb.png"
-			item := ContentItem{Title: "title", ThumbnailURL: &notEmpty}
-			So(item.checkThumbnailURL(), ShouldBeNil)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-	})
-}
-
-func TestContentItemCheckSeoTitleReady(t *testing.T) {
-	Convey("checkSeoTitleReady", t, func() {
-		Convey("nil SeoTitle is invalid", func() {
-			item := ContentItem{Title: "title", SeoTitle: nil}
-			So(errors.Is(item.checkSeoTitleReady(), ErrInvalidSeoTitle), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-
-		Convey("empty SeoTitle is invalid", func() {
-			empty := ""
-			item := ContentItem{Title: "title", SeoTitle: &empty}
-			So(errors.Is(item.checkSeoTitleReady(), ErrInvalidSeoTitle), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-
-		Convey("non-empty SeoTitle is valid", func() {
-			notEmpty := "not empty"
-			item := ContentItem{Title: "title", SeoTitle: &notEmpty}
-			So(item.checkSeoTitleReady(), ShouldBeNil)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-	})
-}
-
-func TestContentItemCheckSeoDescriptionReady(t *testing.T) {
-	Convey("checkSeoDescriptionReady", t, func() {
-		Convey("nil SeoDescription is invalid", func() {
-			item := ContentItem{Title: "title", SeoDescription: nil}
-			So(errors.Is(item.checkSeoDescriptionReady(), ErrInvalidSeoDescription), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-
-		Convey("empty SeoDescription is invalid", func() {
-			empty := ""
-			item := ContentItem{Title: "title", SeoDescription: &empty}
-			So(errors.Is(item.checkSeoDescriptionReady(), ErrInvalidSeoDescription), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-
-		Convey("non-empty SeoDescription is valid", func() {
-			notEmpty := "not empty"
-			item := ContentItem{Title: "title", SeoDescription: &notEmpty}
-			So(item.checkSeoDescriptionReady(), ShouldBeNil)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-	})
-}
-
-func TestContentItemCheckMediaReadyVideo(t *testing.T) {
-	Convey("checkMediaReady: video content type", t, func() {
-		Convey("missing VideoURL is invalid", func() {
-			item := ContentItem{Title: "title", ContentType: VideoContent}
-			So(errors.Is(item.checkMediaReady(), ErrInvalidMedia), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-
-		Convey("empty VideoURL is invalid", func() {
-			empty := ""
-			item := ContentItem{Title: "title", ContentType: VideoContent, VideoURL: &empty}
-			So(errors.Is(item.checkMediaReady(), ErrInvalidMedia), ShouldBeTrue)
-			So(item.ReadyToPublish(), ShouldNotBeNil)
-		})
-
-		Convey("non-empty VideoURL is valid", func() {
-			videoURL := "https://example.com/video.mp4"
-			item := ContentItem{Title: "title", ContentType: VideoContent, VideoURL: &videoURL}
-			So(item.checkMediaReady(), ShouldBeNil)
-		})
-	})
-}
-
-func TestContentItemCheckMediaReadyBook(t *testing.T) {
-	Convey("checkMediaReady: book content type", t, func() {
-		Convey("missing Body is invalid", func() {
-			item := ContentItem{Title: "title", ContentType: BookContent}
+		Convey("media: an unknown or empty content type is not ready", func() {
+			item := ContentItem{Title: "title", ContentType: ContentType("")}
 			So(errors.Is(item.checkMediaReady(), ErrInvalidMedia), ShouldBeTrue)
 		})
-
-		Convey("empty Body is invalid", func() {
-			empty := ""
-			item := ContentItem{Title: "title", ContentType: BookContent, Body: &empty}
-			So(errors.Is(item.checkMediaReady(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("non-empty Body is valid", func() {
-			body := "book contents"
-			item := ContentItem{Title: "title", ContentType: BookContent, Body: &body}
-			So(item.checkMediaReady(), ShouldBeNil)
-		})
-	})
-}
-
-func TestContentItemCheckMediaReadyPresentation(t *testing.T) {
-	Convey("checkMediaReady: presentation content type", t, func() {
-		Convey("missing FileURL is invalid", func() {
-			item := ContentItem{Title: "title", ContentType: PresentationContent}
-			So(errors.Is(item.checkMediaReady(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("empty FileURL is invalid", func() {
-			empty := ""
-			item := ContentItem{Title: "title", ContentType: PresentationContent, FileURL: &empty}
-			So(errors.Is(item.checkMediaReady(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("non-empty FileURL is valid", func() {
-			fileURL := "https://example.com/presentation.pdf"
-			item := ContentItem{Title: "title", ContentType: PresentationContent, FileURL: &fileURL}
-			So(item.checkMediaReady(), ShouldBeNil)
-		})
-	})
-}
-
-func TestContentItemCheckMediaReadyUnknownType(t *testing.T) {
-	Convey("checkMediaReady: unknown/empty content type is invalid", t, func() {
-		item := ContentItem{Title: "title", ContentType: ContentType("")}
-		So(errors.Is(item.checkMediaReady(), ErrInvalidMedia), ShouldBeTrue)
 	})
 }
 
 func TestContentItemReadyToPublish(t *testing.T) {
-	Convey("ReadyToPublish", t, func() {
+	complete := func() ContentItem {
 		notEmpty := "not empty"
-		videoURL := "https://example.com/video.mp4"
+		return ContentItem{
+			Title: "title", Description: &notEmpty, ThumbnailURL: &notEmpty, SeoTitle: &notEmpty, SeoDescription: &notEmpty,
+			ContentType: VideoContent, VideoURL: testutil.Ptr("https://example.com/video.mp4"),
+		}
+	}
 
-		Convey("all fields valid for video content type", func() {
-			item := ContentItem{
-				Title:          "title",
-				Description:    &notEmpty,
-				ThumbnailURL:   &notEmpty,
-				SeoTitle:       &notEmpty,
-				SeoDescription: &notEmpty,
-				ContentType:    VideoContent,
-				VideoURL:       &videoURL,
-			}
-			So(item.ReadyToPublish(), ShouldBeNil)
-		})
-
-		Convey("missing media fails", func() {
-			item := ContentItem{
-				Title:          "title",
-				Description:    &notEmpty,
-				ThumbnailURL:   &notEmpty,
-				SeoTitle:       &notEmpty,
-				SeoDescription: &notEmpty,
-				ContentType:    VideoContent,
-			}
-			So(errors.Is(item.ReadyToPublish(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("missing thumbnail fails", func() {
-			item := ContentItem{
-				Title:          "title",
-				Description:    &notEmpty,
-				SeoTitle:       &notEmpty,
-				SeoDescription: &notEmpty,
-				ContentType:    VideoContent,
-				VideoURL:       &videoURL,
-			}
-			So(errors.Is(item.ReadyToPublish(), ErrInvalidThumbnailURL), ShouldBeTrue)
-		})
+	Convey("ReadyToPublish", t, func() {
+		testutil.RunMutations(complete, (*ContentItem).ReadyToPublish,
+			testutil.Unchanged[ContentItem]("all fields valid for video content type"),
+			testutil.Mutation("missing media fails", func(i *ContentItem) { i.VideoURL = nil }, ErrInvalidMedia),
+			testutil.Mutation("missing thumbnail fails", func(i *ContentItem) { i.ThumbnailURL = nil }, ErrInvalidThumbnailURL),
+		)
 	})
 }
 
@@ -276,864 +93,124 @@ func validCreateContentItemRequest() CreateContentItemRequest {
 	}
 }
 
-func TestCreateContentItemRequestValidateSlug(t *testing.T) {
-	Convey("CreateContentItemRequest.validateSlug", t, func() {
-		Convey("valid slug", func() {
-			req := CreateContentItemRequest{Slug: "valid-slug"}
-			So(req.validateSlug(), ShouldBeNil)
-		})
+func TestCreateContentItemRequestFieldValidators(t *testing.T) {
+	type req = CreateContentItemRequest
 
-		Convey("empty slug", func() {
-			req := CreateContentItemRequest{Slug: ""}
-			So(errors.Is(req.validateSlug(), ErrInvalidSlug), ShouldBeTrue)
-		})
+	Convey("CreateContentItemRequest field validators", t, func() {
+		testutil.RunFieldSpecs(
+			testutil.Field("slug", func(r *req, v *string) { r.Slug = *v }, (*req).validateSlug, []testutil.FieldCase[string]{
+				testutil.Case("valid slug", testutil.Ptr("valid-slug"), nil),
+				testutil.Case("empty slug", testutil.Ptr(""), ErrInvalidSlug),
+				testutil.Case("malformed slug", testutil.Ptr("Not A Slug!"), ErrInvalidSlug),
+			}),
+			testutil.Field("title", func(r *req, v *string) { r.Title = *v }, (*req).validateTitle, []testutil.FieldCase[string]{
+				testutil.Case("valid title", testutil.Ptr("Title"), nil),
+				testutil.Case("empty title", testutil.Ptr(""), ErrInvalidTitle),
+				testutil.Case("whitespace-only title", testutil.Ptr("   "), ErrInvalidTitle),
+				testutil.Case("300 runes is valid (boundary)", testutil.Runes(300), nil),
+				testutil.Case("301 runes is invalid (boundary)", testutil.Runes(301), ErrInvalidTitle),
+			}),
+			testutil.Field("description", func(r *req, v *string) { r.Description = v }, (*req).validateDescription, testutil.CreateTextCases(10000, ErrInvalidDescription)),
+			testutil.Field("seo title", func(r *req, v *string) { r.SeoTitle = v }, (*req).validateSeoTitle, testutil.CreateTextCases(70, ErrInvalidSeoTitle)),
+			testutil.Field("seo description", func(r *req, v *string) { r.SeoDescription = v }, (*req).validateSeoDescription, testutil.CreateTextCases(160, ErrInvalidSeoDescription)),
+			testutil.Field("thumbnail URL", func(r *req, v *string) { r.ThumbnailURL = v }, (*req).validateThumbnailURL, testutil.CreateURLCases("image.png", ErrInvalidThumbnailURL)),
+			testutil.Field("og image URL", func(r *req, v *string) { r.OgImageURL = v }, (*req).validateOgImageURL, testutil.CreateURLCases("og.png", ErrInvalidOgImageURL)),
+			testutil.Field("canonical URL", func(r *req, v *string) { r.CanonicalURL = v }, (*req).validateCanonicalURL, testutil.CreateURLCases("content-item", ErrInvalidCanonicalURL)),
+			testutil.Field("file URL", func(r *req, v *string) { r.FileURL = v }, (*req).validateFileURL, testutil.CreateURLCases("book.pdf", ErrInvalidMedia)),
+			testutil.Field("video URL", func(r *req, v *string) { r.VideoURL = v }, (*req).validateVideoURL, testutil.CreateURLCases("video.mp4", ErrInvalidMedia)),
+			testutil.Field("body", func(r *req, v *string) { r.Body = v }, (*req).validateBody, testutil.CreateTextCases(10000, ErrInvalidMedia)),
+		)
 
-		Convey("malformed slug", func() {
-			req := CreateContentItemRequest{Slug: "Not A Slug!"}
-			So(errors.Is(req.validateSlug(), ErrInvalidSlug), ShouldBeTrue)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateTitle(t *testing.T) {
-	Convey("CreateContentItemRequest.validateTitle", t, func() {
-		Convey("valid title", func() {
-			req := CreateContentItemRequest{Title: "Title"}
-			So(req.validateTitle(), ShouldBeNil)
-		})
-
-		Convey("empty title", func() {
-			req := CreateContentItemRequest{Title: ""}
-			So(errors.Is(req.validateTitle(), ErrInvalidTitle), ShouldBeTrue)
-		})
-
-		Convey("whitespace-only title", func() {
-			req := CreateContentItemRequest{Title: "   "}
-			So(errors.Is(req.validateTitle(), ErrInvalidTitle), ShouldBeTrue)
-		})
-
-		Convey("300 runes is valid (boundary)", func() {
-			req := CreateContentItemRequest{Title: strings.Repeat("A", 300)}
-			So(req.validateTitle(), ShouldBeNil)
-		})
-
-		Convey("301 runes is invalid (boundary)", func() {
-			req := CreateContentItemRequest{Title: strings.Repeat("A", 301)}
-			So(errors.Is(req.validateTitle(), ErrInvalidTitle), ShouldBeTrue)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateDescription(t *testing.T) {
-	Convey("CreateContentItemRequest.validateDescription", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{Description: nil}
-			So(req.validateDescription(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := CreateContentItemRequest{Description: &empty}
-			So(errors.Is(req.validateDescription(), ErrInvalidDescription), ShouldBeTrue)
-		})
-
-		Convey("10000 runes is valid (boundary)", func() {
-			val := strings.Repeat("A", 10000)
-			req := CreateContentItemRequest{Description: &val}
-			So(req.validateDescription(), ShouldBeNil)
-		})
-
-		Convey("10001 runes is invalid (boundary)", func() {
-			val := strings.Repeat("A", 10001)
-			req := CreateContentItemRequest{Description: &val}
-			So(errors.Is(req.validateDescription(), ErrInvalidDescription), ShouldBeTrue)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateSeoTitle(t *testing.T) {
-	Convey("CreateContentItemRequest.validateSeoTitle", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{SeoTitle: nil}
-			So(req.validateSeoTitle(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := CreateContentItemRequest{SeoTitle: &empty}
-			So(errors.Is(req.validateSeoTitle(), ErrInvalidSeoTitle), ShouldBeTrue)
-		})
-
-		Convey("70 runes is valid (boundary)", func() {
-			val := strings.Repeat("A", 70)
-			req := CreateContentItemRequest{SeoTitle: &val}
-			So(req.validateSeoTitle(), ShouldBeNil)
-		})
-
-		Convey("71 runes is invalid (boundary)", func() {
-			val := strings.Repeat("A", 71)
-			req := CreateContentItemRequest{SeoTitle: &val}
-			So(errors.Is(req.validateSeoTitle(), ErrInvalidSeoTitle), ShouldBeTrue)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateSeoDescription(t *testing.T) {
-	Convey("CreateContentItemRequest.validateSeoDescription", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{SeoDescription: nil}
-			So(req.validateSeoDescription(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := CreateContentItemRequest{SeoDescription: &empty}
-			So(errors.Is(req.validateSeoDescription(), ErrInvalidSeoDescription), ShouldBeTrue)
-		})
-
-		Convey("160 runes is valid (boundary)", func() {
-			val := strings.Repeat("A", 160)
-			req := CreateContentItemRequest{SeoDescription: &val}
-			So(req.validateSeoDescription(), ShouldBeNil)
-		})
-
-		Convey("161 runes is invalid (boundary)", func() {
-			val := strings.Repeat("A", 161)
-			req := CreateContentItemRequest{SeoDescription: &val}
-			So(errors.Is(req.validateSeoDescription(), ErrInvalidSeoDescription), ShouldBeTrue)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateEstimatedMinutes(t *testing.T) {
-	Convey("CreateContentItemRequest.validateEstimatedMinutes", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{EstimatedMinutes: nil}
-			So(req.validateEstimatedMinutes(), ShouldBeNil)
-		})
-
-		Convey("positive value is valid", func() {
-			val := 30
-			req := CreateContentItemRequest{EstimatedMinutes: &val}
-			So(req.validateEstimatedMinutes(), ShouldBeNil)
-		})
-
-		Convey("zero is invalid", func() {
-			val := 0
-			req := CreateContentItemRequest{EstimatedMinutes: &val}
-			So(errors.Is(req.validateEstimatedMinutes(), ErrInvalidEstimatedMinutes), ShouldBeTrue)
-		})
-
-		Convey("negative value is invalid", func() {
-			val := -1
-			req := CreateContentItemRequest{EstimatedMinutes: &val}
-			So(errors.Is(req.validateEstimatedMinutes(), ErrInvalidEstimatedMinutes), ShouldBeTrue)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateEstimatedPages(t *testing.T) {
-	Convey("CreateContentItemRequest.validateEstimatedPages", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{EstimatedPages: nil}
-			So(req.validateEstimatedPages(), ShouldBeNil)
-		})
-
-		Convey("positive value is valid", func() {
-			val := 120
-			req := CreateContentItemRequest{EstimatedPages: &val}
-			So(req.validateEstimatedPages(), ShouldBeNil)
-		})
-
-		Convey("zero is invalid", func() {
-			val := 0
-			req := CreateContentItemRequest{EstimatedPages: &val}
-			So(errors.Is(req.validateEstimatedPages(), ErrInvalidEstimatedPages), ShouldBeTrue)
-		})
-
-		Convey("negative value is invalid", func() {
-			val := -1
-			req := CreateContentItemRequest{EstimatedPages: &val}
-			So(errors.Is(req.validateEstimatedPages(), ErrInvalidEstimatedPages), ShouldBeTrue)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateThumbnailURL(t *testing.T) {
-	Convey("CreateContentItemRequest.validateThumbnailURL", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{ThumbnailURL: nil}
-			So(req.validateThumbnailURL(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := CreateContentItemRequest{ThumbnailURL: &empty}
-			So(errors.Is(req.validateThumbnailURL(), ErrInvalidThumbnailURL), ShouldBeTrue)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/image.png"
-			req := CreateContentItemRequest{ThumbnailURL: &val}
-			So(errors.Is(req.validateThumbnailURL(), ErrInvalidThumbnailURL), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/image.png"
-			req := CreateContentItemRequest{ThumbnailURL: &val}
-			So(req.validateThumbnailURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateOgImageURL(t *testing.T) {
-	Convey("CreateContentItemRequest.validateOgImageURL", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{OgImageURL: nil}
-			So(req.validateOgImageURL(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := CreateContentItemRequest{OgImageURL: &empty}
-			So(errors.Is(req.validateOgImageURL(), ErrInvalidOgImageURL), ShouldBeTrue)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/og.png"
-			req := CreateContentItemRequest{OgImageURL: &val}
-			So(errors.Is(req.validateOgImageURL(), ErrInvalidOgImageURL), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/og.png"
-			req := CreateContentItemRequest{OgImageURL: &val}
-			So(req.validateOgImageURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateCanonicalURL(t *testing.T) {
-	Convey("CreateContentItemRequest.validateCanonicalURL", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{CanonicalURL: nil}
-			So(req.validateCanonicalURL(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := CreateContentItemRequest{CanonicalURL: &empty}
-			So(errors.Is(req.validateCanonicalURL(), ErrInvalidCanonicalURL), ShouldBeTrue)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/content-item"
-			req := CreateContentItemRequest{CanonicalURL: &val}
-			So(errors.Is(req.validateCanonicalURL(), ErrInvalidCanonicalURL), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/content-item"
-			req := CreateContentItemRequest{CanonicalURL: &val}
-			So(req.validateCanonicalURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateFileURL(t *testing.T) {
-	Convey("CreateContentItemRequest.validateFileURL", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{FileURL: nil}
-			So(req.validateFileURL(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := CreateContentItemRequest{FileURL: &empty}
-			So(errors.Is(req.validateFileURL(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/book.pdf"
-			req := CreateContentItemRequest{FileURL: &val}
-			So(errors.Is(req.validateFileURL(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/book.pdf"
-			req := CreateContentItemRequest{FileURL: &val}
-			So(req.validateFileURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateVideoURL(t *testing.T) {
-	Convey("CreateContentItemRequest.validateVideoURL", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{VideoURL: nil}
-			So(req.validateVideoURL(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := CreateContentItemRequest{VideoURL: &empty}
-			So(errors.Is(req.validateVideoURL(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/video.mp4"
-			req := CreateContentItemRequest{VideoURL: &val}
-			So(errors.Is(req.validateVideoURL(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/video.mp4"
-			req := CreateContentItemRequest{VideoURL: &val}
-			So(req.validateVideoURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestCreateContentItemRequestValidateBody(t *testing.T) {
-	Convey("CreateContentItemRequest.validateBody", t, func() {
-		Convey("nil is valid", func() {
-			req := CreateContentItemRequest{Body: nil}
-			So(req.validateBody(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := CreateContentItemRequest{Body: &empty}
-			So(errors.Is(req.validateBody(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("10000 runes is valid (boundary)", func() {
-			val := strings.Repeat("A", 10000)
-			req := CreateContentItemRequest{Body: &val}
-			So(req.validateBody(), ShouldBeNil)
-		})
-
-		Convey("10001 runes is invalid (boundary)", func() {
-			val := strings.Repeat("A", 10001)
-			req := CreateContentItemRequest{Body: &val}
-			So(errors.Is(req.validateBody(), ErrInvalidMedia), ShouldBeTrue)
-		})
+		testutil.RunFieldSpecs(
+			testutil.Field("estimated minutes", func(r *req, v *int) { r.EstimatedMinutes = v }, (*req).validateEstimatedMinutes, testutil.CreateCountCases(30, ErrInvalidEstimatedMinutes)),
+			testutil.Field("estimated pages", func(r *req, v *int) { r.EstimatedPages = v }, (*req).validateEstimatedPages, testutil.CreateCountCases(120, ErrInvalidEstimatedPages)),
+		)
 	})
 }
 
 func TestCreateContentItemRequestValidate(t *testing.T) {
+	type req = CreateContentItemRequest
+	empty := func() *string { return testutil.Ptr("") }
+
 	Convey("CreateContentItemRequest.Validate", t, func() {
-		Convey("all fields valid", func() {
-			req := validCreateContentItemRequest()
-			So(req.Validate(), ShouldBeNil)
-		})
-
-		Convey("invalid slug fails", func() {
-			req := validCreateContentItemRequest()
-			req.Slug = ""
-			So(errors.Is(req.Validate(), ErrInvalidSlug), ShouldBeTrue)
-		})
-
-		Convey("invalid title fails", func() {
-			req := validCreateContentItemRequest()
-			req.Title = ""
-			So(errors.Is(req.Validate(), ErrInvalidTitle), ShouldBeTrue)
-		})
-
-		Convey("invalid estimated minutes fails", func() {
-			req := validCreateContentItemRequest()
-			val := 0
-			req.EstimatedMinutes = &val
-			So(errors.Is(req.Validate(), ErrInvalidEstimatedMinutes), ShouldBeTrue)
-		})
-
-		Convey("invalid estimated pages fails", func() {
-			req := validCreateContentItemRequest()
-			val := 0
-			req.EstimatedPages = &val
-			So(errors.Is(req.Validate(), ErrInvalidEstimatedPages), ShouldBeTrue)
-		})
-
-		Convey("invalid thumbnail URL fails", func() {
-			req := validCreateContentItemRequest()
-			empty := ""
-			req.ThumbnailURL = &empty
-			So(errors.Is(req.Validate(), ErrInvalidThumbnailURL), ShouldBeTrue)
-		})
-
-		Convey("invalid og image URL fails", func() {
-			req := validCreateContentItemRequest()
-			empty := ""
-			req.OgImageURL = &empty
-			So(errors.Is(req.Validate(), ErrInvalidOgImageURL), ShouldBeTrue)
-		})
-
-		Convey("invalid canonical URL fails", func() {
-			req := validCreateContentItemRequest()
-			empty := ""
-			req.CanonicalURL = &empty
-			So(errors.Is(req.Validate(), ErrInvalidCanonicalURL), ShouldBeTrue)
-		})
-
-		Convey("invalid file URL fails", func() {
-			req := validCreateContentItemRequest()
-			empty := ""
-			req.FileURL = &empty
-			So(errors.Is(req.Validate(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("invalid video URL fails", func() {
-			req := validCreateContentItemRequest()
-			empty := ""
-			req.VideoURL = &empty
-			So(errors.Is(req.Validate(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("invalid body fails", func() {
-			req := validCreateContentItemRequest()
-			empty := ""
-			req.Body = &empty
-			So(errors.Is(req.Validate(), ErrInvalidMedia), ShouldBeTrue)
-		})
+		testutil.RunMutations(validCreateContentItemRequest, (*req).Validate,
+			testutil.Unchanged[req]("all fields valid"),
+			testutil.Mutation("invalid slug fails", func(r *req) { r.Slug = "" }, ErrInvalidSlug),
+			testutil.Mutation("invalid title fails", func(r *req) { r.Title = "" }, ErrInvalidTitle),
+			testutil.Mutation("invalid estimated minutes fails", func(r *req) { r.EstimatedMinutes = testutil.Ptr(0) }, ErrInvalidEstimatedMinutes),
+			testutil.Mutation("invalid estimated pages fails", func(r *req) { r.EstimatedPages = testutil.Ptr(0) }, ErrInvalidEstimatedPages),
+			testutil.Mutation("invalid thumbnail URL fails", func(r *req) { r.ThumbnailURL = empty() }, ErrInvalidThumbnailURL),
+			testutil.Mutation("invalid og image URL fails", func(r *req) { r.OgImageURL = empty() }, ErrInvalidOgImageURL),
+			testutil.Mutation("invalid canonical URL fails", func(r *req) { r.CanonicalURL = empty() }, ErrInvalidCanonicalURL),
+			testutil.Mutation("invalid file URL fails", func(r *req) { r.FileURL = empty() }, ErrInvalidMedia),
+			testutil.Mutation("invalid video URL fails", func(r *req) { r.VideoURL = empty() }, ErrInvalidMedia),
+			testutil.Mutation("invalid body fails", func(r *req) { r.Body = empty() }, ErrInvalidMedia),
+		)
 	})
 }
 
-func TestUpdateContentItemRequestValidateID(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateID", t, func() {
-		Convey("valid ID", func() {
-			req := UpdateContentItemRequest{ID: "b3f1c9e2-6a4d-4f2e-9c1a-2d5e7f8a9b0c"}
-			So(req.validateID(), ShouldBeNil)
-		})
+func TestUpdateContentItemRequestFieldValidators(t *testing.T) {
+	type req = UpdateContentItemRequest
 
-		Convey("empty ID", func() {
-			req := UpdateContentItemRequest{ID: ""}
-			So(errors.Is(req.validateID(), ErrInvalidContentItemID), ShouldBeTrue)
-		})
+	Convey("UpdateContentItemRequest field validators", t, func() {
+		testutil.RunFieldSpecs(
+			testutil.Field("id", func(r *req, v *string) { r.ID = *v }, (*req).validateID, []testutil.FieldCase[string]{
+				testutil.Case("valid ID", testutil.Ptr("b3f1c9e2-6a4d-4f2e-9c1a-2d5e7f8a9b0c"), nil),
+				testutil.Case("empty ID", testutil.Ptr(""), ErrInvalidContentItemID),
+				testutil.Case("malformed (non-UUID) ID", testutil.Ptr("content-item-id"), ErrInvalidContentItemID),
+			}),
+			testutil.Field("slug", func(r *req, v *string) { r.Slug = v }, (*req).validateSlug, []testutil.FieldCase[string]{
+				testutil.Case[string]("nil is valid", nil, nil),
+				testutil.Case("empty is invalid", testutil.Ptr(""), ErrInvalidSlug),
+				testutil.Case("malformed is invalid", testutil.Ptr("Not A Slug!"), ErrInvalidSlug),
+				testutil.Case("valid slug", testutil.Ptr("valid-slug"), nil),
+			}),
+			testutil.Field("title", func(r *req, v *string) { r.Title = v }, (*req).validateTitle, []testutil.FieldCase[string]{
+				testutil.Case[string]("nil is valid", nil, nil),
+				testutil.Case("whitespace-only is invalid", testutil.Ptr("   "), ErrInvalidTitle),
+				testutil.Case("valid title", testutil.Ptr("Title"), nil),
+				testutil.Case("300 runes is valid (boundary)", testutil.Runes(300), nil),
+				testutil.Case("301 runes is invalid (boundary)", testutil.Runes(301), ErrInvalidTitle),
+			}),
+			testutil.Field("description", func(r *req, v *string) { r.Description = v }, (*req).validateDescription, testutil.UpdateTextCases(10000, ErrInvalidDescription)),
+			testutil.Field("seo title", func(r *req, v *string) { r.SeoTitle = v }, (*req).validateSeoTitle, testutil.UpdateTextCases(70, ErrInvalidSeoTitle)),
+			testutil.Field("seo description", func(r *req, v *string) { r.SeoDescription = v }, (*req).validateSeoDescription, testutil.UpdateTextCases(160, ErrInvalidSeoDescription)),
+			testutil.Field("thumbnail URL", func(r *req, v *string) { r.ThumbnailURL = v }, (*req).validateThumbnailURL, testutil.UpdateURLCases("image.png", ErrInvalidThumbnailURL)),
+			testutil.Field("og image URL", func(r *req, v *string) { r.OgImageURL = v }, (*req).validateOgImageURL, testutil.UpdateURLCases("og.png", ErrInvalidOgImageURL)),
+			testutil.Field("canonical URL", func(r *req, v *string) { r.CanonicalURL = v }, (*req).validateCanonicalURL, testutil.UpdateURLCases("content-item", ErrInvalidCanonicalURL)),
+			testutil.Field("file URL", func(r *req, v *string) { r.FileURL = v }, (*req).validateFileURL, testutil.UpdateURLCases("book.pdf", ErrInvalidMedia)),
+			testutil.Field("video URL", func(r *req, v *string) { r.VideoURL = v }, (*req).validateVideoURL, testutil.UpdateURLCases("video.mp4", ErrInvalidMedia)),
+			testutil.Field("body", func(r *req, v *string) { r.Body = v }, (*req).validateBody, testutil.UpdateTextCases(10000, ErrInvalidMedia)),
+		)
 
-		Convey("malformed (non-UUID) ID", func() {
-			req := UpdateContentItemRequest{ID: "content-item-id"}
-			So(errors.Is(req.validateID(), ErrInvalidContentItemID), ShouldBeTrue)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateSlug(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateSlug", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{Slug: nil}
-			So(req.validateSlug(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := UpdateContentItemRequest{Slug: &empty}
-			So(errors.Is(req.validateSlug(), ErrInvalidSlug), ShouldBeTrue)
-		})
-
-		Convey("malformed is invalid", func() {
-			val := "Not A Slug!"
-			req := UpdateContentItemRequest{Slug: &val}
-			So(errors.Is(req.validateSlug(), ErrInvalidSlug), ShouldBeTrue)
-		})
-
-		Convey("valid slug", func() {
-			val := "valid-slug"
-			req := UpdateContentItemRequest{Slug: &val}
-			So(req.validateSlug(), ShouldBeNil)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateTitle(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateTitle", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{Title: nil}
-			So(req.validateTitle(), ShouldBeNil)
-		})
-
-		Convey("whitespace-only is invalid", func() {
-			val := "   "
-			req := UpdateContentItemRequest{Title: &val}
-			So(errors.Is(req.validateTitle(), ErrInvalidTitle), ShouldBeTrue)
-		})
-
-		Convey("valid title", func() {
-			val := "Title"
-			req := UpdateContentItemRequest{Title: &val}
-			So(req.validateTitle(), ShouldBeNil)
-		})
-
-		Convey("300 runes is valid (boundary)", func() {
-			val := strings.Repeat("A", 300)
-			req := UpdateContentItemRequest{Title: &val}
-			So(req.validateTitle(), ShouldBeNil)
-		})
-
-		Convey("301 runes is invalid (boundary)", func() {
-			val := strings.Repeat("A", 301)
-			req := UpdateContentItemRequest{Title: &val}
-			So(errors.Is(req.validateTitle(), ErrInvalidTitle), ShouldBeTrue)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateDescription(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateDescription", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{Description: nil}
-			So(req.validateDescription(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := UpdateContentItemRequest{Description: &empty}
-			So(errors.Is(req.validateDescription(), ErrInvalidDescription), ShouldBeTrue)
-		})
-
-		Convey("valid description", func() {
-			val := "not empty"
-			req := UpdateContentItemRequest{Description: &val}
-			So(req.validateDescription(), ShouldBeNil)
-		})
-
-		Convey("10000 runes is valid (boundary)", func() {
-			val := strings.Repeat("A", 10000)
-			req := UpdateContentItemRequest{Description: &val}
-			So(req.validateDescription(), ShouldBeNil)
-		})
-
-		Convey("10001 runes is invalid (boundary)", func() {
-			val := strings.Repeat("A", 10001)
-			req := UpdateContentItemRequest{Description: &val}
-			So(errors.Is(req.validateDescription(), ErrInvalidDescription), ShouldBeTrue)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateThumbnailURL(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateThumbnailURL", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{ThumbnailURL: nil}
-			So(req.validateThumbnailURL(), ShouldBeNil)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/image.png"
-			req := UpdateContentItemRequest{ThumbnailURL: &val}
-			So(errors.Is(req.validateThumbnailURL(), ErrInvalidThumbnailURL), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/image.png"
-			req := UpdateContentItemRequest{ThumbnailURL: &val}
-			So(req.validateThumbnailURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateSeoTitle(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateSeoTitle", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{SeoTitle: nil}
-			So(req.validateSeoTitle(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := UpdateContentItemRequest{SeoTitle: &empty}
-			So(errors.Is(req.validateSeoTitle(), ErrInvalidSeoTitle), ShouldBeTrue)
-		})
-
-		Convey("valid seo title", func() {
-			val := "not empty"
-			req := UpdateContentItemRequest{SeoTitle: &val}
-			So(req.validateSeoTitle(), ShouldBeNil)
-		})
-
-		Convey("70 runes is valid (boundary)", func() {
-			val := strings.Repeat("A", 70)
-			req := UpdateContentItemRequest{SeoTitle: &val}
-			So(req.validateSeoTitle(), ShouldBeNil)
-		})
-
-		Convey("71 runes is invalid (boundary)", func() {
-			val := strings.Repeat("A", 71)
-			req := UpdateContentItemRequest{SeoTitle: &val}
-			So(errors.Is(req.validateSeoTitle(), ErrInvalidSeoTitle), ShouldBeTrue)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateSeoDescription(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateSeoDescription", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{SeoDescription: nil}
-			So(req.validateSeoDescription(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := UpdateContentItemRequest{SeoDescription: &empty}
-			So(errors.Is(req.validateSeoDescription(), ErrInvalidSeoDescription), ShouldBeTrue)
-		})
-
-		Convey("valid seo description", func() {
-			val := "not empty"
-			req := UpdateContentItemRequest{SeoDescription: &val}
-			So(req.validateSeoDescription(), ShouldBeNil)
-		})
-
-		Convey("160 runes is valid (boundary)", func() {
-			val := strings.Repeat("A", 160)
-			req := UpdateContentItemRequest{SeoDescription: &val}
-			So(req.validateSeoDescription(), ShouldBeNil)
-		})
-
-		Convey("161 runes is invalid (boundary)", func() {
-			val := strings.Repeat("A", 161)
-			req := UpdateContentItemRequest{SeoDescription: &val}
-			So(errors.Is(req.validateSeoDescription(), ErrInvalidSeoDescription), ShouldBeTrue)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateOgImageURL(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateOgImageURL", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{OgImageURL: nil}
-			So(req.validateOgImageURL(), ShouldBeNil)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/og.png"
-			req := UpdateContentItemRequest{OgImageURL: &val}
-			So(errors.Is(req.validateOgImageURL(), ErrInvalidOgImageURL), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/og.png"
-			req := UpdateContentItemRequest{OgImageURL: &val}
-			So(req.validateOgImageURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateCanonicalURL(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateCanonicalURL", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{CanonicalURL: nil}
-			So(req.validateCanonicalURL(), ShouldBeNil)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/content-item"
-			req := UpdateContentItemRequest{CanonicalURL: &val}
-			So(errors.Is(req.validateCanonicalURL(), ErrInvalidCanonicalURL), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/content-item"
-			req := UpdateContentItemRequest{CanonicalURL: &val}
-			So(req.validateCanonicalURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateEstimatedMinutes(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateEstimatedMinutes", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{EstimatedMinutes: nil}
-			So(req.validateEstimatedMinutes(), ShouldBeNil)
-		})
-
-		Convey("zero is invalid", func() {
-			val := 0
-			req := UpdateContentItemRequest{EstimatedMinutes: &val}
-			So(errors.Is(req.validateEstimatedMinutes(), ErrInvalidEstimatedMinutes), ShouldBeTrue)
-		})
-
-		Convey("positive value is valid", func() {
-			val := 30
-			req := UpdateContentItemRequest{EstimatedMinutes: &val}
-			So(req.validateEstimatedMinutes(), ShouldBeNil)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateEstimatedPages(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateEstimatedPages", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{EstimatedPages: nil}
-			So(req.validateEstimatedPages(), ShouldBeNil)
-		})
-
-		Convey("zero is invalid", func() {
-			val := 0
-			req := UpdateContentItemRequest{EstimatedPages: &val}
-			So(errors.Is(req.validateEstimatedPages(), ErrInvalidEstimatedPages), ShouldBeTrue)
-		})
-
-		Convey("positive value is valid", func() {
-			val := 120
-			req := UpdateContentItemRequest{EstimatedPages: &val}
-			So(req.validateEstimatedPages(), ShouldBeNil)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateFileURL(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateFileURL", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{FileURL: nil}
-			So(req.validateFileURL(), ShouldBeNil)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/book.pdf"
-			req := UpdateContentItemRequest{FileURL: &val}
-			So(errors.Is(req.validateFileURL(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/book.pdf"
-			req := UpdateContentItemRequest{FileURL: &val}
-			So(req.validateFileURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateVideoURL(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateVideoURL", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{VideoURL: nil}
-			So(req.validateVideoURL(), ShouldBeNil)
-		})
-
-		Convey("non-https is invalid", func() {
-			val := "http://example.com/video.mp4"
-			req := UpdateContentItemRequest{VideoURL: &val}
-			So(errors.Is(req.validateVideoURL(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("valid https URL", func() {
-			val := "https://example.com/video.mp4"
-			req := UpdateContentItemRequest{VideoURL: &val}
-			So(req.validateVideoURL(), ShouldBeNil)
-		})
-	})
-}
-
-func TestUpdateContentItemRequestValidateBody(t *testing.T) {
-	Convey("UpdateContentItemRequest.validateBody", t, func() {
-		Convey("nil is valid", func() {
-			req := UpdateContentItemRequest{Body: nil}
-			So(req.validateBody(), ShouldBeNil)
-		})
-
-		Convey("empty is invalid", func() {
-			empty := ""
-			req := UpdateContentItemRequest{Body: &empty}
-			So(errors.Is(req.validateBody(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("valid body", func() {
-			val := "slide contents"
-			req := UpdateContentItemRequest{Body: &val}
-			So(req.validateBody(), ShouldBeNil)
-		})
-
-		Convey("10000 runes is valid (boundary)", func() {
-			val := strings.Repeat("A", 10000)
-			req := UpdateContentItemRequest{Body: &val}
-			So(req.validateBody(), ShouldBeNil)
-		})
-
-		Convey("10001 runes is invalid (boundary)", func() {
-			val := strings.Repeat("A", 10001)
-			req := UpdateContentItemRequest{Body: &val}
-			So(errors.Is(req.validateBody(), ErrInvalidMedia), ShouldBeTrue)
-		})
+		testutil.RunFieldSpecs(
+			testutil.Field("estimated minutes", func(r *req, v *int) { r.EstimatedMinutes = v }, (*req).validateEstimatedMinutes, testutil.UpdateCountCases(30, ErrInvalidEstimatedMinutes)),
+			testutil.Field("estimated pages", func(r *req, v *int) { r.EstimatedPages = v }, (*req).validateEstimatedPages, testutil.UpdateCountCases(120, ErrInvalidEstimatedPages)),
+		)
 	})
 }
 
 func TestUpdateContentItemRequestValidate(t *testing.T) {
+	type req = UpdateContentItemRequest
+	valid := func() req { return req{ID: "b3f1c9e2-6a4d-4f2e-9c1a-2d5e7f8a9b0c"} }
+	empty := func() *string { return testutil.Ptr("") }
+
 	Convey("UpdateContentItemRequest.Validate", t, func() {
-		validID := "b3f1c9e2-6a4d-4f2e-9c1a-2d5e7f8a9b0c"
-
-		Convey("all nil fields except ID is valid", func() {
-			req := UpdateContentItemRequest{ID: validID}
-			So(req.Validate(), ShouldBeNil)
-		})
-
-		Convey("missing ID fails", func() {
-			req := UpdateContentItemRequest{ID: ""}
-			So(errors.Is(req.Validate(), ErrInvalidContentItemID), ShouldBeTrue)
-		})
-
-		Convey("malformed (non-UUID) ID fails", func() {
-			req := UpdateContentItemRequest{ID: "content-item-id"}
-			So(errors.Is(req.Validate(), ErrInvalidContentItemID), ShouldBeTrue)
-		})
-
-		Convey("invalid slug fails", func() {
-			empty := ""
-			req := UpdateContentItemRequest{ID: validID, Slug: &empty}
-			So(errors.Is(req.Validate(), ErrInvalidSlug), ShouldBeTrue)
-		})
-
-		Convey("invalid title fails", func() {
-			empty := "  "
-			req := UpdateContentItemRequest{ID: validID, Title: &empty}
-			So(errors.Is(req.Validate(), ErrInvalidTitle), ShouldBeTrue)
-		})
-
-		Convey("invalid description fails", func() {
-			empty := ""
-			req := UpdateContentItemRequest{ID: validID, Description: &empty}
-			So(errors.Is(req.Validate(), ErrInvalidDescription), ShouldBeTrue)
-		})
-
-		Convey("invalid seo title fails", func() {
-			empty := ""
-			req := UpdateContentItemRequest{ID: validID, SeoTitle: &empty}
-			So(errors.Is(req.Validate(), ErrInvalidSeoTitle), ShouldBeTrue)
-		})
-
-		Convey("invalid seo description fails", func() {
-			empty := ""
-			req := UpdateContentItemRequest{ID: validID, SeoDescription: &empty}
-			So(errors.Is(req.Validate(), ErrInvalidSeoDescription), ShouldBeTrue)
-		})
-
-		Convey("invalid estimated minutes fails", func() {
-			val := -5
-			req := UpdateContentItemRequest{ID: validID, EstimatedMinutes: &val}
-			So(errors.Is(req.Validate(), ErrInvalidEstimatedMinutes), ShouldBeTrue)
-		})
-
-		Convey("invalid estimated pages fails", func() {
-			val := -5
-			req := UpdateContentItemRequest{ID: validID, EstimatedPages: &val}
-			So(errors.Is(req.Validate(), ErrInvalidEstimatedPages), ShouldBeTrue)
-		})
-
-		Convey("invalid file URL fails", func() {
-			empty := ""
-			req := UpdateContentItemRequest{ID: validID, FileURL: &empty}
-			So(errors.Is(req.Validate(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("invalid video URL fails", func() {
-			empty := ""
-			req := UpdateContentItemRequest{ID: validID, VideoURL: &empty}
-			So(errors.Is(req.Validate(), ErrInvalidMedia), ShouldBeTrue)
-		})
-
-		Convey("invalid body fails", func() {
-			empty := ""
-			req := UpdateContentItemRequest{ID: validID, Body: &empty}
-			So(errors.Is(req.Validate(), ErrInvalidMedia), ShouldBeTrue)
-		})
+		testutil.RunMutations(valid, (*req).Validate,
+			testutil.Unchanged[req]("all nil fields except ID is valid"),
+			testutil.Mutation("missing ID fails", func(r *req) { r.ID = "" }, ErrInvalidContentItemID),
+			testutil.Mutation("malformed (non-UUID) ID fails", func(r *req) { r.ID = "content-item-id" }, ErrInvalidContentItemID),
+			testutil.Mutation("invalid slug fails", func(r *req) { r.Slug = empty() }, ErrInvalidSlug),
+			testutil.Mutation("invalid title fails", func(r *req) { r.Title = testutil.Ptr("  ") }, ErrInvalidTitle),
+			testutil.Mutation("invalid description fails", func(r *req) { r.Description = empty() }, ErrInvalidDescription),
+			testutil.Mutation("invalid seo title fails", func(r *req) { r.SeoTitle = empty() }, ErrInvalidSeoTitle),
+			testutil.Mutation("invalid seo description fails", func(r *req) { r.SeoDescription = empty() }, ErrInvalidSeoDescription),
+			testutil.Mutation("invalid estimated minutes fails", func(r *req) { r.EstimatedMinutes = testutil.Ptr(-5) }, ErrInvalidEstimatedMinutes),
+			testutil.Mutation("invalid estimated pages fails", func(r *req) { r.EstimatedPages = testutil.Ptr(-5) }, ErrInvalidEstimatedPages),
+			testutil.Mutation("invalid file URL fails", func(r *req) { r.FileURL = empty() }, ErrInvalidMedia),
+			testutil.Mutation("invalid video URL fails", func(r *req) { r.VideoURL = empty() }, ErrInvalidMedia),
+			testutil.Mutation("invalid body fails", func(r *req) { r.Body = empty() }, ErrInvalidMedia),
+		)
 	})
 }
 

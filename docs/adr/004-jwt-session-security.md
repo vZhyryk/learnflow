@@ -8,7 +8,7 @@ Stateless JWT access tokens cannot be revoked early — a token stays valid unti
 
 ## Decision
 
-**JTI blocklist (Redis):** on logout / password change / admin block, `blocklist:{jti}` is written to Redis with a TTL equal to the token's remaining lifetime (`SetNX`, `internal/auth/service/helpers.go`). The `AuthenticateUser` middleware checks `EXISTS blocklist:{jti}` on every request and fails closed if Redis is unavailable (see the rate-limiter ADR for the same principle).
+**JTI blocklist (Redis):** on logout, `blocklist:{jti}` is written to Redis with a TTL equal to the token's remaining lifetime (`SetNX`, `internal/auth/service/helpers.go`). Password change and email change revoke all of the user's access tokens issued so far (`RevokeUserTokens`), and an admin block or delete sets a user-level `user_blocked` marker; neither writes a per-token `blocklist:{jti}`. The `AuthenticateUser` middleware checks `EXISTS blocklist:{jti}` on every request and fails closed if Redis is unavailable (see the rate-limiter ADR for the same principle).
 
 **Zero-downtime secret rotation:** `ValidateToken` (`internal/shared/tokens/tokens.go`) first checks the signature against the current `JWT_SECRET`; if that yields `ErrSignatureInvalid`, it retries against `JWT_SECRET_PREV`. Rotating the secret means setting a new `JWT_SECRET`, moving the old one to `JWT_SECRET_PREV`, with no invalidation of live tokens.
 

@@ -20,6 +20,9 @@ func Do(ctx context.Context, attempts int, fn func() error) error {
 		if err == nil {
 			return nil
 		}
+		if i == attempts {
+			break
+		}
 
 		// Shift is capped at 5 (1<<5s = 32s, already above maxBackoff) so large `attempts`
 		// values can't overflow the shift before the maxBackoff clamp below applies.

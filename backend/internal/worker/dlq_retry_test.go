@@ -22,7 +22,7 @@ func newTestDLQRetryWorker(runner *testutil.MockQueryRunner, publisher *mockPubl
 func fakeFailedJobScan(job PollerEntry[DLQRetryWorker]) func(dest ...any) error {
 	return func(dest ...any) error {
 		*testutil.CastStr(dest[0], 0) = job.ID
-		*castEventType(dest[1], 1) = job.EventType
+		*testutil.CastEnum[events.EventType](dest[1], 1) = job.EventType
 		*testutil.CastStr(dest[2], 2) = job.QueueName
 		*testutil.CastStr(dest[3], 3) = job.PayloadJSON
 		*testutil.CastInt(dest[4], 4) = job.AttemptCount
@@ -118,7 +118,7 @@ func TestHandleFailedJobEntryUnknownEventType(t *testing.T) {
 
 			w.handleEntry(context.Background(), PollerEntry[DLQRetryWorker]{ID: "job-1", EventType: "bogus.type"})
 
-			So(gotQuery, ShouldEqual, markAsRetriedFailedSQL)
+			So(gotQuery, ShouldEqual, queryMarkFailedJobRetryFailed)
 			So(gotArgs[0], ShouldEqual, "job-1")
 			So(gotArgs[1], ShouldContainSubstring, "unknown event_type")
 		})
@@ -133,7 +133,7 @@ func TestHandleFailedJobEntryPublishFails(t *testing.T) {
 			runner := &testutil.MockQueryRunner{ExecFn: capturingExecFn(&gotQuery, &gotArgs)}
 			publisher := &mockPublisher{
 				publish: func(_ context.Context, _ events.EventType, _ any) error {
-					return testutil.ErrRedisUnavailable
+					return errQueueRejected
 				},
 			}
 			w := newTestDLQRetryWorker(runner, publisher)
@@ -141,7 +141,7 @@ func TestHandleFailedJobEntryPublishFails(t *testing.T) {
 			payload := `{"a":"b"}`
 			w.handleEntry(context.Background(), PollerEntry[DLQRetryWorker]{ID: "job-1", EventType: events.EventUserRegistered, PayloadJSON: payload})
 
-			So(gotQuery, ShouldEqual, markAsRetriedFailedSQL)
+			So(gotQuery, ShouldEqual, queryMarkFailedJobRetryFailed)
 			So(gotArgs[0], ShouldEqual, "job-1")
 			So(gotArgs[1], ShouldContainSubstring, "publish")
 		})
@@ -156,7 +156,7 @@ func TestHandleFailedJobEntryMarkFailedItselfFails(t *testing.T) {
 			}
 			publisher := &mockPublisher{
 				publish: func(_ context.Context, _ events.EventType, _ any) error {
-					return testutil.ErrRedisUnavailable
+					return errQueueRejected
 				},
 			}
 			w := newTestDLQRetryWorker(runner, publisher)
@@ -192,7 +192,7 @@ func TestHandleFailedJobEntrySuccess(t *testing.T) {
 
 			So(publishedType, ShouldEqual, events.EventUserRegistered)
 			So(publishedPayload, ShouldResemble, json.RawMessage(`{"a":"b"}`))
-			So(gotQuery, ShouldEqual, markAsRetriedSuccessSQL)
+			So(gotQuery, ShouldEqual, queryMarkFailedJobRetried)
 			So(gotArgs[0], ShouldResemble, []string{"job-1"})
 		})
 	})

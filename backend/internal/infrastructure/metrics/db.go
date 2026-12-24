@@ -5,13 +5,18 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// RegisterDBMetrics registers Prometheus gauges and counters for pgxpool connection stats.
-func RegisterDBMetrics(pool *pgxpool.Pool) {
-	prometheus.MustRegister(
+// RegisterDBMetrics registers Prometheus gauges and counters for pgxpool connection stats with reg.
+func RegisterDBMetrics(reg prometheus.Registerer, pool *pgxpool.Pool) {
+	reg.MustRegister(
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "db_total_connections",
 			Help: "Total number of connections in the pool.",
 		}, func() float64 { return float64(pool.Stat().TotalConns()) }),
+
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "db_max_connections",
+			Help: "Maximum size of the pool.",
+		}, func() float64 { return float64(pool.Stat().MaxConns()) }),
 
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "db_acquired_connections",
@@ -28,8 +33,8 @@ func RegisterDBMetrics(pool *pgxpool.Pool) {
 			Help: "Total number of successful acquires from the pool.",
 		}, func() float64 { return float64(pool.Stat().AcquireCount()) }),
 
-		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-			Name: "db_acquire_duration_seconds",
+		prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Name: "db_acquire_duration_seconds_total",
 			Help: "Total duration spent acquiring connections (seconds).",
 		}, func() float64 {
 			return pool.Stat().AcquireDuration().Seconds()

@@ -2,7 +2,6 @@ package courseservice
 
 import (
 	"context"
-	auditdomain "learnflow_backend/internal/audit/domain"
 	coursedomain "learnflow_backend/internal/courses/domain"
 	"learnflow_backend/internal/shared/pagination"
 	"learnflow_backend/internal/shared/testutil"
@@ -111,34 +110,11 @@ func (m *mockCourseRepoRepo) CheckIfCourseExistsByID(ctx context.Context, course
 }
 
 func newTestService(repo *mockCourseRepoRepo) *Service {
-	return newTestServiceWithActions(repo, noopAdminActions())
+	return newTestServiceWithActions(repo, testutil.NoopAdminActions())
 }
 
-func newTestServiceWithActions(repo *mockCourseRepoRepo, actions *mockAdminActionRepo) *Service {
+func newTestServiceWithActions(repo *mockCourseRepoRepo, actions *testutil.MockAdminActionRepo) *Service {
 	return New(repo, actions, &testutil.NoopTransactor{})
-}
-
-type mockAdminActionRepo struct {
-	createAdminAction func(ctx context.Context, action *auditdomain.AdminAction) error
-}
-
-func (m *mockAdminActionRepo) CreateAdminAction(ctx context.Context, action *auditdomain.AdminAction) error {
-	if m.createAdminAction == nil {
-		panic("mockAdminActionRepo.CreateAdminAction not set")
-	}
-
-	return m.createAdminAction(ctx, action)
-}
-
-func noopAdminActions() *mockAdminActionRepo {
-	return &mockAdminActionRepo{createAdminAction: func(_ context.Context, _ *auditdomain.AdminAction) error { return nil }}
-}
-
-func capturingAdminActions(got *[]*auditdomain.AdminAction, err error) *mockAdminActionRepo {
-	return &mockAdminActionRepo{createAdminAction: func(_ context.Context, action *auditdomain.AdminAction) error {
-		*got = append(*got, action)
-		return err
-	}}
 }
 
 // alwaysError is a getCourseByID/getCourseBySlug stub that always fails.

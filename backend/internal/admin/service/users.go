@@ -20,9 +20,9 @@ type userOperation struct {
 }
 
 // GetUsersData returns a page of users and the total user count.
-func (srv *Service) GetUsersData(ctx context.Context, params pagination.Params) (users []*admindomain.UserData, total int, err error) {
-	err = srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		users, total, err = srv.userRepo.GetUsersData(ctx, params)
+func (s *Service) GetUsersData(ctx context.Context, params pagination.Params) (users []*admindomain.UserData, total int, err error) {
+	err = s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		users, total, err = s.userRepo.GetUsersData(ctx, params)
 		if err != nil {
 			return fmt.Errorf("service.GetUsersData: %w", err)
 		}
@@ -34,12 +34,12 @@ func (srv *Service) GetUsersData(ctx context.Context, params pagination.Params) 
 }
 
 // GetUserDataByID returns a single user's admin view.
-func (srv *Service) GetUserDataByID(ctx context.Context, userID string) (*admindomain.UserData, error) {
+func (s *Service) GetUserDataByID(ctx context.Context, userID string) (*admindomain.UserData, error) {
 	if !validator.IsValidUUID(userID) {
 		return nil, admindomain.ErrInvalidID
 	}
 
-	user, err := srv.userRepo.GetUserDataByID(ctx, userID)
+	user, err := s.userRepo.GetUserDataByID(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("service.GetUserDataByID: %w", err)
 	}
@@ -97,8 +97,8 @@ func canGrantAccess(actor, target *admindomain.UserData) bool {
 }
 
 // ChangeUserField applies the named account operation and records it in admin_actions atomically.
-func (srv *Service) ChangeUserField(ctx context.Context, userID, adminID string, operationName admindomain.UserAdminOperation) error {
-	operation, ok := srv.operations[operationName]
+func (s *Service) ChangeUserField(ctx context.Context, userID, adminID string, operationName admindomain.UserAdminOperation) error {
+	operation, ok := s.operations[operationName]
 	if !ok {
 		return fmt.Errorf("service.ChangeUserField: invalid operation name: %s", operationName)
 	}
@@ -111,8 +111,8 @@ func (srv *Service) ChangeUserField(ctx context.Context, userID, adminID string,
 		return admindomain.ErrForbiddenUserAction
 	}
 
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		return srv.runUserOperation(ctx, operationName, operation, userID, adminID)
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		return s.runUserOperation(ctx, operationName, operation, userID, adminID)
 	})
 }
 
@@ -137,13 +137,13 @@ func assignsSubadmin(action auditdomain.AdminActionType) bool {
 }
 
 // runUserOperation authorizes, applies and audits one account operation; it must run inside a transaction.
-func (srv *Service) runUserOperation(ctx context.Context, operationName admindomain.UserAdminOperation, operation userOperation, userID, adminID string) error {
-	actor, err := srv.userRepo.GetUserDataByID(ctx, adminID)
+func (s *Service) runUserOperation(ctx context.Context, operationName admindomain.UserAdminOperation, operation userOperation, userID, adminID string) error {
+	actor, err := s.userRepo.GetUserDataByID(ctx, adminID)
 	if err != nil {
 		return fmt.Errorf("service.ChangeUserField: %s: load actor: %w", operationName, err)
 	}
 
-	target, err := srv.userRepo.GetUserDataByID(ctx, userID)
+	target, err := s.userRepo.GetUserDataByID(ctx, userID)
 	if err != nil {
 		return fmt.Errorf("service.ChangeUserField: %s: load target: %w", operationName, err)
 	}
@@ -156,7 +156,7 @@ func (srv *Service) runUserOperation(ctx context.Context, operationName admindom
 		return fmt.Errorf("service.ChangeUserField: %s: apply: %w", operationName, err)
 	}
 
-	err = srv.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
+	err = s.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
 		AdminUserID: adminID,
 		ActionType:  operation.action,
 		TargetType:  auditdomain.TargetUser,
@@ -166,11 +166,17 @@ func (srv *Service) runUserOperation(ctx context.Context, operationName admindom
 		return fmt.Errorf("service.ChangeUserField: %s: audit: %w", operationName, err)
 	}
 
-	if err = srv.sendEmail(ctx, operation.action, target); err != nil {
+	if err = s.sendEmail(ctx, operation.action, target); err != nil {
 		return fmt.Errorf("service.ChangeUserField: %s: send email: %w", operationName, err)
 	}
 
-	if err = srv.applyChangeEffects(ctx, operation.action, userID, adminID); err != nil {
+	if blocksUser(operation.action) {
+		if err = s.bookings.CancelBookingsOfUser(ctx, userID); err != nil {
+			return fmt.Errorf("service.ChangeUserField: %s: cancel bookings: %w", operationName, err)
+		}
+	}
+
+	if err = s.applyChangeEffects(ctx, operation.action, userID, adminID); err != nil {
 		return fmt.Errorf("service.ChangeUserField: %s: apply effects: %w", operationName, err)
 	}
 
@@ -179,21 +185,21 @@ func (srv *Service) runUserOperation(ctx context.Context, operationName admindom
 
 // applyChangeEffects runs last, after every in-transaction write: Redis is not rolled back with the DB, so nothing
 // that can still fail may run after it. If COMMIT then fails, the mismatch lasts at most tokens.BlockMarkTTL.
-func (srv *Service) applyChangeEffects(ctx context.Context, action auditdomain.AdminActionType, userID, adminID string) error {
+func (s *Service) applyChangeEffects(ctx context.Context, action auditdomain.AdminActionType, userID, adminID string) error {
 	if blocksUser(action) {
-		return srv.revokeSessionsAndMark(ctx, userID, adminID, "set user_blocked", srv.blocklist.BlockUser)
+		return s.revokeSessionsAndMark(ctx, userID, adminID, "set user_blocked", s.blocklist.BlockUser)
 	}
 
 	if unblocksUser(action) {
-		return blocklistError("clear user_blocked", srv.blocklist.UnBlockUser(ctx, userID))
+		return blocklistError("clear user_blocked", s.blocklist.UnBlockUser(ctx, userID))
 	}
 
 	if revokesSubadmin(action) {
-		return srv.revokeSessionsAndMark(ctx, userID, adminID, "set user_role_revoked", srv.blocklist.RevokeUserRole)
+		return s.revokeSessionsAndMark(ctx, userID, adminID, "set user_role_revoked", s.blocklist.RevokeUserRole)
 	}
 
 	if assignsSubadmin(action) {
-		return blocklistError("clear user_role_revoked", srv.blocklist.ClearUserRoleRevoked(ctx, userID))
+		return blocklistError("clear user_role_revoked", s.blocklist.ClearUserRoleRevoked(ctx, userID))
 	}
 
 	return nil
@@ -202,8 +208,8 @@ func (srv *Service) applyChangeEffects(ctx context.Context, action auditdomain.A
 // revokeSessionsAndMark revokes the user's sessions and then sets a Redis mark (named by step) for one access-token
 // lifetime: user_blocked invalidates every already-issued token, role_revoked makes RequireRole reject tokens issued
 // with the old role. The DB status/role keeps the change afterwards.
-func (srv *Service) revokeSessionsAndMark(ctx context.Context, userID, adminID, step string, mark func(ctx context.Context, userID string, ttl time.Duration) error) error {
-	if err := srv.sessionRepo.RevokeAllUserSessionsAdmin(ctx, userID, adminID); err != nil {
+func (s *Service) revokeSessionsAndMark(ctx context.Context, userID, adminID, step string, mark func(ctx context.Context, userID string, ttl time.Duration) error) error {
+	if err := s.sessionRepo.RevokeAllUserSessionsAdmin(ctx, userID, adminID); err != nil {
 		return fmt.Errorf("revoke sessions: %w", err)
 	}
 
@@ -221,7 +227,7 @@ func blocklistError(step string, err error) error {
 
 // sendEmail emits the notification event for the action; a target without an email is skipped so a notification
 // problem never blocks the admin action itself.
-func (srv *Service) sendEmail(ctx context.Context, action auditdomain.AdminActionType, target *admindomain.UserData) error {
+func (s *Service) sendEmail(ctx context.Context, action auditdomain.AdminActionType, target *admindomain.UserData) error {
 	if target == nil || target.Email == nil || *target.Email == "" {
 		return nil
 	}
@@ -245,7 +251,7 @@ func (srv *Service) sendEmail(ctx context.Context, action auditdomain.AdminActio
 		return fmt.Errorf("service.sendEmail: %w", err)
 	}
 
-	return srv.outbox.Emit(ctx, events.AggregationTypeUser, target.UserID, eventType, events.UserNotificationPayload{
+	return s.outbox.Emit(ctx, events.AggregationTypeUser, target.UserID, eventType, events.UserNotificationPayload{
 		UserID:   target.UserID,
 		Email:    *target.Email,
 		UserName: target.DisplayName(),
@@ -263,38 +269,51 @@ type grantSpec struct {
 }
 
 // GrantUserCourseAccess gives a user free access to a course, audits it and queues the notification email.
-func (srv *Service) GrantUserCourseAccess(ctx context.Context, userID, courseID, adminID string, action auditdomain.AdminActionType) error {
-	return srv.grantAccess(ctx, userID, adminID, action, grantSpec{
+func (s *Service) GrantUserCourseAccess(ctx context.Context, userID, courseID, adminID string, action auditdomain.AdminActionType) error {
+	return s.grantAccess(ctx, userID, adminID, action, grantSpec{
 		method:     "GrantUserCourseAccess",
 		itemType:   admindomain.CourseItemType,
 		itemID:     courseID,
 		detailsKey: "course_id",
-		lookup:     srv.courseRepo.GetCourseTitleByID,
-		grant:      srv.userRepo.GrantUserCourseAccess,
+		lookup:     s.courseRepo.GetCourseTitleByID,
+		grant:      s.grantCourse,
 	})
 }
 
+// grantCourse writes the course access and then records the course completion it may already amount to.
+func (s *Service) grantCourse(ctx context.Context, userID, courseID string) error {
+	if err := s.userRepo.GrantUserCourseAccess(ctx, userID, courseID); err != nil {
+		return err
+	}
+
+	if err := s.progress.SyncCourseCompletion(ctx, userID, courseID); err != nil {
+		return fmt.Errorf("sync course completion: %w", err)
+	}
+
+	return nil
+}
+
 // GrantUserContentAccess gives a user free access to a content item, audits it and queues the notification email.
-func (srv *Service) GrantUserContentAccess(ctx context.Context, userID, contentItemID, adminID string, action auditdomain.AdminActionType) error {
-	return srv.grantAccess(ctx, userID, adminID, action, grantSpec{
+func (s *Service) GrantUserContentAccess(ctx context.Context, userID, contentItemID, adminID string, action auditdomain.AdminActionType) error {
+	return s.grantAccess(ctx, userID, adminID, action, grantSpec{
 		method:     "GrantUserContentAccess",
 		itemType:   admindomain.ContentItemType,
 		itemID:     contentItemID,
 		detailsKey: "content_item_id",
-		lookup:     srv.contentItemRepo.GetContentItemTitleByID,
-		grant:      srv.userRepo.GrantUserContentAccess,
+		lookup:     s.contentItemRepo.GetContentItemTitleByID,
+		grant:      s.userRepo.GrantUserContentAccess,
 	})
 }
 
 // authorizeGrant loads the acting admin and the target user, checks that the actor may grant access to the target
 // and that the target is a live account with an email, and returns the target.
-func (srv *Service) authorizeGrant(ctx context.Context, userID, adminID, method string) (*admindomain.UserData, error) {
-	actor, err := srv.userRepo.GetUserDataByID(ctx, adminID)
+func (s *Service) authorizeGrant(ctx context.Context, userID, adminID, method string) (*admindomain.UserData, error) {
+	actor, err := s.userRepo.GetUserDataByID(ctx, adminID)
 	if err != nil {
 		return nil, fmt.Errorf("service.%s: load actor: %w", method, err)
 	}
 
-	user, err := srv.userRepo.GetUserDataByID(ctx, userID)
+	user, err := s.userRepo.GetUserDataByID(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("service.%s: get user: %w", method, err)
 	}
@@ -310,12 +329,12 @@ func (srv *Service) authorizeGrant(ctx context.Context, userID, adminID, method 
 	return user, nil
 }
 
-func (srv *Service) grantAccess(ctx context.Context, userID, adminID string, action auditdomain.AdminActionType, spec grantSpec) error {
+func (s *Service) grantAccess(ctx context.Context, userID, adminID string, action auditdomain.AdminActionType, spec grantSpec) error {
 	if !validator.IsValidUUID(userID) {
 		return admindomain.ErrInvalidID
 	}
 
-	return srv.transactor.InTransaction(ctx, func(ctx context.Context) error {
+	return s.transactor.InTransaction(ctx, func(ctx context.Context) error {
 		title, err := spec.lookup(ctx, spec.itemID)
 		if errors.Is(err, apperrors.ErrNotFound) {
 			return admindomain.ErrItemNotFound
@@ -324,7 +343,7 @@ func (srv *Service) grantAccess(ctx context.Context, userID, adminID string, act
 			return fmt.Errorf("service.%s: lookup item: %w", spec.method, err)
 		}
 
-		user, err := srv.authorizeGrant(ctx, userID, adminID, spec.method)
+		user, err := s.authorizeGrant(ctx, userID, adminID, spec.method)
 		if err != nil {
 			return err
 		}
@@ -333,7 +352,7 @@ func (srv *Service) grantAccess(ctx context.Context, userID, adminID string, act
 			return fmt.Errorf("service.%s: %w", spec.method, err)
 		}
 
-		err = srv.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
+		err = s.actionRepo.CreateAdminAction(ctx, &auditdomain.AdminAction{
 			AdminUserID: adminID,
 			ActionType:  action,
 			TargetType:  auditdomain.TargetUser,
@@ -344,7 +363,7 @@ func (srv *Service) grantAccess(ctx context.Context, userID, adminID string, act
 			return fmt.Errorf("service.%s: %s: audit: %w", spec.method, action, err)
 		}
 
-		return srv.outbox.Emit(ctx, events.AggregationTypeUser, userID, events.EventGrantAccess, events.GrantAccessPayload{
+		return s.outbox.Emit(ctx, events.AggregationTypeUser, userID, events.EventGrantAccess, events.GrantAccessPayload{
 			UserID:   userID,
 			ItemName: title,
 			ItemID:   spec.itemID,

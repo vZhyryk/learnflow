@@ -29,6 +29,12 @@ func (s *Service) InitiatePasswordReset(ctx context.Context, req authdomain.Requ
 			return fmt.Errorf("init_password_reset: get user profile: %w", err)
 		}
 
+		// A missing profile must not stop the reset; the email payload requires a name.
+		firstName := "User"
+		if userProfile != nil {
+			firstName = userProfile.FirstName
+		}
+
 		return s.emitTokenEvent(ctx, user.ID, passwordResetTokenTTL, events.AggregationTypePassword, events.EventPasswordReset,
 			func(ctx context.Context, rawToken, hashToken string, expiresAt time.Time) (any, error) {
 				token := &authdomain.PasswordResetToken{
@@ -44,7 +50,7 @@ func (s *Service) InitiatePasswordReset(ctx context.Context, req authdomain.Requ
 					return nil, fmt.Errorf("init_password_reset: create token: %w", err)
 				}
 
-				return newTokenPayload(user.ID, user.Email, rawToken, expiresAt, userProfile), nil
+				return newTokenPayload(user.ID, user.Email, firstName, rawToken, expiresAt), nil
 			},
 		)
 	})
@@ -74,14 +80,8 @@ func (s *Service) ResetPassword(ctx context.Context, req authdomain.ResetPasswor
 			return fmt.Errorf("reset_password: hash password: %w", err)
 		}
 
-		err = s.userRepo.UpdatePasswordHash(ctx, user.ID, string(passwordHash))
-		if err != nil {
-			return fmt.Errorf("reset_password: update hash: %w", err)
-		}
-
-		err = s.tokenRepo.MarkPasswordResetTokenUsed(ctx, tokenHash)
-		if err != nil {
-			return fmt.Errorf("reset_password: mark token used: %w", err)
+		if err := s.applyNewPassword(ctx, user.ID, string(passwordHash), tokenHash); err != nil {
+			return err
 		}
 
 		revokeErr := s.sessionRepo.RevokeAllUserSessions(ctx, user.ID, nil, authdomain.RevokeReasonPasswordReset)
@@ -91,4 +91,21 @@ func (s *Service) ResetPassword(ctx context.Context, req authdomain.ResetPasswor
 
 		return s.revokeAllUserTokens(ctx, "reset_password", user.ID)
 	})
+}
+
+// applyNewPassword stores the hash, consumes the token and lifts any login lock: the owner proved control of the mailbox.
+func (s *Service) applyNewPassword(ctx context.Context, userID, passwordHash, tokenHash string) error {
+	if err := s.userRepo.UpdatePasswordHash(ctx, userID, passwordHash); err != nil {
+		return fmt.Errorf("reset_password: update hash: %w", err)
+	}
+
+	if err := s.tokenRepo.MarkPasswordResetTokenUsed(ctx, tokenHash); err != nil {
+		return fmt.Errorf("reset_password: mark token used: %w", err)
+	}
+
+	if err := s.userRepo.ResetFailedLogin(ctx, userID); err != nil {
+		return fmt.Errorf("reset_password: reset failed logins: %w", err)
+	}
+
+	return nil
 }

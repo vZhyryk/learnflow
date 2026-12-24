@@ -28,6 +28,16 @@ func TestGetContentItemBySlug(t *testing.T) {
 			So(w.Code, ShouldEqual, http.StatusOK)
 		})
 
+		Convey("The media links are not given out", func() {
+			svc.getContentItemBySlug = func(context.Context, string) (*contentdomain.ContentItem, error) {
+				return &contentdomain.ContentItem{Slug: "s", VideoURL: testutil.Ptr("https://cdn/v.mp4"), FileURL: testutil.Ptr("https://cdn/f.pdf")}, nil
+			}
+
+			w := testutil.ServeHTTP(mux, newReq("", nil))
+
+			So(w.Body.String(), ShouldNotContainSubstring, "https://cdn/")
+		})
+
 		Convey("Unexpected service error → 500", func() {
 			svcErr = testutil.ErrDBUnexpected
 			w := testutil.ServeHTTP(mux, withUser(newReq("", nil)))

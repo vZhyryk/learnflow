@@ -35,12 +35,8 @@ func newScratchTable(t *testing.T, pool *pgxpool.Pool) string {
 	return name
 }
 
-// newDeferredUniqueScratchTable creates a throwaway table whose UNIQUE
-// constraint is DEFERRABLE INITIALLY DEFERRED — a duplicate insert succeeds
-// immediately and only fails when the constraint is checked at COMMIT time.
-// This is the only way to force tx.Commit itself to fail (as opposed to
-// BeginTx or an Exec inside fn), since Postgres validates immediate
-// constraints eagerly on Exec, not at commit.
+// newDeferredUniqueScratchTable creates a scratch table with a DEFERRABLE INITIALLY DEFERRED UNIQUE constraint, so a
+// duplicate insert fails only at COMMIT: the one way to make tx.Commit itself fail (immediate constraints fail on Exec).
 func newDeferredUniqueScratchTable(t *testing.T, pool *pgxpool.Pool) string {
 	t.Helper()
 
@@ -60,9 +56,8 @@ func newDeferredUniqueScratchTable(t *testing.T, pool *pgxpool.Pool) string {
 	return name
 }
 
-// assertCommitFailureWrapped verifies that a constraint violation surfacing
-// only at COMMIT time (not at BeginTx, not at any Exec inside fn) is wrapped
-// with "transactor.Commit", and that the rows fn wrote do not survive.
+// assertCommitFailureWrapped verifies that a constraint violation surfacing only at COMMIT is wrapped with
+// "transactor.Commit" and that the rows fn wrote do not survive.
 func assertCommitFailureWrapped(t *testing.T, pool *pgxpool.Pool, transactor *db.PgxTransactor) {
 	t.Helper()
 	table := newDeferredUniqueScratchTable(t, pool)
