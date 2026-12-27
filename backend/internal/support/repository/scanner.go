@@ -23,7 +23,7 @@ func scanChatSummary(row repository.RowScanner) (*supportdomain.ChatSummary, err
 
 func scanMessage(row repository.RowScanner) (*supportdomain.Message, error) {
 	m := &supportdomain.Message{}
-	err := row.Scan(&m.ID, &m.ChatID, &m.SenderID, &m.FromStaff, &m.Body, &m.ReadAt, &m.CreatedAt, &m.ReplyToMessageID, &m.ReplyToBody)
+	err := row.Scan(&m.ID, &m.ChatID, &m.SenderID, &m.FromStaff, &m.Body, &m.ReadAt, &m.CreatedAt, &m.ReplyToMessageID, &m.ReplyToBody, &m.ReplyToFromStaff)
 	if err != nil {
 		return nil, err
 	}

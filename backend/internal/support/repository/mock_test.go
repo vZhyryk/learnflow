@@ -73,6 +73,7 @@ func fakeMessageScan(m *supportdomain.Message) func(dest ...any) error {
 		*testutil.CastTime(dest[6], 6) = m.CreatedAt
 		*testutil.CastPtrStr(dest[7], 7) = m.ReplyToMessageID
 		*testutil.CastPtrStr(dest[8], 8) = m.ReplyToBody
+		*testutil.CastPtrBool(dest[9], 9) = m.ReplyToFromStaff
 		return nil
 	}
 }

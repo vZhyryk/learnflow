@@ -46,6 +46,18 @@ func (rep *Repository) GetOpenChat(ctx context.Context, userID string) (*support
 	return rep.queryChat(ctx, "GetOpenChat", getOpenChatSQL, userID)
 }
 
+// GetChatSummary returns a chat as the staff list shows it.
+func (rep *Repository) GetChatSummary(ctx context.Context, chatID string) (*supportdomain.ChatSummary, error) {
+	summary, err := scanChatSummary(rep.QueryRunner(ctx).QueryRow(ctx, getChatSummarySQL, chatID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, supportdomain.ErrChatNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("repository.GetChatSummary: %w", err)
+	}
+	return summary, nil
+}
+
 // ListUserChats returns a page of the user's chats, newest first, and their total.
 func (rep *Repository) ListUserChats(ctx context.Context, userID string, params pagination.Params) ([]*supportdomain.ChatSummary, int, error) {
 	return repository.GetCountAndParseListWithArgs(ctx, &rep.BaseRepository, listUserChatsSQL, countUserChatsSQL,

@@ -6,6 +6,7 @@ Hello {{.name}},
 Support has answered in your chat and you have not read it yet.
 
 Unread messages: {{.count}}
+Open the chat: {{.chatUrl}}
 
 — The LearnFlow Team
 {{end}}
@@ -88,7 +89,8 @@ Unread messages: {{.count}}
                 <tr>
                   <td style="padding:8px 48px 32px;">
                     <p style="margin:0;font-size:13px;color:#6b7280;line-height:1.6;">
-                      Open the support chat on LearnFlow to read it. You can turn these emails off in your notification preferences.
+                      You can turn these emails off in your notification preferences.
+                      <a href="{{.chatUrl}}" style="color:#2563eb;text-decoration:underline;">Open the chat</a><br>
                     </p>
                   </td>
                 </tr>

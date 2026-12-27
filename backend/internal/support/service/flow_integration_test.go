@@ -214,3 +214,73 @@ func TestStaffNotifications_Integration(t *testing.T) {
 		})
 	})
 }
+
+func TestResendAndReply_Integration(t *testing.T) {
+	ctx := context.Background()
+	s, pool, newUser := newIntegrationService(t)
+
+	Convey("Given a message sent with a client id", t, func() {
+		userID := newUser()
+		msg := supportdomain.NewMessage{Body: "help", ClientID: "44444444-4444-4444-8444-444444444444"}
+		first, err := s.SendUserMessage(ctx, userID, msg)
+		So(err, ShouldBeNil)
+
+		Convey("Sending it again, even in parallel, stores one message", func() {
+			var wg sync.WaitGroup
+			ids := make([]string, 5)
+			for i := range ids {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					if sent, err := s.SendUserMessage(ctx, userID, msg); err == nil {
+						ids[i] = sent.ID
+					}
+				}()
+			}
+			wg.Wait()
+
+			for _, id := range ids {
+				So(id, ShouldEqual, first.ID)
+			}
+			So(testutil.CountRows(t, pool, `SELECT COUNT(*) FROM support_messages WHERE chat_id = $1`, first.ChatID), ShouldEqual, 1)
+		})
+	})
+}
+
+func TestReplyNotification_Integration(t *testing.T) {
+	ctx := context.Background()
+	s, pool, newUser := newIntegrationService(t)
+
+	Convey("Given two staff replies to a question", t, func() {
+		userID, adminID := newUser(), newUser()
+		user := supportdomain.Actor{ID: userID}
+		question, err := s.SendUserMessage(ctx, userID, supportdomain.NewMessage{Body: "help"})
+		So(err, ShouldBeNil)
+		reply, err := s.SendStaffMessage(ctx, question.ChatID, adminID, supportdomain.NewMessage{Body: "reload", ReplyToMessageID: question.ID})
+		So(err, ShouldBeNil)
+		last, err := s.SendStaffMessage(ctx, question.ChatID, adminID, supportdomain.NewMessage{Body: "and?"})
+		So(err, ShouldBeNil)
+		unread := func() int {
+			return testutil.CountRows(t, pool, `SELECT COUNT(*) FROM notifications WHERE user_id = $1 AND kind = 'support_reply' AND read_at IS NULL`, userID)
+		}
+
+		Convey("The user has one notification until they read the chat", func() {
+			So(unread(), ShouldEqual, 1)
+
+			_, err := s.MarkRead(ctx, question.ChatID, last.ID, user)
+			So(err, ShouldBeNil)
+			So(unread(), ShouldEqual, 0)
+		})
+
+		Convey("The quote names its side and the chat can be loaded alone", func() {
+			So(*reply.ReplyToFromStaff, ShouldBeFalse)
+
+			chat, err := s.GetChat(ctx, question.ChatID)
+			So(err, ShouldBeNil)
+			So(chat.UserID, ShouldEqual, userID)
+
+			_, _, err = s.GetMessagesAfter(ctx, question.ChatID, "55555555-5555-4555-8555-555555555555", user)
+			So(errors.Is(err, supportdomain.ErrInvalidMessageID), ShouldBeTrue)
+		})
+	})
+}

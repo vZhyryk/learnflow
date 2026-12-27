@@ -277,13 +277,7 @@ func (route *RouteHandler) authenticateSocket(verify ws.VerifyFunc, next http.Ha
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, route.socketOptions())
 		if err != nil {
-			route.App.Logger.Error(fmt.Errorf("auth_socket_accept_failed: %w", err), map[string]any{
-				"method":     r.Method,
-				"path":       r.URL.Path,
-				"ip":         appcontext.IPAddressFromContext(r.Context()),
-				"request_id": appcontext.RequestIDFromContext(r.Context()),
-				"err":        err,
-			})
+			// Accept has answered with a 4xx; a bad handshake is the client's mistake and is not logged.
 			return
 		}
 		defer ws.CloseNow(conn, route.App.Logger, r)

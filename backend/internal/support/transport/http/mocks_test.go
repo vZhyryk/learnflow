@@ -27,6 +27,11 @@ func (m *mockService) GetOpenChat(_ context.Context, userID string) (*supportdom
 	return nil, m.err
 }
 
+func (m *mockService) GetChat(_ context.Context, chatID string) (*supportdomain.ChatSummary, error) {
+	m.call, m.chatID = "chat", chatID
+	return &supportdomain.ChatSummary{}, m.err
+}
+
 func (m *mockService) GetUserChats(_ context.Context, userID string, _ pagination.Params) ([]*supportdomain.ChatSummary, int, error) {
 	m.call, m.actor.ID = "userChats", userID
 	return []*supportdomain.ChatSummary{{}}, 1, m.err

@@ -82,11 +82,7 @@ func (r *Relay) Run(ctx context.Context) {
 
 // heartbeat keeps something on the bus, so that a silent subscription can be told from a quiet chat.
 func (r *Relay) heartbeat(ctx context.Context, interval time.Duration) {
-	defer func() {
-		if rec := recover(); rec != nil {
-			r.lg.Error(fmt.Errorf("ws.heartbeat: panic: %v", rec), nil)
-		}
-	}()
+	defer r.recoverPanic("ws.heartbeat")
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -110,11 +106,15 @@ func (r *Relay) Ready() <-chan struct{} { return r.ready }
 // subscribed runs at start and again after every lost Redis connection (go-redis resubscribes by itself). Events
 // published in between are lost, so all clients are disconnected to reload them; at start there are none.
 func (r *Relay) subscribed() {
+	defer r.recoverPanic("ws.subscribed")
+
 	r.hub.DisconnectAll()
 	r.once.Do(func() { close(r.ready) })
 }
 
 func (r *Relay) deliver(payload []byte) {
+	defer r.recoverPanic("ws.deliver")
+
 	var e envelope
 	if err := json.Unmarshal(payload, &e); err != nil {
 		r.lg.Error(fmt.Errorf("ws.deliver: %w", err), nil)
@@ -125,4 +125,11 @@ func (r *Relay) deliver(payload []byte) {
 		return
 	}
 	r.hub.Broadcast(e.UserID, ServerMessage{Type: e.Type, Data: e.Data}, e.Except)
+}
+
+// recoverPanic keeps the process and the subscription alive; a panic in a bare goroutine would stop the server.
+func (r *Relay) recoverPanic(op string) {
+	if rec := recover(); rec != nil {
+		r.lg.Error(fmt.Errorf("%s: panic: %v", op, rec), nil)
+	}
 }

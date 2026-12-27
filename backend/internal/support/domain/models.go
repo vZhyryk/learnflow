@@ -55,6 +55,7 @@ type Message struct {
 	CreatedAt        time.Time  `json:"created_at"`
 	ReplyToMessageID *string    `json:"reply_to_message_id,omitempty"`
 	ReplyToBody      *string    `json:"reply_to_body,omitempty"`
+	ReplyToFromStaff *bool      `json:"reply_to_from_staff,omitempty"`
 }
 
 // Actor is the authenticated caller; Staff is true for admin and subadmin acting as support.
@@ -72,6 +73,8 @@ func (c *Chat) VisibleTo(actor Actor) bool {
 type NewMessage struct {
 	Body             string `json:"body"`
 	ReplyToMessageID string `json:"reply_to_message_id"`
+	// ClientID is the client's own UUID of this message; sending it again stores nothing new.
+	ClientID string `json:"client_id"`
 }
 
 // Validate trims the body and checks its length and the quoted message id.
@@ -85,6 +88,9 @@ func (m *NewMessage) Validate() error {
 	}
 	if m.ReplyToMessageID != "" && !validator.IsValidUUID(m.ReplyToMessageID) {
 		return ErrInvalidReply
+	}
+	if m.ClientID != "" && !validator.IsValidUUID(m.ClientID) {
+		return ErrInvalidClientID
 	}
 	return nil
 }

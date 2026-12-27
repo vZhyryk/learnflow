@@ -22,6 +22,12 @@ type mockRepo struct {
 	marked int64
 	// following is how many messages ListMessagesAfter has; it returns no more than the limit.
 	following int
+	// stored is what GetMessageByClientID finds from the lookup number foundFrom on.
+	stored    *supportdomain.Message
+	foundFrom int
+	lookups   int
+	// missing makes MessageInChat report that the message is not in the chat.
+	missing bool
 }
 
 func (m *mockRepo) do(name string) error {
@@ -70,7 +76,26 @@ func (m *mockRepo) ListMessages(context.Context, string, pagination.Params) ([]*
 func (m *mockRepo) ListMessagesAfter(_ context.Context, _, _ string, limit int) ([]*supportdomain.Message, error) {
 	return make([]*supportdomain.Message, min(m.following, limit)), m.do("after")
 }
-func (m *mockRepo) ReadStaffNotifications(context.Context, string) error { return m.do("readNotes") }
+func (m *mockRepo) MarkNotificationsRead(context.Context, string, bool) error {
+	return m.do("readNotes")
+}
+func (m *mockRepo) NotifyUser(context.Context, string, string) error { return m.do("notifyUser") }
+func (m *mockRepo) MessageInChat(context.Context, string, string) (bool, error) {
+	return !m.missing, m.do("inChat")
+}
+func (m *mockRepo) GetChatSummary(context.Context, string) (*supportdomain.ChatSummary, error) {
+	return &supportdomain.ChatSummary{Chat: *m.chat}, m.do("summary")
+}
+func (m *mockRepo) GetMessageByClientID(context.Context, string, string) (*supportdomain.Message, bool, error) {
+	m.lookups++
+	if err := m.do("byClientID"); err != nil {
+		return nil, false, err
+	}
+	if m.stored == nil || m.lookups < m.foundFrom {
+		return nil, false, nil
+	}
+	return m.stored, true, nil
+}
 func (m *mockRepo) MarkRead(context.Context, string, string, bool) (int64, error) {
 	return m.marked, m.do("read")
 }

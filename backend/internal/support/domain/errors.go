@@ -13,4 +13,7 @@ var (
 	ErrMessageTooLong   = errors.New("message is too long")
 	ErrInvalidReply     = errors.New("quoted message is not part of this chat")
 	ErrInvalidMessageID = errors.New("invalid message id")
+	ErrInvalidClientID  = errors.New("invalid client_id")
+	// ErrDuplicateMessage reports that the sender has already stored a message with this client_id.
+	ErrDuplicateMessage = errors.New("message already stored")
 )

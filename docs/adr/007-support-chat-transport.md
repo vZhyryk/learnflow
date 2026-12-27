@@ -10,7 +10,7 @@ Users and admins exchange support messages in real time. A browser `WebSocket` c
 
 **Chat model.** Each request is its own `support_chats` row; a user has at most one open chat. The UI shows one window with closed requests collapsed. A message sent with no open chat creates a new one. The user can reopen a closed chat within 30 days (`SUPPORT_REOPEN_WINDOW`), an admin or subadmin at any time; both only when the user has no other open chat.
 
-**Replies.** A message may quote another message of the same chat (`reply_to_message_id`, enforced by a composite foreign key).
+**Replies.** A message may quote another message of the same chat (`reply_to_message_id`, enforced by a composite foreign key); the response carries the quoted `reply_to_body` and `reply_to_from_staff`.
 
 **Authentication.** The same JWT as the REST API, checked by a WebSocket middleware, never passed in the query string:
 
@@ -30,10 +30,12 @@ Users and admins exchange support messages in real time. A browser `WebSocket` c
 | Client `type` | `data` | Reply |
 | --- | --- | --- |
 | `auth` | — | none; must be first, later ones only replace the token |
-| `message` | `body`, `reply_to_message_id`, `chat_id` (staff only; a user's message goes to their open chat) | `message` with the stored message |
+| `message` | `body`, `reply_to_message_id`, `client_id`, `chat_id` (staff only; a user's message goes to their open chat) | `message` with the stored message |
 | `read` | `chat_id`, `up_to` (both sides; a chat that is not the user's looks missing) | `read` with `chat_id`, `up_to`, `count`, `by_staff` |
 
 The server also sends events without `request_id`: `message` (the stored message), `read` (`chat_id`, `up_to`, `count`, `by_staff`, only when something changed) and `status` (`chat_id`, `status`, after a close or reopen). They go to the chat owner's user sockets and to every staff socket, except the connection that sent the command: it gets the reply instead. The client drops duplicates by `id`.
+
+**Resending.** `client_id` is an optional UUID the client makes for a message and repeats when it sends it again: the server answers with the stored message and writes nothing. It is unique per sender; staff cannot reuse it in another chat.
 
 A failed command answers `{"type":"error","error":"..."}` and keeps the connection; unexpected errors show as `internal error`. The first message must be `auth`: any other one closes the connection with `auth expected`, as its command would not run.
 
@@ -80,11 +82,11 @@ Reconnect with a growing delay (1 s up to 30 s, with jitter); refresh the access
 
 **Unread email.** A worker job runs every 5 minutes. A chat is due when a message has been unread for over 3 h; one statement per side then marks all its unread messages, newer ones included (`email_queued_at`), and writes the outbox events, one per active recipient. Staff are emailed only about open chats of users who can read a reply (not blocked or deleted); the user also about a reply in a closed one. Reading the chat re-arms it.
 
-**Missed messages.** After reconnecting, the client fetches everything after the last message it has (`?after=<message_id>`) from the database over REST and drops duplicates by `id`. One call returns at most 100 messages, so the client repeats it while the response has `has_more`.
+**Missed messages.** After reconnecting, the client fetches everything after the last message it has (`?after=<message_id>`) from the database over REST and drops duplicates by `id`. One call returns at most 100 messages, so the client repeats it while the response has `has_more`. An `after` that is not a message of the chat answers 400.
 
 **Read state.** While the chat window is visible the client sends `{"type":"read","data":{"chat_id":"<chat_id>","up_to":"<message_id>"}}` with its token over the WebSocket. The server sets `support_messages.read_at` on the other side's messages up to that one and tells the other side. `read_at` is shared by all admins: a message read by one is read for all.
 
-**Staff queue and notifications.** `?status=open` on the admin chat list leaves out chats of blocked or deleted users; the unfiltered list keeps them. An admin has at most one unread in-app notification per chat; it is marked read once the staff have read all of the user's messages.
+**Staff queue and notifications.** `?status=open` on the admin chat list leaves out chats of blocked or deleted users; the unfiltered list keeps them. Admins and the user each have at most one unread in-app notification per chat (`support_message_admin`, `support_reply`); it is marked read once that side has read all of the other's messages. `GET /api/v1/admin/support/chats/{id}` returns one chat, and the unread emails link to `/support/chats/{id}` or `/admin/support/chats/{id}` under `BASE_URL`.
 
 ## Consequences
 

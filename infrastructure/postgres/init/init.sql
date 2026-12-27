@@ -861,6 +861,7 @@ CREATE TABLE support_messages (
     created_at  timestamptz NOT NULL DEFAULT now(),
     reply_to_message_id uuid,
     email_queued_at     timestamptz,
+    client_message_id   uuid,
     CONSTRAINT support_messages_chat_id_id_unique UNIQUE (chat_id, id),
     CONSTRAINT support_messages_reply_to_fkey FOREIGN KEY (chat_id, reply_to_message_id)
         REFERENCES support_messages (chat_id, id) ON DELETE RESTRICT
@@ -868,6 +869,9 @@ CREATE TABLE support_messages (
 
 CREATE INDEX idx_support_messages_chat_id_created_at ON support_messages(chat_id, created_at ASC);
 CREATE INDEX idx_support_messages_chat_id_unread      ON support_messages(chat_id) WHERE read_at IS NULL;
+
+CREATE UNIQUE INDEX idx_support_messages_sender_id_client_message_id_unique
+    ON support_messages(sender_id, client_message_id) WHERE client_message_id IS NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- 24. P&L VIEWS

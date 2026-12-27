@@ -5,14 +5,19 @@ import (
 	"errors"
 	"fmt"
 
+	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/shared/pagination"
 	"learnflow_backend/internal/shared/repository"
 	supportdomain "learnflow_backend/internal/support/domain"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const replyConstraint = "support_messages_reply_to_fkey"
+const (
+	replyConstraint    = "support_messages_reply_to_fkey"
+	clientIDConstraint = "idx_support_messages_sender_id_client_message_id_unique"
+)
 
 // CreateMessage stores a message; a quoted message from another chat is rejected by the composite foreign key.
 func (rep *Repository) CreateMessage(ctx context.Context, chatID, senderID string, msg supportdomain.NewMessage) (*supportdomain.Message, error) {
@@ -21,7 +26,15 @@ func (rep *Repository) CreateMessage(ctx context.Context, chatID, senderID strin
 		replyTo = &msg.ReplyToMessageID
 	}
 
-	created, err := scanMessage(rep.QueryRunner(ctx).QueryRow(ctx, createMessageSQL, chatID, senderID, msg.Body, replyTo))
+	var clientID *string
+	if msg.ClientID != "" {
+		clientID = &msg.ClientID
+	}
+
+	created, err := scanMessage(rep.QueryRunner(ctx).QueryRow(ctx, createMessageSQL, chatID, senderID, msg.Body, replyTo, clientID))
+	if db.IsUniqueViolation(err, clientIDConstraint) {
+		return nil, supportdomain.ErrDuplicateMessage
+	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" && pgErr.ConstraintName == replyConstraint {
 		return nil, supportdomain.ErrInvalidReply
@@ -30,6 +43,27 @@ func (rep *Repository) CreateMessage(ctx context.Context, chatID, senderID strin
 		return nil, fmt.Errorf("repository.CreateMessage: %w", err)
 	}
 	return created, nil
+}
+
+// GetMessageByClientID finds what the sender has already stored under clientID.
+func (rep *Repository) GetMessageByClientID(ctx context.Context, senderID, clientID string) (*supportdomain.Message, bool, error) {
+	msg, err := scanMessage(rep.QueryRunner(ctx).QueryRow(ctx, getMessageByClientIDSQL, senderID, clientID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("repository.GetMessageByClientID: %w", err)
+	}
+	return msg, true, nil
+}
+
+// MessageInChat reports whether the message belongs to the chat.
+func (rep *Repository) MessageInChat(ctx context.Context, chatID, messageID string) (bool, error) {
+	var found bool
+	if err := rep.QueryRunner(ctx).QueryRow(ctx, messageInChatSQL, chatID, messageID).Scan(&found); err != nil {
+		return false, fmt.Errorf("repository.MessageInChat: %w", err)
+	}
+	return found, nil
 }
 
 // ListMessages returns a page of the chat's messages, newest first, and their total.
@@ -53,10 +87,18 @@ func (rep *Repository) MarkRead(ctx context.Context, chatID, upToID string, read
 	return tag.RowsAffected(), nil
 }
 
-// ReadStaffNotifications marks the chat's staff notifications read once no message of the user is unread.
-func (rep *Repository) ReadStaffNotifications(ctx context.Context, chatID string) error {
-	if _, err := rep.QueryRunner(ctx).Exec(ctx, readStaffNotificationsSQL, chatID); err != nil {
-		return fmt.Errorf("repository.ReadStaffNotifications: %w", err)
+// MarkNotificationsRead marks one side's notifications of the chat read once that side has nothing unread.
+func (rep *Repository) MarkNotificationsRead(ctx context.Context, chatID string, readerIsStaff bool) error {
+	if _, err := rep.QueryRunner(ctx).Exec(ctx, markNotificationsReadSQL, chatID, readerIsStaff); err != nil {
+		return fmt.Errorf("repository.MarkNotificationsRead: %w", err)
+	}
+	return nil
+}
+
+// NotifyUser writes an in-app notification for the chat owner who has no unread one for the chat.
+func (rep *Repository) NotifyUser(ctx context.Context, chatID, messageID string) error {
+	if _, err := rep.QueryRunner(ctx).Exec(ctx, notifyUserSQL, chatID, messageID); err != nil {
+		return fmt.Errorf("repository.NotifyUser: %w", err)
 	}
 	return nil
 }

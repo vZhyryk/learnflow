@@ -119,3 +119,15 @@ func TestRelayHeartbeat(t *testing.T) {
 		})
 	})
 }
+
+func TestRelayPanic(t *testing.T) {
+	Convey("Given a relay whose hub is broken", t, func() {
+		relay := NewRelay(nil, &memoryBus{}, testutil.NewTestLogger(), nil)
+
+		Convey("A panic in delivery or on resubscribe stays inside", func() {
+			So(func() { relay.deliver([]byte(`{"type":"message"}`)) }, ShouldNotPanic)
+			relay.subscribed()
+			So(relay.subscribed, ShouldNotPanic)
+		})
+	})
+}

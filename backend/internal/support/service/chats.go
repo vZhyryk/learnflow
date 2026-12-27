@@ -31,6 +31,15 @@ func (s *Service) GetUserChats(ctx context.Context, userID string, params pagina
 	return list, total, nil
 }
 
+// GetChat returns one chat for the staff, as the list shows it.
+func (s *Service) GetChat(ctx context.Context, chatID string) (*supportdomain.ChatSummary, error) {
+	chat, err := s.repo.GetChatSummary(ctx, chatID)
+	if err != nil {
+		return nil, fmt.Errorf("service.GetChat: %w", err)
+	}
+	return chat, nil
+}
+
 // GetChats returns a page of every user's chats for the staff; an empty status means both.
 func (s *Service) GetChats(ctx context.Context, status supportdomain.ChatStatus, params pagination.Params) ([]*supportdomain.ChatSummary, int, error) {
 	list, total, err := s.repo.ListChats(ctx, status, params)

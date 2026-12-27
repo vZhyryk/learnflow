@@ -43,3 +43,17 @@ func (h *Handler) getMessages(w http.ResponseWriter, r *http.Request, staff bool
 	}
 	h.write(w, r, helpers.Envelope{"messages": messages, "total": total})
 }
+
+// getChat returns one chat, so that a link to it works without paging through the list.
+func (h *Handler) getChat(w http.ResponseWriter, r *http.Request) {
+	id, ok := h.chatID(w, r)
+	if !ok {
+		return
+	}
+	chat, err := h.svc.GetChat(r.Context(), id)
+	if err != nil {
+		h.handleErrorResponse(w, r, err)
+		return
+	}
+	h.write(w, r, helpers.Envelope{"chat": chat})
+}

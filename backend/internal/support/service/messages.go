@@ -2,6 +2,7 @@ package supportservice
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"learnflow_backend/internal/shared/pagination"
@@ -16,6 +17,35 @@ func (s *Service) SendUserMessage(ctx context.Context, userID string, msg suppor
 		return nil, err
 	}
 
+	return s.once(ctx, userID, msg.ClientID, func() (*supportdomain.Message, error) {
+		return s.storeUserMessage(ctx, userID, msg)
+	})
+}
+
+// once returns what is already stored under clientID instead of sending it again, also when two sends race.
+func (s *Service) once(ctx context.Context, senderID, clientID string, send func() (*supportdomain.Message, error)) (*supportdomain.Message, error) {
+	if clientID == "" {
+		return send()
+	}
+	stored, found, err := s.repo.GetMessageByClientID(ctx, senderID, clientID)
+	if err != nil {
+		return nil, fmt.Errorf("service.once: %w", err)
+	}
+	if found {
+		return stored, nil
+	}
+
+	created, err := send()
+	if !errors.Is(err, supportdomain.ErrDuplicateMessage) {
+		return created, err
+	}
+	if stored, found, err = s.repo.GetMessageByClientID(ctx, senderID, clientID); err != nil || !found {
+		return nil, fmt.Errorf("service.once: reload duplicate: %w", errors.Join(supportdomain.ErrDuplicateMessage, err))
+	}
+	return stored, nil
+}
+
+func (s *Service) storeUserMessage(ctx context.Context, userID string, msg supportdomain.NewMessage) (*supportdomain.Message, error) {
 	var created *supportdomain.Message
 	err := s.transactor.InTransaction(ctx, func(ctx context.Context) error {
 		chat, err := s.repo.OpenChatForMessage(ctx, userID)
@@ -40,6 +70,17 @@ func (s *Service) SendStaffMessage(ctx context.Context, chatID, staffID string, 
 		return nil, err
 	}
 
+	sent, err := s.once(ctx, staffID, msg.ClientID, func() (*supportdomain.Message, error) {
+		return s.storeStaffMessage(ctx, chatID, staffID, msg)
+	})
+	// A client_id reused for another chat must not pass for a message of this one.
+	if err == nil && sent.ChatID != chatID {
+		return nil, supportdomain.ErrInvalidClientID
+	}
+	return sent, err
+}
+
+func (s *Service) storeStaffMessage(ctx context.Context, chatID, staffID string, msg supportdomain.NewMessage) (*supportdomain.Message, error) {
 	var (
 		created *supportdomain.Message
 		ownerID string
@@ -51,6 +92,9 @@ func (s *Service) SendStaffMessage(ctx context.Context, chatID, staffID string, 
 		}
 		ownerID = chat.UserID
 		if created, err = s.repo.CreateMessage(ctx, chatID, staffID, msg); err != nil {
+			return err
+		}
+		if err := s.repo.NotifyUser(ctx, chatID, created.ID); err != nil {
 			return err
 		}
 		return s.repo.TouchChat(ctx, chatID)
@@ -103,6 +147,16 @@ func (s *Service) GetMessagesAfter(ctx context.Context, chatID, afterID string, 
 	if err != nil {
 		return nil, false, fmt.Errorf("service.GetMessagesAfter: %w", err)
 	}
+	// Nothing newer and an unknown afterID look the same; only the first is an empty answer.
+	if len(list) == 0 {
+		found, err := s.repo.MessageInChat(ctx, chatID, afterID)
+		if err != nil {
+			return nil, false, fmt.Errorf("service.GetMessagesAfter: %w", err)
+		}
+		if !found {
+			return nil, false, supportdomain.ErrInvalidMessageID
+		}
+	}
 	if len(list) > supportdomain.MaxMessagesAfter {
 		return list[:supportdomain.MaxMessagesAfter], true, nil
 	}
@@ -132,22 +186,18 @@ func (s *Service) MarkRead(ctx context.Context, chatID, upToID string, actor sup
 	return changed, nil
 }
 
-// markRead also clears the staff notifications; the chat lock keeps a new message from losing its notification.
+// markRead also clears the reader's notifications; the chat lock keeps a new message from losing its own.
 func (s *Service) markRead(ctx context.Context, chatID, upToID string, actor supportdomain.Actor) (int64, error) {
-	if !actor.Staff {
-		return s.repo.MarkRead(ctx, chatID, upToID, false)
-	}
-
 	var changed int64
 	err := s.transactor.InTransaction(ctx, func(ctx context.Context) error {
 		if _, err := s.repo.GetChatForUpdate(ctx, chatID); err != nil {
 			return err
 		}
 		var err error
-		if changed, err = s.repo.MarkRead(ctx, chatID, upToID, true); err != nil || changed == 0 {
+		if changed, err = s.repo.MarkRead(ctx, chatID, upToID, actor.Staff); err != nil || changed == 0 {
 			return err
 		}
-		return s.repo.ReadStaffNotifications(ctx, chatID)
+		return s.repo.MarkNotificationsRead(ctx, chatID, actor.Staff)
 	})
 	return changed, err
 }

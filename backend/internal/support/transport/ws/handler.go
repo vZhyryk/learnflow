@@ -28,8 +28,8 @@ const (
 	typeError   = "error"
 )
 
-// commandTimeout bounds the database work and the reply of one command.
-const commandTimeout = 10 * time.Second
+// commandTimeout bounds one command; it is below the pong timeout, as no pong is read while a command runs.
+const commandTimeout = 5 * time.Second
 
 var (
 	errTooMany     = errors.New("too many messages")
@@ -42,6 +42,7 @@ var clientErrors = []error{
 	errTooMany, errUnknownType, errBadData,
 	supportdomain.ErrChatNotFound, supportdomain.ErrChatClosed, supportdomain.ErrEmptyMessage,
 	supportdomain.ErrMessageTooLong, supportdomain.ErrInvalidReply, supportdomain.ErrInvalidMessageID,
+	supportdomain.ErrInvalidClientID,
 }
 
 // commandData is the data of "message" and "read"; chat_id is ignored for a user's message.

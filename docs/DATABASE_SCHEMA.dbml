@@ -1,6 +1,6 @@
 Project LearnFlowDatabase {
   database_type: "PostgreSQL"
-  Note: 'Synchronized with backend/migrations through migration 000028. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
+  Note: 'Synchronized with backend/migrations through migration 000029. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
 }
 
 Table users {
@@ -708,9 +708,11 @@ Table support_messages {
   created_at timestamptz [not null, default: `now()`]
   reply_to_message_id uuid [note: 'Quoted message of the same chat']
   email_queued_at timestamptz [note: 'Set when the message was covered by an unread email']
+  client_message_id uuid [note: "Sender's own message id; a resend stores nothing"]
 
   indexes {
     (chat_id, id) [unique, name: 'support_messages_chat_id_id_unique']
+    (sender_id, client_message_id) [unique, name: 'idx_support_messages_sender_id_client_message_id_unique', note: 'Partial WHERE client_message_id IS NOT NULL']
     (chat_id, created_at) [name: 'idx_support_messages_chat_id_created_at', note: 'ASC on created_at in SQL']
     chat_id [name: 'idx_support_messages_chat_id_unread', note: 'Partial index WHERE read_at IS NULL']
   }

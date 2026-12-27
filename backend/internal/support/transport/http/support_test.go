@@ -34,6 +34,7 @@ var routes = []struct {
 	{http.MethodGet, userBase + "/chats/" + chatID + "/messages?after=m1", "", "after", `"has_more"`, supportdomain.Actor{ID: "user-123"}},
 	{http.MethodPost, userBase + "/chats/" + chatID + "/reopen", "", "reopen", `"status"`, supportdomain.Actor{ID: "user-123"}},
 	{http.MethodGet, adminBase, "", "chats", `"chats"`, supportdomain.Actor{}},
+	{http.MethodGet, adminBase + "/" + chatID, "", "chat", `"chat"`, supportdomain.Actor{}},
 	{http.MethodGet, adminBase + "/" + chatID + "/messages", "", "messages", `"messages"`, supportdomain.Actor{ID: "user-123", Staff: true}},
 	{http.MethodGet, adminBase + "/" + chatID + "/messages?after=m1", "", "after", `"has_more"`, supportdomain.Actor{ID: "user-123", Staff: true}},
 	{http.MethodPut, adminBase + "/" + chatID + "/status", `{"status":"closed"}`, "close", `"status"`, supportdomain.Actor{ID: "user-123"}},

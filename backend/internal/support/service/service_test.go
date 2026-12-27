@@ -38,11 +38,11 @@ func TestSendMessages(t *testing.T) {
 			So(repo.calls, ShouldResemble, []string{"open", "create", "notify"})
 		})
 
-		Convey("When the staff replies, nobody is notified in the app", func() {
+		Convey("When the staff replies, the user is notified", func() {
 			got, err := s.SendStaffMessage(ctx, "chat-1", "admin-1", supportdomain.NewMessage{Body: "hi"})
 			So(err, ShouldBeNil)
 			So(got.SenderID, ShouldEqual, "admin-1")
-			So(repo.calls, ShouldResemble, []string{"lock", "create", "touch"})
+			So(repo.calls, ShouldResemble, []string{"lock", "create", "notifyUser", "touch"})
 		})
 
 		Convey("When the body is empty, nothing is written", func() {
@@ -248,7 +248,7 @@ func TestMessagesAfterPaging(t *testing.T) {
 	})
 }
 
-func TestMarkReadStaffNotifications(t *testing.T) {
+func TestMarkReadNotifications(t *testing.T) {
 	ctx := context.Background()
 	const upTo = "22222222-2222-4222-8222-222222222222"
 	staff := supportdomain.Actor{ID: "admin-1", Staff: true}
@@ -267,9 +267,9 @@ func TestMarkReadStaffNotifications(t *testing.T) {
 			So(repo.calls, ShouldResemble, []string{"get", "lock", "read", "readNotes"})
 		})
 
-		Convey("The user reading leaves the notifications alone", func() {
+		Convey("The user reading clears their own the same way", func() {
 			So(mark(supportdomain.Actor{ID: "user-1"}), ShouldBeNil)
-			So(repo.calls, ShouldResemble, []string{"get", "read"})
+			So(repo.calls, ShouldResemble, []string{"get", "lock", "read", "readNotes"})
 		})
 
 		Convey("Nothing newly read clears nothing", func() {
@@ -283,6 +283,100 @@ func TestMarkReadStaffNotifications(t *testing.T) {
 				repo.errs = map[string]error{step: testutil.ErrDBUnexpected}
 				So(errors.Is(mark(staff), testutil.ErrDBUnexpected), ShouldBeTrue)
 			}
+		})
+	})
+}
+
+func TestSendWithClientID(t *testing.T) {
+	ctx := context.Background()
+	msg := supportdomain.NewMessage{Body: "hi", ClientID: "33333333-3333-4333-8333-333333333333"}
+
+	Convey("Given a message with a client id", t, func() {
+		repo := newTestRepo(supportdomain.ChatOpen)
+		var actions []*auditdomain.AdminAction
+		s := newTestService(repo, &actions)
+		stored := &supportdomain.Message{ID: "stored", ChatID: "chat-1"}
+
+		Convey("A new one is written as usual", func() {
+			sent, err := s.SendUserMessage(ctx, "user-1", msg)
+			So(err, ShouldBeNil)
+			So(sent.ID, ShouldEqual, "message-1")
+		})
+
+		Convey("A resent one returns what is stored and writes nothing", func() {
+			repo.stored = stored
+			sent, err := s.SendStaffMessage(ctx, "chat-1", "admin-1", msg)
+			So(err, ShouldBeNil)
+			So(sent, ShouldEqual, stored)
+			So(repo.calls, ShouldResemble, []string{"byClientID"})
+		})
+
+		Convey("One that lost the race to its twin returns the twin", func() {
+			repo.stored, repo.foundFrom = stored, 2
+			repo.errs = map[string]error{"create": supportdomain.ErrDuplicateMessage}
+			sent, err := s.SendUserMessage(ctx, "user-1", msg)
+			So(err, ShouldBeNil)
+			So(sent, ShouldEqual, stored)
+		})
+
+		Convey("A duplicate that cannot be loaded is reported", func() {
+			repo.errs = map[string]error{"create": supportdomain.ErrDuplicateMessage}
+			_, err := s.SendUserMessage(ctx, "user-1", msg)
+			So(errors.Is(err, supportdomain.ErrDuplicateMessage), ShouldBeTrue)
+		})
+
+		Convey("A failing lookup is reported", func() {
+			repo.errs = map[string]error{"byClientID": testutil.ErrDBUnexpected}
+			_, err := s.SendUserMessage(ctx, "user-1", msg)
+			So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
+		})
+
+		Convey("An id already used in another chat is refused", func() {
+			repo.stored = stored
+			_, err := s.SendStaffMessage(ctx, "chat-2", "admin-1", msg)
+			So(errors.Is(err, supportdomain.ErrInvalidClientID), ShouldBeTrue)
+		})
+	})
+}
+
+func TestAfterAndSingleChat(t *testing.T) {
+	ctx := context.Background()
+	owner := supportdomain.Actor{ID: "user-1"}
+	const after = "22222222-2222-4222-8222-222222222222"
+
+	Convey("Given an open chat", t, func() {
+		repo := newTestRepo(supportdomain.ChatOpen)
+		var actions []*auditdomain.AdminAction
+		s := newTestService(repo, &actions)
+
+		Convey("Nothing newer than a known message is an empty answer", func() {
+			repo.following = 0
+			list, hasMore, err := s.GetMessagesAfter(ctx, "chat-1", after, owner)
+			So(err, ShouldBeNil)
+			So(list, ShouldBeEmpty)
+			So(hasMore, ShouldBeFalse)
+		})
+
+		Convey("An unknown message is refused", func() {
+			repo.following, repo.missing = 0, true
+			_, _, err := s.GetMessagesAfter(ctx, "chat-1", after, owner)
+			So(errors.Is(err, supportdomain.ErrInvalidMessageID), ShouldBeTrue)
+		})
+
+		Convey("A failure of that check is reported", func() {
+			repo.following, repo.errs = 0, map[string]error{"inChat": testutil.ErrDBUnexpected}
+			_, _, err := s.GetMessagesAfter(ctx, "chat-1", after, owner)
+			So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
+		})
+
+		Convey("The staff can load one chat", func() {
+			chat, err := s.GetChat(ctx, "chat-1")
+			So(err, ShouldBeNil)
+			So(chat.ID, ShouldEqual, "chat-1")
+
+			repo.errs = map[string]error{"summary": testutil.ErrDBUnexpected}
+			_, err = s.GetChat(ctx, "chat-1")
+			So(errors.Is(err, testutil.ErrDBUnexpected), ShouldBeTrue)
 		})
 	})
 }

@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/db"
@@ -77,7 +78,7 @@ func queueSupportUnread(ctx context.Context, q db.QueryRunner) error {
 	} {
 		_, err := q.Exec(ctx, side.query, supportUnreadAfter.Seconds(), events.AggregationTypeSupportChat, side.event)
 		if err != nil {
-			failed = fmt.Errorf("worker.queueSupportUnread %s: %w", side.event, err)
+			failed = errors.Join(failed, fmt.Errorf("worker.queueSupportUnread %s: %w", side.event, err))
 		}
 	}
 	return failed

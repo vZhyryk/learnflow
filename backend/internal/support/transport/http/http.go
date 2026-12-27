@@ -30,6 +30,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, userChain, adminChain alice
 	mux.Handle("POST /api/v1/support/chats/{id}/reopen", userChain.ThenFunc(h.reopenOwnChat))
 
 	mux.Handle("GET /api/v1/admin/support/chats", adminChain.ThenFunc(h.getChats))
+	mux.Handle("GET /api/v1/admin/support/chats/{id}", adminChain.ThenFunc(h.getChat))
 	mux.Handle("GET /api/v1/admin/support/chats/{id}/messages", adminChain.ThenFunc(h.getStaffMessages))
 	mux.Handle("PUT /api/v1/admin/support/chats/{id}/status", adminChain.ThenFunc(h.setStatus))
 }

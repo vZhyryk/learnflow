@@ -45,3 +45,13 @@ func TestChatVisibleTo(t *testing.T) {
 		So(chat.VisibleTo(Actor{ID: "admin-1", Staff: true}), ShouldBeTrue)
 	})
 }
+
+func TestNewMessageClientID(t *testing.T) {
+	Convey("Given a message with a client id", t, func() {
+		msg := NewMessage{Body: "hi", ClientID: "33333333-3333-4333-8333-333333333333"}
+		So(msg.Validate(), ShouldBeNil)
+
+		msg.ClientID = "not-a-uuid"
+		So(errors.Is(msg.Validate(), ErrInvalidClientID), ShouldBeTrue)
+	})
+}
