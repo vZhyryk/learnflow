@@ -31,6 +31,8 @@ const (
 	EventGrantAccess                        EventType = "user.grant.access"
 	EventFailedJobDigest                    EventType = "failed_job.digest"
 	EventFailedJobCritical                  EventType = "failed_job.critical"
+	EventSupportMessageUnread               EventType = "support.message.unread"
+	EventSupportReplyUnread                 EventType = "support.reply.unread"
 )
 
 // knownEventTypes lists every registered event type; each one names the Redis list its consumer reads.
@@ -59,6 +61,8 @@ var knownEventTypes = []EventType{
 	EventFailedJobDigest,
 	EventFailedJobCritical,
 	EventGrantAccess,
+	EventSupportMessageUnread,
+	EventSupportReplyUnread,
 }
 
 // KnownEventTypes returns a copy of the registered event types.
@@ -85,4 +89,5 @@ const (
 	AggregationTypePayment      AggregationType = "payment"
 	AggregationTypeAnnouncement AggregationType = "announcement"
 	AggregationTypeFailedJob    AggregationType = "failed_job"
+	AggregationTypeSupportChat  AggregationType = "support_chat"
 )

@@ -668,7 +668,7 @@ CREATE TABLE notification_preferences (
 CREATE TABLE notifications (
     id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id         uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'consultation_booked_admin', 'booking_rescheduled', 'booking_cancelled', 'reminder', 'failed_job_alert', 'support_message_admin', 'payment_confirmed', 'refund_processed')),
+    kind            text        NOT NULL CONSTRAINT notifications_kind_check            CHECK (kind IN ('booking_created', 'consultation_booked_admin', 'booking_rescheduled', 'booking_cancelled', 'reminder', 'failed_job_alert', 'support_message_admin', 'payment_confirmed', 'refund_processed', 'support_reply')),
     channel         text        NOT NULL CONSTRAINT notifications_channel_check         CHECK (channel IN ('email', 'in_app')),
     title           text,
     body            text,
@@ -802,7 +802,7 @@ CREATE INDEX idx_failed_jobs_failed_at_unalerted
 CREATE TABLE admin_actions (
     id              uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     admin_user_id   uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    action_type     text        NOT NULL CONSTRAINT admin_actions_action_type_check CHECK (action_type IN ('confirm_booking', 'cancel_booking', 'complete_booking', 'grant_item_access', 'issue_refund', 'record_expense', 'block_user', 'unblock_user', 'reschedule_booking', 'close_support_chat', 'assign_subadmin', 'revoke_subadmin', 'delete_user', 'create_gift_coupon', 'revoke_gift_coupon', 'publish_item', 'delete_item', 'archive_item', 'create_item', 'update_item', 'approve_item', 'restore_user', 'add_notes', 'set_no_show')),
+    action_type     text        NOT NULL CONSTRAINT admin_actions_action_type_check CHECK (action_type IN ('confirm_booking', 'cancel_booking', 'complete_booking', 'grant_item_access', 'issue_refund', 'record_expense', 'block_user', 'unblock_user', 'reschedule_booking', 'close_support_chat', 'assign_subadmin', 'revoke_subadmin', 'delete_user', 'create_gift_coupon', 'revoke_gift_coupon', 'publish_item', 'delete_item', 'archive_item', 'create_item', 'update_item', 'approve_item', 'restore_user', 'add_notes', 'set_no_show', 'reopen_support_chat')),
     target_type     text        NOT NULL CONSTRAINT admin_actions_target_type_check CHECK (target_type IN ('user', 'booking', 'brief', 'course', 'failed_job', 'payment', 'support_chat', 'review', 'announcement', 'article', 'gift_coupon', 'content_item', 'expense', 'consultation_slot')),
     target_id       uuid        NOT NULL,
     details_json    jsonb,
@@ -838,7 +838,9 @@ CREATE TABLE support_chats (
     status      text        NOT NULL DEFAULT 'open'
         CONSTRAINT support_chats_status_check CHECK (status IN ('open', 'closed')),
     created_at  timestamptz NOT NULL DEFAULT now(),
-    updated_at  timestamptz NOT NULL DEFAULT now()
+    updated_at  timestamptz NOT NULL DEFAULT now(),
+    closed_at   timestamptz,
+    CONSTRAINT support_chats_closed_at_check CHECK ((status = 'closed') = (closed_at IS NOT NULL))
 );
 
 -- One active (open) chat per user at a time; closed chats are retained for history
@@ -847,17 +849,29 @@ CREATE UNIQUE INDEX idx_support_chats_user_id_open_unique
 
 CREATE INDEX idx_support_chats_status_open ON support_chats(status) WHERE status = 'open';
 
+CREATE INDEX idx_support_chats_user_id
+    ON support_chats(user_id);
+
 CREATE TABLE support_messages (
     id          uuid        PRIMARY KEY DEFAULT gen_random_uuid(),
     chat_id     uuid        NOT NULL REFERENCES support_chats(id) ON DELETE RESTRICT,
     sender_id   uuid        NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
     body        text        NOT NULL,
     read_at     timestamptz,
-    created_at  timestamptz NOT NULL DEFAULT now()
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    reply_to_message_id uuid,
+    email_queued_at     timestamptz,
+    client_message_id   uuid,
+    CONSTRAINT support_messages_chat_id_id_unique UNIQUE (chat_id, id),
+    CONSTRAINT support_messages_reply_to_fkey FOREIGN KEY (chat_id, reply_to_message_id)
+        REFERENCES support_messages (chat_id, id) ON DELETE RESTRICT
 );
 
 CREATE INDEX idx_support_messages_chat_id_created_at ON support_messages(chat_id, created_at ASC);
 CREATE INDEX idx_support_messages_chat_id_unread      ON support_messages(chat_id) WHERE read_at IS NULL;
+
+CREATE UNIQUE INDEX idx_support_messages_sender_id_client_message_id_unique
+    ON support_messages(sender_id, client_message_id) WHERE client_message_id IS NOT NULL;
 
 -- ---------------------------------------------------------------------------
 -- 24. P&L VIEWS

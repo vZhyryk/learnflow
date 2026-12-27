@@ -22,18 +22,18 @@ LearnFlow is a **personal engineering project** simulating a real SaaS platform 
 
 The product covers a course catalog, video/book/presentation content, consultation booking, notifications, analytics, admin tooling and, later, payments (Stripe + Przelewy24) and P&L reporting.
 
-**Current status:** the backend for Phases 1–4 is done (auth, courses and content, admin, consultations with the event flow, progress, metrics, CI). **Next: Phase 4.1, Support Chat** (WebSocket server and support threads, not started). The frontend starts in Phase 5 and payments in Phase 7.
+**Current status:** the backend for Phases 1–4.1 is done (auth, courses and content, admin, consultations with the event flow, progress, support chat over REST and WebSocket, metrics, CI). **In progress: Phase 5, Frontend Auth & Shell.** Payments come in Phase 7.
 
 ### At a glance
 
 | Area | Numbers |
 | --- | --- |
-| HTTP API | about 120 routes on stdlib `net/http` |
-| Database | 42 tables, 26 migrations |
-| Go code | about 29k lines, plus 58k lines of tests in 340 test files (67 files run against real Postgres/Redis) |
+| HTTP API | about 130 routes on stdlib `net/http` |
+| Database | 42 tables, 29 migrations |
+| Go code | about 32k lines, plus 62k lines of tests in 361 test files (71 files run against real Postgres/Redis) |
 | Coverage | about 93 % merged unit + integration, CI gate at 92 % |
 | Static analysis | 24 golangci-lint linters, ESLint, SonarCloud, govulncheck, gitleaks, actionlint |
-| Monitoring | 19 Prometheus alert rules, 3 Grafana dashboards |
+| Monitoring | 23 Prometheus alert rules, 4 Grafana dashboards |
 | CI | 3 GitHub Actions workflows, Python CI scripts with their own tests and `mypy --strict` |
 
 ---
@@ -122,7 +122,8 @@ The backend lives under `backend/internal/`.
 | `review/` | ✅ | Reviews and ratings for courses, content and articles; stats; access-checked |
 | `notes/` | ✅ | Personal notes, optionally linked to a course or content item; search |
 | `consultations/` | ✅ | Generated slots, briefs, bookings, reschedule and cancel, consultant actions |
-| `notifications/` | ✅ inbox | In-app inbox; emails and reminders run in `worker/`; support messages come with 4.1 |
+| `notifications/` | ✅ inbox | In-app inbox; emails and reminders run in `worker/`; support messages notify the other side |
+| `support/` | ✅ | Support chat: history, unread count, close and reopen over REST; messages (safe to resend), read marks and status over WebSocket |
 | `activity/` | ✅ | User history (`GET /api/v1/history`); payment events come with Phase 7 |
 | `progress/` | ✅ | Content completion and course progress, admin view per user |
 | `admin/` | ✅ | Users (block, delete, role), access grants, announcements, dead-letter list, audit journal |
@@ -131,7 +132,7 @@ The backend lives under `backend/internal/`.
 | `events/` | ✅ | Event types, payloads, outbox publisher |
 | `worker/` | ✅ | Outbox and dead-letter pollers, email workers, reminders, announcement fan-out, slot generation, failed-job alerts, cleanup |
 | `shared/` | ✅ | Errors, pagination, validation, tokens, mailer, repository base, test utilities |
-| `infrastructure/` | ✅ | Database, Redis, logger, env config, sanitizer, metrics, bootstrap, retry |
+| `infrastructure/` | ✅ | Database, Redis, logger, env config, sanitizer, metrics, bootstrap, retry, WebSocket sessions and hub |
 | `payments/`, `analytics/`, `pnl/` | 📋 | Planned (Phases 7 and 9), no code yet |
 
 ---
@@ -162,6 +163,7 @@ Key infrastructure and security choices are documented as ADRs in `docs/adr/`:
 | [004](docs/adr/004-jwt-session-security.md)            | JWT blocklist + zero-downtime secret rotation  | Redis JTI blocklist for instant logout; dual-secret validation rotates `JWT_SECRET` without invalidating live sessions |
 | [005](docs/adr/005-refresh-token-replay-detection.md)  | Refresh token rotation + replay detection      | Reuse of a rotated-out refresh token (theft or race) revokes all sessions for that user                              |
 | [006](docs/adr/006-fail-closed-rate-limiting.md)       | Rate limiter fails closed on Redis error       | A Redis outage blocks `/auth/*` rather than silently disabling brute-force protection                               |
+| [007](docs/adr/007-support-chat-transport.md)          | Support chat: JWT over WebSocket, Redis Pub/Sub | Same token as REST, re-checked on an open connection; works with several API replicas |
 
 ### Choices made while building
 
@@ -321,6 +323,7 @@ Key variables from `.env.example`:
 | `REDIS_PASSWORD`    | —                | Required by `docker-compose.dev.yml`; production also requires an explicit `REDIS_TLS` |
 | `JWT_SECRET`        | — (empty)        | Must be set; no built-in default  |
 | `CORS_TRUSTED_ORIGINS` | `http://localhost:3000` outside production | Required and https-only in production |
+| `SUPPORT_REOPEN_WINDOW` | `720h` | How long a user may reopen their closed support chat (Go duration) |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_SENDER` | `SMTP_HOST` = `stub` | Email delivery (worker); the `stub` host needs no credentials and is refused in production, any other host needs username, password and sender |
 | `SLOT_TIME_ZONE` | `Europe/Warsaw` | Time zone the consultation slot schedule is written in |
 | `FAILED_JOB_DIGEST_INTERVAL` | `3h`    | How often the worker emails the admins the new dead-letter queue failures (Go duration; nothing new, no email) |
@@ -403,8 +406,8 @@ cd frontend && npm run type-check
 | 2.2   | 2FA / TOTP (future)                                                          | ⬜ Planned     |
 | 3     | Courses, Content & Admin — catalog, content, reviews, notes, announcements   | ✅ Complete — leftovers moved to later phases |
 | 4     | Consultation Event Flow — bookings, emails, reminders, notifications, history, progress, metrics | ✅ Complete |
-| **4.1** | **Support Chat — WebSocket server, real-time messaging, subadmin role** | **➡️ Next** |
-| 5     | Frontend Auth & Shell — Nuxt SSR auth forms, JWT state, protected routing    | ⬜ Planned     |
+| **4.1** | **Support Chat — WebSocket server, real-time messaging, subadmin role** | ✅ Complete |
+| **5** | **Frontend Auth & Shell — Nuxt SSR auth forms, JWT state, protected routing** | **🔄 In progress** |
 | 6     | Frontend Content, Consultations & Admin — views, brief form, admin panel     | ⬜ Planned     |
 | 6.1   | Spike — course discounts and coupons                                         | ⬜ Planned     |
 | 7     | Payments & Course Access — Stripe, Przelewy24, webhooks, UTM attribution     | ⬜ Planned     |
@@ -424,15 +427,15 @@ learnflow/
 │   │   └── migrate/              # migration runner
 │   ├── internal/
 │   │   ├── <module>/             # auth, users, courses, content, article, review, notes,
-│   │   │                         # consultations, notifications, activity, progress, admin
-│   │   │   ├── transport/http/   #   handlers and routes
+│   │   │                         # consultations, notifications, activity, progress, admin, support
+│   │   │   ├── transport/http/   #   handlers and routes (support/ also has transport/ws)
 │   │   │   ├── service/          #   business logic and events
 │   │   │   ├── repository/       #   SQL
 │   │   │   └── domain/           #   types, interfaces, validation
 │   │   ├── access/  audit/       # access predicates, admin audit trail
 │   │   ├── events/  worker/      # event contracts, pollers and consumers
 │   │   ├── shared/               # cross-cutting packages
-│   │   └── infrastructure/       # db, redis, logger, env, sanitizer, metrics, retry
+│   │   └── infrastructure/       # db, redis, logger, env, sanitizer, metrics, retry, ws
 │   ├── migrations/               # NNNNNN_name.up.sql / .down.sql
 │   └── Dockerfile                # api, worker and migrate targets
 ├── frontend/
@@ -471,7 +474,7 @@ learnflow/
 ## Known Limitations
 
 - The frontend is a scaffold: no pages, no tests.
-- Payments, support chat, file storage and analytics are not built.
+- Payments, file storage and analytics are not built.
 - No deployment pipeline; the project has never run in production.
 - `npm audit` reports critical findings in the frontend dependencies; CI only reports them.
 - `/metrics` has no authentication and must stay on an internal network.

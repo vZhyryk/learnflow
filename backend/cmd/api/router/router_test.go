@@ -144,7 +144,7 @@ func TestBuildChains(t *testing.T) {
 	Convey("Given the auth route chains with the limiter disabled", t, func() {
 		route := newTestRouteHandler()
 		route.App.Config.Limiter.Enabled = false
-		chains := route.buildChains()
+		chains, _ := route.buildChains()
 		called := false
 		next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			called = true

@@ -27,6 +27,8 @@ type Config struct {
 
 	TrustedProxies []net.IPNet // TRUSTED_PROXIES
 
+	SupportReopenWindow time.Duration // SUPPORT_REOPEN_WINDOW
+
 	Limiter struct {
 		Rps     float64 // -limiter-rps flag, falls back to LIMITER_RPS
 		Burst   int     // -limiter-burst flag, falls back to LIMITER_BURST
@@ -62,6 +64,8 @@ type App struct {
 	Redis  *redis.Instance
 	// Metrics records the HTTP request metrics; nil (tests) records nothing.
 	Metrics *metrics.HTTPMetrics
+	// SocketMetrics records the support chat socket metrics; nil records nothing.
+	SocketMetrics *metrics.SocketMetrics
 }
 
 // noCopy prevents App from being copied after first use.

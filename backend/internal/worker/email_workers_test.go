@@ -16,11 +16,11 @@ type emailWorkerMeta interface {
 	meta() (eventType, name string)
 }
 
-// Every email registered today is mandatory: the booking workers record notifications but never check a flag,
-// and the account emails record nothing. The first opt-out worker (support chat, Phase 4.1) must update this test.
-func TestNewEmailWorkersAreMandatory(t *testing.T) {
+// Only the support unread emails can be turned off; every other email is mandatory.
+func TestNewEmailWorkersOptOut(t *testing.T) {
 	Convey("Given every email worker returned by NewEmailWorkers", t, func() {
 		workers := NewEmailWorkers(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL})
+		optOut := map[string]bool{"email_support_message_unread": true, "email_support_reply_unread": true}
 
 		for _, w := range workers {
 			o, ok := w.(emailWorkerOptOut)
@@ -29,8 +29,8 @@ func TestNewEmailWorkersAreMandatory(t *testing.T) {
 			m, ok := w.(emailWorkerMeta)
 			So(ok, ShouldBeTrue)
 			_, name := m.meta()
-			Convey(name+" has no preference flag, so the recipient cannot turn it off", func() {
-				So(o.optOut(), ShouldBeFalse)
+			Convey(name+" can be turned off only if it is a support unread email", func() {
+				So(o.optOut(), ShouldEqual, optOut[name])
 			})
 		}
 	})
@@ -40,7 +40,7 @@ func TestNewEmailWorkersRegistration(t *testing.T) {
 	Convey("Given every email worker returned by NewEmailWorkers", t, func() {
 		workers := NewEmailWorkers(EmailDeps{QueryRunner: nil, Redis: nil, Logger: testutil.NewTestLogger(), Mailer: nil, BaseURL: testBaseURL})
 
-		So(workers, ShouldHaveLength, 22)
+		So(workers, ShouldHaveLength, 24)
 
 		recording := 0
 		for _, w := range workers {
@@ -48,7 +48,7 @@ func TestNewEmailWorkersRegistration(t *testing.T) {
 				recording++
 			}
 		}
-		So(recording, ShouldEqual, 11)
+		So(recording, ShouldEqual, 13)
 
 		eventTypes := map[string]bool{}
 		names := map[string]bool{}

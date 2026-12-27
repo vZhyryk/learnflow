@@ -4,6 +4,8 @@ services:
             context: ../../backend
             dockerfile: Dockerfile.dev
         container_name: learnflow_api_dev
+        # Longer than the 20 s the server gives in-flight requests and sockets on shutdown.
+        stop_grace_period: 30s
         ports:
             - "127.0.0.1:${PORT:-8080}:8080"
         env_file:

@@ -169,3 +169,28 @@ func TestNewRouterRouteAuth_Integration(t *testing.T) {
 		})
 	})
 }
+
+func TestNewRouterSupportAuth_Integration(t *testing.T) {
+	const chats = "/api/v1/admin/support/chats"
+
+	Convey("Given the fully wired router and the support routes", t, func() {
+		route, _ := newSmokeRouter(t)
+		signer := tokens.NewTokens(smokeSecret, "", smokeIssuer, smokeAudience)
+		subAdmin, err := signer.GenerateAccessToken(&authdomain.User{ID: "44444444-4444-4444-8444-444444444444", Role: authdomain.RoleSubAdmin}, time.Minute)
+		So(err, ShouldBeNil)
+		student, err := signer.GenerateAccessToken(&authdomain.User{ID: "55555555-5555-4555-8555-555555555555", Role: authdomain.UserRole("student")}, time.Minute)
+		So(err, ShouldBeNil)
+
+		Convey("They require a token and the staff ones reject a student", func() {
+			for _, path := range []string{"/api/v1/support/chat", "/api/v1/support/chat/unread", "/api/v1/support/chats", chats} {
+				So(serveAs(route, http.MethodGet, path, "").Code, ShouldEqual, http.StatusUnauthorized)
+			}
+			const chat = chats + "/33333333-3333-4333-8333-333333333333"
+			So(serveAs(route, http.MethodGet, chats, student).Code, ShouldEqual, http.StatusForbidden)
+			So(serveAs(route, http.MethodGet, chat+"/messages", student).Code, ShouldEqual, http.StatusForbidden)
+			So(serveAs(route, http.MethodPut, chat+"/status", student).Code, ShouldEqual, http.StatusForbidden)
+			So(serveAs(route, http.MethodGet, chats, subAdmin).Code, ShouldEqual, http.StatusOK)
+			So(serveAs(route, http.MethodGet, "/api/v1/support/chat", student).Code, ShouldEqual, http.StatusOK)
+		})
+	})
+}

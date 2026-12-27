@@ -11,6 +11,7 @@ import (
 	"learnflow_backend/internal/infrastructure/bootstrap"
 	"learnflow_backend/internal/infrastructure/env"
 	"learnflow_backend/internal/infrastructure/metrics"
+	supportdomain "learnflow_backend/internal/support/domain"
 	"net"
 	"net/url"
 	"strings"
@@ -45,13 +46,14 @@ func main() {
 	defer cancel()
 
 	application := &app.App{
-		Config:  appConfig,
-		Logger:  jsonLogger,
-		DB:      dbInstance,
-		Ctx:     ctx,
-		Cancel:  cancel,
-		Redis:   redisClient,
-		Metrics: metrics.NewHTTPMetrics(prometheus.DefaultRegisterer),
+		Config:        appConfig,
+		Logger:        jsonLogger,
+		DB:            dbInstance,
+		Ctx:           ctx,
+		Cancel:        cancel,
+		Redis:         redisClient,
+		Metrics:       metrics.NewHTTPMetrics(prometheus.DefaultRegisterer),
+		SocketMetrics: metrics.NewSocketMetrics(prometheus.DefaultRegisterer),
 	}
 
 	r, err := router.NewRouter(application)
@@ -95,6 +97,7 @@ func getAppConfig(environment string) (app.Config, error) {
 
 	cfg.Port = env.GetIntEnv("PORT", 8080)
 	cfg.Env = environment
+	cfg.SupportReopenWindow = env.GetDurationEnv("SUPPORT_REOPEN_WINDOW", supportdomain.DefaultReopenWindow)
 
 	var err error
 	cfg.Database, err = bootstrap.LoadDatabaseConfig()

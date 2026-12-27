@@ -96,6 +96,9 @@ func CastBool(v any, idx int) *bool { return castAs[bool](v, idx) }
 // CastPtrInt safely type-asserts a scan destination to **int, for nullable integer columns.
 func CastPtrInt(v any, idx int) **int { return castAs[*int](v, idx) }
 
+// CastPtrBool safely type-asserts a scan destination to **bool, for nullable boolean columns.
+func CastPtrBool(v any, idx int) **bool { return castAs[*bool](v, idx) }
+
 // CastPtrTime safely type-asserts a scan destination to **time.Time, for nullable
 // timestamptz columns.
 func CastPtrTime(v any, idx int) **time.Time { return castAs[*time.Time](v, idx) }

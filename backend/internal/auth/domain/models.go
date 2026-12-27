@@ -468,3 +468,10 @@ func (r *RequestRecoverAccountRequest) Validate() error {
 	}
 	return nil
 }
+
+// Identity is who a valid access token belongs to.
+type Identity struct {
+	User      *User
+	JTI       string
+	ExpiresAt time.Time
+}

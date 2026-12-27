@@ -41,6 +41,9 @@ func (server *Server) Serve() error {
 		MaxHeaderBytes: 1 << 20, // 1MB
 	}
 
+	server.closeSocketsOnShutdown(srv)
+	server.runRelay()
+
 	shutdownError := make(chan error)
 
 	go func() {
@@ -91,4 +94,32 @@ func (server *Server) Serve() error {
 	})
 
 	return nil
+}
+
+// closeSocketsOnShutdown makes the shutdown close WebSockets; Wg makes it wait, as Shutdown itself does not.
+func (server *Server) closeSocketsOnShutdown(srv *http.Server) {
+	hub := server.Router.Hub
+	if hub == nil {
+		return
+	}
+
+	server.App.Wg.Add(1)
+	srv.RegisterOnShutdown(func() {
+		defer server.App.Wg.Done()
+		hub.Shutdown()
+	})
+}
+
+// runRelay receives the other replicas' messages until the application context is cancelled.
+func (server *Server) runRelay() {
+	relay := server.Router.Relay
+	if relay == nil {
+		return
+	}
+
+	server.App.Wg.Add(1)
+	go func() {
+		defer server.App.Wg.Done()
+		relay.Run(server.App.Ctx)
+	}()
 }

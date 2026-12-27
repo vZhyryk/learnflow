@@ -17,6 +17,7 @@ const (
 	nameNotificationCleanup    = "notification_cleanup"
 	nameFailedJobCleanup       = "failed_job_cleanup"
 	nameExpireBookings         = "expire_bookings"
+	nameSupportUnread          = "support_unread"
 	nameTokenCleanupPrefix     = "token_cleanup:"
 	nameGenerateSlots          = "generate_slots"
 	nameFailedJobDigest        = "failed_job_digest"

@@ -16,6 +16,10 @@ docs/load-testing.md
 .agents
 node_modules
 
+# Python
+__pycache__/
+*.pyc
+
 # Coverage
 coverage.out
 tests/coverage.out

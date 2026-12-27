@@ -334,3 +334,22 @@ func TestRenderEmailBookingCreatedUserAndCancelledTemplates(t *testing.T) {
 		}
 	})
 }
+
+func TestRenderEmailSupportUnreadTemplates(t *testing.T) {
+	Convey("Given the unread support templates", t, func() {
+		data := map[string]string{"name": "Anna", "count": "3", "chatUrl": "https://learnflow.test/support/chats/c"}
+		for name, subject := range map[string]string{
+			"email_support_message_unread.html": "A support message is waiting for an answer",
+			"email_support_reply_unread.html":   "You have an unread reply from support",
+		} {
+			got, plain, html, err := renderEmail(name, data)
+
+			So(err, ShouldBeNil)
+			So(got, ShouldStartWith, subject)
+			So(plain, ShouldContainSubstring, "Unread messages: 3")
+			So(html, ShouldContainSubstring, "Anna")
+			So(plain, ShouldContainSubstring, data["chatUrl"])
+			So(html, ShouldContainSubstring, `href="`+data["chatUrl"]+`"`)
+		}
+	})
+}
