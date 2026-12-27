@@ -126,7 +126,7 @@ func NewAnnouncementFanOutWorker(
 	}
 }
 
-// Run starts the BLPop event loop, processing messages until ctx is cancelled.
+// Run starts the BRPop event loop, processing messages until ctx is cancelled.
 func (w *AnnouncementFanOutWorker) Run(ctx context.Context) {
 	for {
 		message, skip, stop := nextMessage(ctx, w.redisClient, w.eventType, w.logger)

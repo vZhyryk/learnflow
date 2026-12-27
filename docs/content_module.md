@@ -44,5 +44,6 @@ Routes are registered in `transport/http/http.go`:
 | `DELETE /api/v1/admin/content/{id}` | admin | `deleteContentItem` | `DeleteContentItem` |
 
 - **`Static`** is rate-limited and needs no authentication; the **admin chain** is `StaticWithAuth` plus `RequireRole(admin, subadmin)` (403 otherwise), the same chain instance courses uses.
+- Public responses omit `body`, `video_url` and `file_url` (`WithoutPaidContent`): they are the paid part and need access.
 - Lists are paginated. Admin "archived" and "all" lists include soft-deleted rows on purpose (`.claude/rules/db-conventions.md`).
 - There is no admin get-by-id route: only the admin list and the public get-by-slug exist.

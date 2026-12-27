@@ -93,7 +93,7 @@ HTTP Request
 | **Language** | Go 1.26.12 | `net/http`, `context`, `pgx/v5`; no frameworks |
 | **Frontend** | Nuxt 4, Vue 3.5, TypeScript 6 | Nuxt UI, Pinia, Tailwind CSS 4; scaffold only so far |
 | **Database** | PostgreSQL 17 | UUID keys, soft deletes, bigint amounts, partial indexes; golang-migrate |
-| **Cache / queue** | Redis 7 | event queues (`BLPOP`), outbox relay, rate limits, token blocklist |
+| **Cache / queue** | Redis 7 | event queues (`BRPOP`), outbox relay, rate limits, token blocklist |
 | **Email** | SMTP (`gopkg.in/mail.v2`) | worker-side mailer with HTML templates; Resend planned (ADR-002) |
 | **Object storage** | Cloudflare R2 (prod), MinIO (local) | S3-compatible; client planned |
 | **Payments** | Stripe, Przelewy24 | planned, Phase 7 |
@@ -205,7 +205,7 @@ Business operation (e.g. a booking or an access grant)
   Outbox poller (status = 'pending', FOR UPDATE SKIP LOCKED)
         │
         ▼
-  Redis list per event type  ──►  Worker (BLPOP, 5s timeout)
+  Redis list per event type  ──►  Worker (BRPOP, 5s timeout)
                                         │
                               ┌─────────┴─────────┐
                               ▼                   ▼

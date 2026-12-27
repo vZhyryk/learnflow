@@ -1456,7 +1456,7 @@ CREATE INDEX idx_activity_log_resource_type_resource_id ON activity_log(resource
 -- 21. EVENT RELIABILITY
 -- ---------------------------------------------------------------------------
 
--- CLAUDE.md event system: "Workers use BLPop (blocking pop, 5s timeout).
+-- CLAUDE.md event system: "Workers use BRPop (blocking pop, 5s timeout).
 -- On failure: retry 3× with exponential backoff, then → DLQ."
 --
 -- [Transactional Outbox Pattern — event_outbox]:

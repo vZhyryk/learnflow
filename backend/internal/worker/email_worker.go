@@ -91,7 +91,7 @@ type Config[T requiredFielder] struct {
 	Attachments func(ctx context.Context, q db.QueryRunner, p T) (paths []string, cleanup func(), err error)
 }
 
-// EmailWorker is a generic Redis BLPop consumer that validates, deduplicates and processes email events;
+// EmailWorker is a generic Redis BRPop consumer that validates, deduplicates and processes email events;
 // each email worker is this type with its own payload T and Config[T].
 type EmailWorker[T requiredFielder] struct {
 	redisClient *redis.Client
@@ -143,7 +143,7 @@ func NewEmailWorker[T requiredFielder](deps EmailDeps, cfg Config[T]) *EmailWork
 	}
 }
 
-// Run starts the BLPop event loop, processing messages until ctx is cancelled.
+// Run starts the BRPop event loop, processing messages until ctx is cancelled.
 func (w *EmailWorker[T]) Run(ctx context.Context) {
 	for {
 		message, skip, stop := nextMessage(ctx, w.redisClient, w.cfg.EventType, w.logger)
@@ -194,7 +194,7 @@ func (w *EmailWorker[T]) handleMessageError(ctx context.Context, raw string, err
 
 	// The idempotency check failed: the message itself is fine, so it goes back to the queue, secret included.
 	if w.requeue(ctx, []byte(raw)) {
-		waitAfterBLPopError(ctx, blpopErrorBackoff)
+		waitAfterBRPopError(ctx, brpopErrorBackoff)
 		return
 	}
 
@@ -290,9 +290,9 @@ func (w *EmailWorker[T]) processAndHandleFailure(ctx context.Context, payload *T
 	return metrics.ResultSuccess
 }
 
-// requeue puts a message back on its queue and reports whether Redis took it.
+// requeue puts a message back at the head of its queue and reports whether Redis took it.
 func (w *EmailWorker[T]) requeue(ctx context.Context, message []byte) bool {
-	if err := w.redisClient.LPush(ctx, w.cfg.EventType, message).Err(); err != nil {
+	if err := w.redisClient.RPush(ctx, w.cfg.EventType, message).Err(); err != nil {
 		w.logger.Error(fmt.Errorf("%s: requeue: %w", w.cfg.EventType, err), nil)
 		return false
 	}
@@ -407,7 +407,7 @@ func (w *EmailWorker[T]) handleMessage(ctx context.Context, message string) (res
 	}
 
 	// SetNX: dedupe against the same payload reappearing later (e.g. DLQ requeue) — not
-	// concurrent workers, BLPop already hands each element to exactly one caller.
+	// concurrent workers, BRPop already hands each element to exactly one caller.
 	key := GenerateIdempotencyKey(w.cfg.Name, payload)
 	ok, err := w.redisClient.SetNX(ctx, key, 1, idempotencyProcessingTTL).Result()
 	if err != nil {
@@ -419,37 +419,37 @@ func (w *EmailWorker[T]) handleMessage(ctx context.Context, message string) (res
 	return &payload, key, nil
 }
 
-// nextMessage blocks for the next message on eventType; skip means try again, stop means the context is done.
+// nextMessage blocks for the oldest message on eventType (publishers push left, so it pops right); skip means try again, stop means the context is done.
 func nextMessage(ctx context.Context, client *redis.Client, eventType string, jsonLogger *logger.Logger) (message string, skip, stop bool) {
-	result, err := client.BLPop(ctx, 5*time.Second, eventType).Result()
-	skip, stop = handleRunBLPopErrors(err, eventType, jsonLogger)
+	result, err := client.BRPop(ctx, 5*time.Second, eventType).Result()
+	skip, stop = handleRunBRPopErrors(err, eventType, jsonLogger)
 	if skip && err != nil && !errors.Is(err, redis.Nil) {
-		waitAfterBLPopError(ctx, blpopErrorBackoff)
+		waitAfterBRPopError(ctx, brpopErrorBackoff)
 	}
 	if skip || stop {
 		return "", skip, stop
 	}
 
-	// Defensive: a successful BLPOP returns exactly [key, value]; this trips only if the client library breaks that.
+	// Defensive: a successful BRPOP returns exactly [key, value]; this trips only if the client library breaks that.
 	if len(result) < 2 {
-		jsonLogger.Error(fmt.Errorf("%s: BLPop: unexpected result length %d, want 2", eventType, len(result)), nil)
+		jsonLogger.Error(fmt.Errorf("%s: BRPop: unexpected result length %d, want 2", eventType, len(result)), nil)
 		return "", true, false
 	}
 
 	return result[1], false, false
 }
 
-// blpopErrorBackoff is the pause after a failed BLPop, so a Redis outage is not retried in a tight loop.
-const blpopErrorBackoff = time.Second
+// brpopErrorBackoff is the pause after a failed BRPop, so a Redis outage is not retried in a tight loop.
+const brpopErrorBackoff = time.Second
 
-func waitAfterBLPopError(ctx context.Context, d time.Duration) {
+func waitAfterBRPopError(ctx context.Context, d time.Duration) {
 	select {
 	case <-ctx.Done():
 	case <-time.After(d):
 	}
 }
 
-func handleRunBLPopErrors(err error, eventType string, jsonLogger *logger.Logger) (shouldContinue, shouldReturn bool) {
+func handleRunBRPopErrors(err error, eventType string, jsonLogger *logger.Logger) (shouldContinue, shouldReturn bool) {
 	if errors.Is(err, redis.Nil) {
 		return true, false
 	}
@@ -457,7 +457,7 @@ func handleRunBLPopErrors(err error, eventType string, jsonLogger *logger.Logger
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return false, true
 		}
-		jsonLogger.Error(fmt.Errorf("%s: BLPop: %w", eventType, err), nil)
+		jsonLogger.Error(fmt.Errorf("%s: BRPop: %w", eventType, err), nil)
 		return true, false
 	}
 

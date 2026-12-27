@@ -95,7 +95,7 @@ Prometheus sends firing alerts to the Alertmanager (`infrastructure/alertmanager
 
 ## Lessons and limits
 
-- **The Redis pool must exceed the number of workers.** Every worker holds a connection while it waits in `BLPop`, so the worker needs more than its 24 event-type consumers: with the shared `REDIS_POOL_SIZE=10` the new `redis_pool_timeouts_total` showed hundreds of timeouts and the backlog gauges failed. The dev compose sets `WORKER_REDIS_POOL_SIZE` (default 40) for the worker; set the same in production.
+- **The Redis pool must exceed the number of workers.** Every worker holds a connection while it waits in `BRPop`, so the worker needs more than its 24 event-type consumers: with the shared `REDIS_POOL_SIZE=10` the new `redis_pool_timeouts_total` showed hundreds of timeouts and the backlog gauges failed. The dev compose sets `WORKER_REDIS_POOL_SIZE` (default 40) for the worker; set the same in production.
 - **cAdvisor on Docker Desktop for macOS** reports only the root cgroup (no per-container `name`), so the container panels stay empty there; on a Linux host they work. The Go and process metrics do not depend on it.
 - Time spent waiting in a queue is not measured (the messages carry no enqueue time); use `queue_length` and `outbox_oldest_pending_age_seconds`.
 - Postgres and Redis server internals need `postgres_exporter` and `redis_exporter`, which are not wired up.

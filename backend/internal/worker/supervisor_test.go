@@ -37,7 +37,7 @@ func (w *panicNTimesWorker) Run(ctx context.Context) {
 }
 
 // ctxAwareWorker returns from Run as soon as ctx is done, simulating a blocking
-// call (e.g. BLPop) that woke up because of shutdown rather than an error.
+// call (e.g. BRPop) that woke up because of shutdown rather than an error.
 type ctxAwareWorker struct {
 	calls atomic.Int32
 }
