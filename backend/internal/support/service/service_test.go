@@ -88,7 +88,7 @@ func TestReadsAreScopedToTheOwner(t *testing.T) {
 				return err
 			},
 			"after": func(a supportdomain.Actor) error {
-				_, err := s.GetMessagesAfter(ctx, "chat-1", messageID, a)
+				_, _, err := s.GetMessagesAfter(ctx, "chat-1", messageID, a)
 				return err
 			},
 			"read": func(a supportdomain.Actor) error {
@@ -112,7 +112,7 @@ func TestReadsAreScopedToTheOwner(t *testing.T) {
 		}
 
 		Convey("When the message id is not a UUID", func() {
-			_, afterErr := s.GetMessagesAfter(ctx, "chat-1", "x", owner)
+			_, _, afterErr := s.GetMessagesAfter(ctx, "chat-1", "x", owner)
 			_, readErr := s.MarkRead(ctx, "chat-1", "x", owner)
 			So(errors.Is(afterErr, supportdomain.ErrInvalidMessageID), ShouldBeTrue)
 			So(errors.Is(readErr, supportdomain.ErrInvalidMessageID), ShouldBeTrue)
@@ -226,6 +226,62 @@ func TestReopen(t *testing.T) {
 			for _, step := range []string{"lock", "reopen"} {
 				repo.errs = map[string]error{step: testutil.ErrDBUnexpected}
 				So(errors.Is(s.Reopen(ctx, "chat-1", staff), testutil.ErrDBUnexpected), ShouldBeTrue)
+			}
+		})
+	})
+}
+
+func TestMessagesAfterPaging(t *testing.T) {
+	Convey("Given a reconnected client", t, func() {
+		repo := newTestRepo(supportdomain.ChatOpen)
+		var actions []*auditdomain.AdminAction
+		s := newTestService(repo, &actions)
+
+		for following, want := range map[int]bool{supportdomain.MaxMessagesAfter: false, supportdomain.MaxMessagesAfter + 30: true} {
+			repo.following = following
+			list, hasMore, err := s.GetMessagesAfter(context.Background(), "chat-1", "22222222-2222-4222-8222-222222222222", supportdomain.Actor{ID: "user-1"})
+
+			So(err, ShouldBeNil)
+			So(list, ShouldHaveLength, supportdomain.MaxMessagesAfter)
+			So(hasMore, ShouldEqual, want)
+		}
+	})
+}
+
+func TestMarkReadStaffNotifications(t *testing.T) {
+	ctx := context.Background()
+	const upTo = "22222222-2222-4222-8222-222222222222"
+	staff := supportdomain.Actor{ID: "admin-1", Staff: true}
+
+	Convey("Given a chat with unread messages", t, func() {
+		repo := newTestRepo(supportdomain.ChatOpen)
+		var actions []*auditdomain.AdminAction
+		s := newTestService(repo, &actions)
+		mark := func(actor supportdomain.Actor) error {
+			_, err := s.MarkRead(ctx, "chat-1", upTo, actor)
+			return err
+		}
+
+		Convey("The staff reading clears their notifications under the chat lock", func() {
+			So(mark(staff), ShouldBeNil)
+			So(repo.calls, ShouldResemble, []string{"get", "lock", "read", "readNotes"})
+		})
+
+		Convey("The user reading leaves the notifications alone", func() {
+			So(mark(supportdomain.Actor{ID: "user-1"}), ShouldBeNil)
+			So(repo.calls, ShouldResemble, []string{"get", "read"})
+		})
+
+		Convey("Nothing newly read clears nothing", func() {
+			repo.marked = 0
+			So(mark(staff), ShouldBeNil)
+			So(repo.calls, ShouldResemble, []string{"get", "lock", "read"})
+		})
+
+		Convey("A failure of the lock or of the clearing is reported", func() {
+			for _, step := range []string{"lock", "readNotes"} {
+				repo.errs = map[string]error{step: testutil.ErrDBUnexpected}
+				So(errors.Is(mark(staff), testutil.ErrDBUnexpected), ShouldBeTrue)
 			}
 		})
 	})

@@ -35,3 +35,13 @@ func TestNewMessageValidate(t *testing.T) {
 		})
 	})
 }
+
+func TestChatVisibleTo(t *testing.T) {
+	Convey("Given a chat of user-1", t, func() {
+		chat := &Chat{UserID: "user-1"}
+
+		So(chat.VisibleTo(Actor{ID: "user-1"}), ShouldBeTrue)
+		So(chat.VisibleTo(Actor{ID: "user-2"}), ShouldBeFalse)
+		So(chat.VisibleTo(Actor{ID: "admin-1", Staff: true}), ShouldBeTrue)
+	})
+}

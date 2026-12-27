@@ -23,8 +23,8 @@ func TestSocketMetrics(t *testing.T) {
 			closeFirst := m.Connected("user")
 			m.Connected("user")
 			closeFirst("slow")
-			m.Command("staff", "message", true)
-			m.Command("staff", "read", false)
+			m.Command("staff", "message", CommandOK)
+			m.Command("staff", "read", CommandFailed)
 
 			So(value("support_ws_connections", map[string]string{"audience": "user"}), ShouldEqual, 1)
 			So(value("support_ws_disconnects_total", map[string]string{"audience": "user", "reason": "slow"}), ShouldEqual, 1)
@@ -36,7 +36,7 @@ func TestSocketMetrics(t *testing.T) {
 			var none *SocketMetrics
 			none.Connected("user")("client")
 			none.Disconnected("user", "client")
-			none.Command("user", "message", true)
+			none.Command("user", "message", CommandOK)
 		})
 	})
 }

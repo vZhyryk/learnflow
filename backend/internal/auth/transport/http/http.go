@@ -37,8 +37,6 @@ type AuthRouteChains struct {
 	PassReset      alice.Chain
 	EmailVerify    alice.Chain
 	StaticWithAuth alice.Chain
-	Socket         alice.Chain
-	StaffSocket    alice.Chain
 }
 
 // NewHTTPHandler returns a new auth HTTP Handler.

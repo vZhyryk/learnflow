@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,20 +24,11 @@ type authResult struct {
 	err     error
 }
 
-func dial(ctx context.Context, t *testing.T, url string) *websocket.Conn {
-	t.Helper()
-
-	client, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(url, "http"), nil)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	if resp.Body != nil {
-		if err := resp.Body.Close(); err != nil {
-			t.Log(err)
-		}
-	}
-
-	return client
+// shorten sets a timing variable for one test and returns how to restore it.
+func shorten(v *time.Duration, d time.Duration) (restore func()) {
+	previous := *v
+	*v = d
+	return func() { *v = previous }
 }
 
 // dialAuth runs Authenticate on a real connection, sends first and returns the outcome and the close status.
@@ -65,8 +57,7 @@ func dialAuth(t *testing.T, first string, wait time.Duration, verify VerifyFunc)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	client := dial(ctx, t, server.URL)
-	defer client.CloseNow() //nolint:errcheck // test cleanup
+	client := testutil.DialSocket(ctx, t, server.URL)
 
 	if first != "" {
 		if err := client.Write(ctx, websocket.MessageText, []byte(first)); err != nil {
@@ -107,6 +98,7 @@ func TestAuthenticate(t *testing.T) {
 			{name: "the message is not JSON", first: "{", status: websocket.StatusUnsupportedData, client: true},
 			{name: "the first type is wrong", first: `{"type":"support.message"}`, status: websocket.StatusPolicyViolation, client: true},
 			{name: "the token is invalid", first: auth, err: authdomain.ErrInvalidToken, status: websocket.StatusPolicyViolation, client: true},
+			{name: "the token has expired", first: auth, err: authdomain.ErrTokenExpired, status: websocket.StatusPolicyViolation, client: true},
 			{name: "the token is blocked", first: auth, blocked: true, status: websocket.StatusPolicyViolation, client: true},
 			{name: "the blocklist is offline", first: auth, err: testutil.ErrRedisUnavailable, status: websocket.StatusTryAgainLater},
 		} {
@@ -118,9 +110,14 @@ func TestAuthenticate(t *testing.T) {
 			})
 		}
 
-		Convey("When the client stays silent", func() {
-			got, _ := dialAuth(t, "", 100*time.Millisecond, verifyWith(false, nil))
+		Convey("When the client stays silent, the auth timeout ends the wait", func() {
+			defer shorten(&authTimeout, 50*time.Millisecond)()
+
+			started := time.Now()
+			got, _ := dialAuth(t, "", 3*time.Second, verifyWith(false, nil))
+			So(errors.Is(got.err, context.DeadlineExceeded), ShouldBeTrue)
 			So(errors.Is(got.err, ErrClient), ShouldBeTrue)
+			So(time.Since(started), ShouldBeLessThan, time.Second)
 		})
 	})
 }
@@ -131,15 +128,19 @@ const (
 	otherMsg = `{"type":"support.message","token":"other"}`
 )
 
-// byToken treats "good" and "fresh" as user-1, "other" as another user and anything else as invalid.
+// byToken treats "good" and "fresh" as user-1, "promoted" as user-1 with another role, "other" as another user and
+// anything else as invalid.
 func byToken(revoked *atomic.Bool) VerifyFunc {
 	return func(_ context.Context, token string) (authdomain.Identity, bool, error) {
-		users := map[string]string{"good": "user-1", "fresh": "user-1", "other": "user-2"}
-		id, ok := users[token]
+		users := map[string]authdomain.User{
+			"good": {ID: "user-1"}, "fresh": {ID: "user-1"}, "other": {ID: "user-2"},
+			"promoted": {ID: "user-1", Role: authdomain.RoleAdmin},
+		}
+		user, ok := users[token]
 		if !ok {
 			return authdomain.Identity{}, false, authdomain.ErrInvalidToken
 		}
-		return authdomain.Identity{User: &authdomain.User{ID: id}}, revoked.Load(), nil
+		return authdomain.Identity{User: &user}, revoked.Load(), nil
 	}
 }
 
@@ -185,15 +186,13 @@ func talk(t *testing.T, verify VerifyFunc, afterAuth func(), messages ...string)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	client := dial(ctx, t, server.URL)
-	defer client.CloseNow() //nolint:errcheck // test cleanup
+	client := testutil.DialSocket(ctx, t, server.URL)
 
 	for i, message := range messages {
 		if err := client.Write(ctx, websocket.MessageText, []byte(message)); err != nil {
 			t.Fatalf("write: %v", err)
 		}
 		if i == 0 && afterAuth != nil {
-			time.Sleep(30 * time.Millisecond)
 			afterAuth()
 		}
 	}
@@ -221,6 +220,7 @@ func TestSessionRead(t *testing.T) {
 		}{
 			{"a message has a bad token", `{"type":"support.message","token":"x"}`, websocket.StatusPolicyViolation},
 			{"a message has another user's token", otherMsg, websocket.StatusPolicyViolation},
+			{"the user's role has changed", `{"type":"support.message","token":"promoted"}`, websocket.StatusPolicyViolation},
 			{"a message is not JSON", "{", websocket.StatusUnsupportedData},
 		} {
 			Convey("When "+tc.name+", it is not delivered", func() {
@@ -231,11 +231,19 @@ func TestSessionRead(t *testing.T) {
 		}
 
 		Convey("When the token is revoked while the client is silent", func() {
-			previous := recheckInterval
-			recheckInterval = 10 * time.Millisecond
-			defer func() { recheckInterval = previous }()
+			defer shorten(&recheckInterval, 10*time.Millisecond)()
 
-			_, status := talk(t, byToken(revoked), func() { revoked.Store(true) }, authMsg)
+			// Revoke only after the auth message has passed, so that the recheck is what closes.
+			authed := make(chan struct{})
+			var once sync.Once
+			check := byToken(revoked)
+			verify := func(ctx context.Context, token string) (authdomain.Identity, bool, error) {
+				id, blocked, err := check(ctx, token)
+				once.Do(func() { close(authed) })
+				return id, blocked, err
+			}
+
+			_, status := talk(t, verify, func() { <-authed; revoked.Store(true) }, authMsg)
 			So(status, ShouldEqual, websocket.StatusPolicyViolation)
 		})
 	})
@@ -245,9 +253,7 @@ func TestSessionRead(t *testing.T) {
 func silent(t *testing.T, recheck func() (bool, error)) websocket.StatusCode {
 	t.Helper()
 
-	previous := recheckInterval
-	recheckInterval = 10 * time.Millisecond
-	defer func() { recheckInterval = previous }()
+	defer shorten(&recheckInterval, 10*time.Millisecond)()
 
 	calls := &atomic.Int32{}
 	_, status := talk(t, func(context.Context, string) (authdomain.Identity, bool, error) {
@@ -278,9 +284,9 @@ func TestSessionRecheckFailures(t *testing.T) {
 
 func TestCloseFailureIsNotFatal(t *testing.T) {
 	Convey("Given a reason longer than a close frame allows", t, func() {
-		done := make(chan struct{})
+		// Closed only on a normal return: a panic in Close must not count.
+		returned := make(chan struct{})
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			defer close(done)
 			conn, err := websocket.Accept(w, r, nil)
 			if err != nil {
 				return
@@ -288,18 +294,18 @@ func TestCloseFailureIsNotFatal(t *testing.T) {
 			lg := testutil.NewTestLogger()
 			Close(conn, lg, r, websocket.StatusNormalClosure, strings.Repeat("x", 200))
 			CloseNow(conn, lg, r)
+			close(returned)
 		}))
 		defer server.Close()
 
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		client := dial(ctx, t, server.URL)
-		defer client.CloseNow() //nolint:errcheck // test cleanup
+		client := testutil.DialSocket(ctx, t, server.URL)
 
 		Convey("Closing only logs the failure and still returns", func() {
 			_, _, err := client.Read(ctx)
 			So(err, ShouldNotBeNil)
-			<-done
+			So(arrives(returned), ShouldBeTrue)
 		})
 	})
 }
@@ -307,15 +313,19 @@ func TestCloseFailureIsNotFatal(t *testing.T) {
 func TestSessionKeepAliveAndReadLimit(t *testing.T) {
 	Convey("Given an authenticated connection", t, func() {
 		Convey("When the client stops answering pings, the server drops it", func() {
-			previousPing, previousPong := pingInterval, pongTimeout
-			pingInterval, pongTimeout = 10*time.Millisecond, 20*time.Millisecond
-			defer func() { pingInterval, pongTimeout = previousPing, previousPong }()
+			defer shorten(&pingInterval, 10*time.Millisecond)()
+			defer shorten(&pongTimeout, 20*time.Millisecond)()
 
-			done := make(chan error, 1)
+			type outcome struct {
+				err    error
+				reason string
+				expiry error
+			}
+			done := make(chan outcome, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := websocket.Accept(w, r, nil)
 				if err != nil {
-					done <- err
+					done <- outcome{err: err}
 					return
 				}
 				lg := testutil.NewTestLogger()
@@ -325,19 +335,31 @@ func TestSessionKeepAliveAndReadLimit(t *testing.T) {
 				session, err := Authenticate(ctx, conn, lg, r, verifyWith(false, nil))
 				if err == nil {
 					_, err = session.Read(ctx)
+					done <- outcome{err, session.CloseReason(), ctx.Err()}
+					return
 				}
-				done <- err
+				done <- outcome{err: err}
 			}))
 			defer server.Close()
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			client := dial(ctx, t, server.URL)
-			defer client.CloseNow() //nolint:errcheck // test cleanup
+			client := testutil.DialSocket(ctx, t, server.URL)
 			So(client.Write(ctx, websocket.MessageText, []byte(authMsg)), ShouldBeNil)
 
 			// The client never reads, so it never sends a pong.
-			So(errors.Is(<-done, ErrClient), ShouldBeTrue)
+			got := <-done
+			So(errors.Is(got.err, ErrClient), ShouldBeTrue)
+			So(got.reason, ShouldEqual, ReasonPingTimeout)
+			So(got.expiry, ShouldBeNil)
+		})
+
+		Convey("When the longest body arrives escaped, with a token, it fits the limit", func() {
+			long := `{"type":"bye","token":"good","data":{"body":"` + strings.Repeat(`\u0001`, 4000) + `"},"pad":"` +
+				strings.Repeat("x", 4096) + `"}`
+			got, status := talk(t, byToken(&atomic.Bool{}), nil, authMsg, long)
+			So(got, ShouldResemble, []string{"bye"})
+			So(status, ShouldEqual, websocket.StatusNormalClosure)
 		})
 
 		Convey("When a frame is over the limit, the connection closes", func() {
@@ -349,13 +371,24 @@ func TestSessionKeepAliveAndReadLimit(t *testing.T) {
 	})
 }
 
-// heldRecheck makes the first recheck of "good" wait and then fail, as if the token expired meanwhile.
-func heldRecheck() (verify VerifyFunc, checking, release chan struct{}) {
-	checking, release = make(chan struct{}), make(chan struct{})
+// heldRecheck makes the first recheck of "good" wait and then fail, as if the token expired meanwhile. rechecked
+// gets a signal for every check of "fresh" made after the release.
+func heldRecheck() (verify VerifyFunc, checking, release, rechecked chan struct{}) {
+	checking, release, rechecked = make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
 	calls := &atomic.Int32{}
 	verify = func(_ context.Context, token string) (authdomain.Identity, bool, error) {
 		id := authdomain.Identity{User: &authdomain.User{ID: "user-1"}}
 		if token != "good" || calls.Add(1) != 2 {
+			select {
+			case <-release:
+				if token == "fresh" {
+					select {
+					case rechecked <- struct{}{}:
+					default:
+					}
+				}
+			default:
+			}
 			return id, false, nil
 		}
 		close(checking)
@@ -363,7 +396,7 @@ func heldRecheck() (verify VerifyFunc, checking, release chan struct{}) {
 		return authdomain.Identity{}, false, authdomain.ErrInvalidToken
 	}
 
-	return verify, checking, release
+	return verify, checking, release, rechecked
 }
 
 // countCommands serves a session that reports every delivered command and returns the client side.
@@ -386,7 +419,7 @@ func countCommands(ctx context.Context, t *testing.T, verify VerifyFunc) (client
 			}
 		}
 	}))
-	client = dial(ctx, t, server.URL)
+	client = testutil.DialSocket(ctx, t, server.URL)
 	t.Cleanup(func() {
 		client.CloseNow() //nolint:errcheck,gosec // test cleanup
 		server.Close()
@@ -409,11 +442,9 @@ func TestSessionRecheckOfAReplacedToken(t *testing.T) {
 	defer cancel()
 
 	Convey("Given a recheck of the old token that is still running", t, func() {
-		previous := recheckInterval
-		recheckInterval = 10 * time.Millisecond
-		defer func() { recheckInterval = previous }()
+		defer shorten(&recheckInterval, 10*time.Millisecond)()
 
-		verify, checking, release := heldRecheck()
+		verify, checking, release, rechecked := heldRecheck()
 		client, delivered := countCommands(ctx, t, verify)
 		send := func(message string) {
 			So(client.Write(ctx, websocket.MessageText, []byte(message)), ShouldBeNil)
@@ -428,7 +459,8 @@ func TestSessionRecheckOfAReplacedToken(t *testing.T) {
 			So(arrives(delivered), ShouldBeTrue)
 
 			close(release)
-			time.Sleep(50 * time.Millisecond)
+			// The watcher is past the stale failure once it checks the new token again.
+			So(arrives(rechecked), ShouldBeTrue)
 			send(command)
 			So(arrives(delivered), ShouldBeTrue)
 		})
@@ -443,6 +475,8 @@ func TestCloseReason(t *testing.T) {
 			want string
 		}{
 			{websocket.StatusPolicyViolation, "unauthorized", ReasonUnauthorized},
+			{websocket.StatusPolicyViolation, "token expired", ReasonTokenExpired},
+			{websocket.StatusPolicyViolation, "too many auth messages", ReasonProtocol},
 			{websocket.StatusPolicyViolation, "auth expected", ReasonProtocol},
 			{websocket.StatusUnsupportedData, "invalid JSON", ReasonProtocol},
 			{websocket.StatusTryAgainLater, "try again later", ReasonUnavailable},
@@ -458,6 +492,40 @@ func TestCloseReason(t *testing.T) {
 			s.setReason(ReasonSlow)
 			s.setReason(ReasonProtocol)
 			So(s.CloseReason(), ShouldEqual, ReasonSlow)
+		})
+	})
+}
+
+func TestRepeatedAuthLimit(t *testing.T) {
+	const fresh = `{"type":"auth","token":"fresh"}`
+
+	Convey("Given an authenticated connection", t, func() {
+		var verified atomic.Int32
+		good := verifyWith(false, nil)
+		verify := func(ctx context.Context, token string) (authdomain.Identity, bool, error) {
+			verified.Add(1)
+			return good(ctx, token)
+		}
+
+		Convey("The sixth repeated auth in a window closes it without a lookup", func() {
+			messages := make([]string, 0, maxRepeatedAuth+2)
+			messages = append(messages, authMsg)
+			for range maxRepeatedAuth + 1 {
+				messages = append(messages, fresh)
+			}
+			_, status := talk(t, verify, nil, messages...)
+
+			So(status, ShouldEqual, websocket.StatusPolicyViolation)
+			So(verified.Load(), ShouldEqual, maxRepeatedAuth+1)
+		})
+
+		Convey("A new window starts the count again", func() {
+			s, now := &Session{}, time.Now()
+			for range maxRepeatedAuth {
+				So(s.allowAuth(now), ShouldBeTrue)
+			}
+			So(s.allowAuth(now), ShouldBeFalse)
+			So(s.allowAuth(now.Add(repeatedAuthWindow)), ShouldBeTrue)
 		})
 	})
 }

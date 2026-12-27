@@ -66,9 +66,8 @@ func withSocket(ctx context.Context, t *testing.T, serve func(*Session)) *websoc
 		serve(&Session{Conn: conn, lg: lg, r: r})
 		<-done
 	}))
-	client := dial(ctx, t, server.URL)
+	client := testutil.DialSocket(ctx, t, server.URL)
 	t.Cleanup(func() {
-		client.CloseNow() //nolint:errcheck,gosec // test cleanup
 		close(done)
 		server.Close()
 	})
@@ -96,7 +95,9 @@ func TestClient(t *testing.T) {
 		})
 
 		Convey("A client whose queue is full is disconnected without blocking the sender", func() {
+			sessions := make(chan *Session, 1)
 			client := withSocket(ctx, t, func(s *Session) {
+				sessions <- s
 				slow := &Client{session: s, queue: make(chan ServerMessage, 1)}
 				for range 5 {
 					slow.Send(ServerMessage{Type: "message"})
@@ -106,6 +107,7 @@ func TestClient(t *testing.T) {
 			_, _, err := client.Read(ctx)
 			So(err, ShouldNotBeNil)
 			So(ctx.Err(), ShouldBeNil)
+			So((<-sessions).CloseReason(), ShouldEqual, ReasonSlow)
 		})
 
 		Convey("The context carries the client", func() {

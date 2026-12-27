@@ -11,16 +11,21 @@ import (
 
 	authdomain "learnflow_backend/internal/auth/domain"
 	"learnflow_backend/internal/infrastructure/logger"
-	appcontext "learnflow_backend/internal/shared/context"
 
 	"github.com/coder/websocket"
 )
 
-// authTimeout is how long a new connection may take to send its auth message.
-const authTimeout = 5 * time.Second
+// authTimeout is how long a new connection may take to send its auth message; a variable for tests.
+var authTimeout = 5 * time.Second
 
 // recheckInterval is how often the last token of a silent connection is verified again; a variable for tests.
 var recheckInterval = 30 * time.Second
+
+// A client sends "auth" once per token refresh; each one costs a blocklist lookup.
+const (
+	maxRepeatedAuth    = 5
+	repeatedAuthWindow = time.Minute
+)
 
 // readLimit caps one client frame; a 4000-character body with escaping and a token fits.
 const readLimit = 32 << 10
@@ -47,6 +52,10 @@ type Session struct {
 	verify VerifyFunc
 	lg     *logger.Logger
 	r      *http.Request
+
+	// Only the reading goroutine touches these two.
+	authCount int
+	authSince time.Time
 
 	mu     sync.Mutex
 	token  string
@@ -95,6 +104,10 @@ func (s *Session) Read(ctx context.Context) (ClientMessage, error) {
 		if err != nil {
 			return ClientMessage{}, err
 		}
+		if msg.Type == "auth" && !s.allowAuth(time.Now()) {
+			s.close(websocket.StatusPolicyViolation, "too many auth messages")
+			return ClientMessage{}, fmt.Errorf("%w: too many auth messages", ErrClient)
+		}
 		if err := s.check(ctx, msg.Token); err != nil {
 			return ClientMessage{}, fmt.Errorf("ws.Read: %w", err)
 		}
@@ -102,6 +115,16 @@ func (s *Session) Read(ctx context.Context) (ClientMessage, error) {
 			return msg, nil
 		}
 	}
+}
+
+// allowAuth counts a repeated "auth" in a fixed window.
+func (s *Session) allowAuth(now time.Time) bool {
+	if now.Sub(s.authSince) >= repeatedAuthWindow {
+		s.authSince, s.authCount = now, 0
+	}
+	s.authCount++
+
+	return s.authCount <= maxRepeatedAuth
 }
 
 func (s *Session) readAuth(ctx context.Context) (ClientMessage, error) {
@@ -154,6 +177,9 @@ func (s *Session) check(ctx context.Context, token string) error {
 func (s *Session) inspect(ctx context.Context, token string) (websocket.StatusCode, string, error) {
 	id, blocked, err := s.verify(ctx, token)
 	switch {
+	case errors.Is(err, authdomain.ErrTokenExpired):
+		// Apart from "unauthorized": the frontend refreshes the token instead of logging out.
+		return websocket.StatusPolicyViolation, "token expired", fmt.Errorf("%w: %w", ErrClient, err)
 	case errors.Is(err, authdomain.ErrInvalidToken):
 		return websocket.StatusPolicyViolation, "unauthorized", fmt.Errorf("%w: %w", ErrClient, err)
 	case err != nil:
@@ -255,8 +281,5 @@ func (s *Session) close(code websocket.StatusCode, reason string) {
 }
 
 func (s *Session) logError(err error) {
-	s.lg.Error(err, map[string]any{
-		"path":       s.r.URL.Path,
-		"request_id": appcontext.RequestIDFromContext(s.r.Context()),
-	})
+	logError(s.lg, s.r, err)
 }

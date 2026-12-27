@@ -67,7 +67,8 @@ func newRateLimitFixture(t *testing.T) *rateLimitFixture {
 	t.Helper()
 
 	route := newTestRealRedisRouteHandler(t)
-	f := &rateLimitFixture{route: route, chains: route.buildChains(), suffix: time.Now().UnixNano()}
+	chains, _ := route.buildChains()
+	f := &rateLimitFixture{route: route, chains: chains, suffix: time.Now().UnixNano()}
 	f.ip = uniqueTestAddr(f.suffix)
 	f.echo = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, err := io.ReadAll(r.Body)
@@ -169,7 +170,8 @@ func TestRateLimitedChainsFailClosed_Integration(t *testing.T) {
 		Convey("When Redis is unreachable, the limiter fails closed with 500", func() {
 			f.route.App.Redis = testutil.UnreachableRedisInstance()
 
-			w := postJSON(f.route.buildChains().Register.Then(f.echo), f.ip, `{}`)
+			chains, _ := f.route.buildChains()
+			w := postJSON(chains.Register.Then(f.echo), f.ip, `{}`)
 
 			So(w.Code, ShouldEqual, http.StatusInternalServerError)
 			So(f.gotBody, ShouldBeEmpty)
@@ -230,7 +232,8 @@ func TestHelperRoutesLimiting_Integration(t *testing.T) {
 		route.App.DB = testutil.NewTestPool(t)
 		route.App.Config.Limiter.Rps, route.App.Config.Limiter.Burst = 100, 100
 		mux := http.NewServeMux()
-		route.registerHelperRoutes(mux, route.buildChains().Static)
+		chains, _ := route.buildChains()
+		route.registerHelperRoutes(mux, chains.Static)
 		addr := uniqueTestAddr(time.Now().UnixNano())
 		get := func(path string) int {
 			r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, http.NoBody)

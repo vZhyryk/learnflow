@@ -40,10 +40,24 @@ func TestLimits(t *testing.T) {
 			}
 			So(l.allow("u", false), ShouldBeFalse)
 		})
+	})
+}
+
+func TestLimitsReconnect(t *testing.T) {
+	Convey("Given the per-user limits", t, func() {
+		l := newLimits()
+		now := time.Unix(1000, 0)
+		l.now = func() time.Time { return now }
 
 		Convey("Reconnecting keeps the counters until they expire", func() {
 			So(l.connect("u"), ShouldBeTrue)
 			So(l.allow("u", true), ShouldBeTrue)
+			l.disconnect("u")
+			So(l.connect("u"), ShouldBeTrue)
+			for range maxMessages - 1 {
+				So(l.allow("u", true), ShouldBeTrue)
+			}
+			So(l.allow("u", true), ShouldBeFalse)
 			l.disconnect("u")
 			So(l.users, ShouldContainKey, "u")
 

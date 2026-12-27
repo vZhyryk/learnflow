@@ -45,12 +45,9 @@ func (s *Service) SendStaffMessage(ctx context.Context, chatID, staffID string, 
 		ownerID string
 	)
 	err := s.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		chat, err := s.repo.GetChatForUpdate(ctx, chatID)
+		chat, err := s.lockOpenChat(ctx, chatID)
 		if err != nil {
 			return err
-		}
-		if chat.Status != supportdomain.ChatOpen {
-			return supportdomain.ErrChatClosed
 		}
 		ownerID = chat.UserID
 		if created, err = s.repo.CreateMessage(ctx, chatID, staffID, msg); err != nil {
@@ -75,7 +72,7 @@ func (s *Service) checkVisible(ctx context.Context, chatID string, actor support
 	if err != nil {
 		return nil, err
 	}
-	if !actor.Staff && chat.UserID != actor.ID {
+	if !chat.VisibleTo(actor) {
 		return nil, supportdomain.ErrChatNotFound
 	}
 	return chat, nil
@@ -93,19 +90,23 @@ func (s *Service) GetMessages(ctx context.Context, chatID string, actor supportd
 	return list, total, nil
 }
 
-// GetMessagesAfter returns what followed afterID, oldest first, for a client that reconnected.
-func (s *Service) GetMessagesAfter(ctx context.Context, chatID, afterID string, actor supportdomain.Actor) ([]*supportdomain.Message, error) {
+// GetMessagesAfter returns what followed afterID, oldest first, for a client that reconnected; hasMore says that the
+// page is full and the rest has to be asked for after its last message.
+func (s *Service) GetMessagesAfter(ctx context.Context, chatID, afterID string, actor supportdomain.Actor) ([]*supportdomain.Message, bool, error) {
 	if !validator.IsValidUUID(afterID) {
-		return nil, supportdomain.ErrInvalidMessageID
+		return nil, false, supportdomain.ErrInvalidMessageID
 	}
 	if _, err := s.checkVisible(ctx, chatID, actor); err != nil {
-		return nil, fmt.Errorf("service.GetMessagesAfter: %w", err)
+		return nil, false, fmt.Errorf("service.GetMessagesAfter: %w", err)
 	}
-	list, err := s.repo.ListMessagesAfter(ctx, chatID, afterID, supportdomain.MaxMessagesAfter)
+	list, err := s.repo.ListMessagesAfter(ctx, chatID, afterID, supportdomain.MaxMessagesAfter+1)
 	if err != nil {
-		return nil, fmt.Errorf("service.GetMessagesAfter: %w", err)
+		return nil, false, fmt.Errorf("service.GetMessagesAfter: %w", err)
 	}
-	return list, nil
+	if len(list) > supportdomain.MaxMessagesAfter {
+		return list[:supportdomain.MaxMessagesAfter], true, nil
+	}
+	return list, false, nil
 }
 
 // MarkRead marks the other side's messages up to upToID as read and returns how many changed.
@@ -117,7 +118,7 @@ func (s *Service) MarkRead(ctx context.Context, chatID, upToID string, actor sup
 	if err != nil {
 		return 0, fmt.Errorf("service.MarkRead: %w", err)
 	}
-	changed, err := s.repo.MarkRead(ctx, chatID, upToID, actor.Staff)
+	changed, err := s.markRead(ctx, chatID, upToID, actor)
 	if err != nil {
 		return 0, fmt.Errorf("service.MarkRead: %w", err)
 	}
@@ -125,10 +126,30 @@ func (s *Service) MarkRead(ctx context.Context, chatID, upToID string, actor sup
 		s.broadcaster.Broadcast(ctx, supportdomain.Event{
 			Type:       supportdomain.EventRead,
 			ChatUserID: chat.UserID,
-			Read:       &supportdomain.ReadReceipt{ChatID: chatID, UpTo: upToID, Count: changed},
+			Read:       &supportdomain.ReadReceipt{ChatID: chatID, UpTo: upToID, Count: changed, ByStaff: actor.Staff},
 		})
 	}
 	return changed, nil
+}
+
+// markRead also clears the staff notifications; the chat lock keeps a new message from losing its notification.
+func (s *Service) markRead(ctx context.Context, chatID, upToID string, actor supportdomain.Actor) (int64, error) {
+	if !actor.Staff {
+		return s.repo.MarkRead(ctx, chatID, upToID, false)
+	}
+
+	var changed int64
+	err := s.transactor.InTransaction(ctx, func(ctx context.Context) error {
+		if _, err := s.repo.GetChatForUpdate(ctx, chatID); err != nil {
+			return err
+		}
+		var err error
+		if changed, err = s.repo.MarkRead(ctx, chatID, upToID, true); err != nil || changed == 0 {
+			return err
+		}
+		return s.repo.ReadStaffNotifications(ctx, chatID)
+	})
+	return changed, err
 }
 
 // CountUnread returns how many support replies the user has not read.

@@ -1648,7 +1648,9 @@ CREATE TABLE support_chats (
     created_at  timestamptz NOT NULL DEFAULT now(),
     updated_at  timestamptz NOT NULL DEFAULT now(),
     -- [closed_at]: added in migration 000027 — bounds the 30-day reopen window.
-    closed_at   timestamptz
+    closed_at   timestamptz,
+    -- [support_chats_closed_at_check]: added in migration 000027 — a chat is closed exactly when it has closed_at.
+    CONSTRAINT support_chats_closed_at_check CHECK ((status = 'closed') = (closed_at IS NOT NULL))
 );
 
 -- [Partial unique WHERE status='open']: Allows one open chat per user at a time.

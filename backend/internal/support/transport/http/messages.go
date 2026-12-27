@@ -27,12 +27,12 @@ func (h *Handler) getMessages(w http.ResponseWriter, r *http.Request, staff bool
 	actor := supportdomain.Actor{ID: user.ID, Staff: staff}
 
 	if r.URL.Query().Has("after") {
-		messages, err := h.svc.GetMessagesAfter(r.Context(), id, r.URL.Query().Get("after"), actor)
+		messages, hasMore, err := h.svc.GetMessagesAfter(r.Context(), id, r.URL.Query().Get("after"), actor)
 		if err != nil {
 			h.handleErrorResponse(w, r, err)
 			return
 		}
-		h.write(w, r, helpers.Envelope{"messages": messages})
+		h.write(w, r, helpers.Envelope{"messages": messages, "has_more": hasMore})
 		return
 	}
 

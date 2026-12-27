@@ -21,7 +21,7 @@ groups:
   - name: learnflow-workers
     rules:
       - alert: WorkerBusy
-        expr: sum by (worker) (rate(worker_process_duration_seconds_sum[5m]) or rate(poller_tick_duration_seconds_sum[5m])) > 0.8
+        expr: avg by (worker) (sum by (worker, instance) (rate(worker_process_duration_seconds_sum[5m]) or rate(poller_tick_duration_seconds_sum[5m]))) > 0.8
         for: 10m
         labels:
           severity: warning
@@ -113,6 +113,14 @@ groups:
         annotations:
           summary: "Chat events could not be published to Redis: messages are saved but not delivered live"
 
+      - alert: SupportRelaySilent
+        expr: time() - min by (instance) (support_ws_relay_last_received_timestamp_seconds) > 60
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Replica {{ $labels.instance }} receives nothing from Redis Pub/Sub: its sockets get no live events"
+
       - alert: SupportSocketsDropped
         expr: sum(increase(support_ws_disconnects_total{reason=~"unavailable|internal"}[10m])) > 10
         labels:
@@ -126,7 +134,7 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: "Over a quarter of chat commands end in an error"
+          summary: "Over a quarter of chat commands fail on the server"
 
   - name: learnflow-resources
     rules:

@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -140,16 +139,7 @@ func registerSocket(ctx context.Context, t *testing.T, hub *ws.Hub) *websocket.C
 	}))
 	t.Cleanup(backend.Close)
 
-	client, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(backend.URL, "http"), nil)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	if resp.Body != nil {
-		if err := resp.Body.Close(); err != nil {
-			t.Log(err)
-		}
-	}
-	t.Cleanup(func() { client.CloseNow() }) //nolint:errcheck,gosec // test cleanup
+	client := testutil.DialSocket(ctx, t, backend.URL)
 	if err := client.Write(ctx, websocket.MessageText, []byte(`{"type":"auth","token":"t"}`)); err != nil {
 		t.Fatalf("auth: %v", err)
 	}
@@ -171,16 +161,59 @@ func TestServeClosesSocketsOnShutdown(t *testing.T) {
 		go func() { done <- srv.Serve() }()
 		time.Sleep(200 * time.Millisecond)
 
-		Convey("SIGTERM closes it as going away and Serve returns", func() {
-			status := make(chan websocket.StatusCode, 1)
-			go func() {
-				_, _, err := client.Read(ctx)
-				status <- websocket.CloseStatus(err)
-			}()
+		Convey("SIGTERM closes it as going away, and Serve waits for the close to finish", func() {
+			sendSIGTERM(t)
+
+			// The client is not reading yet, so the close handshake cannot complete.
+			select {
+			case err := <-done:
+				t.Fatalf("Serve returned before the socket was closed: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+
+			_, _, err := client.Read(ctx)
+			So(websocket.CloseStatus(err), ShouldEqual, websocket.StatusGoingAway)
+			So(waitForServe(t, done), ShouldBeNil)
+		})
+	})
+}
+
+// idleBus is a bus that only reports when the subscription starts and ends.
+type idleBus struct{ started, stopped chan struct{} }
+
+func (b idleBus) Publish(context.Context, string, []byte) error { return nil }
+
+func (b idleBus) Subscribe(ctx context.Context, _ string, _ func(), _ func([]byte)) {
+	close(b.started)
+	<-ctx.Done()
+	time.Sleep(50 * time.Millisecond)
+	close(b.stopped)
+}
+
+func TestServeRunsTheRelay(t *testing.T) {
+	Convey("Given a server with a relay", t, func() {
+		srv, a := newTestServer(t)
+		bus := idleBus{started: make(chan struct{}), stopped: make(chan struct{})}
+		srv.Router.Relay = ws.NewRelay(ws.NewHub(), bus, a.Logger, nil)
+
+		Convey("Serve subscribes it and waits for it to stop", func() {
+			done := make(chan error, 1)
+			go func() { done <- srv.Serve() }()
+
+			select {
+			case <-bus.started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the relay was not started")
+			}
+			time.Sleep(100 * time.Millisecond)
 			sendSIGTERM(t)
 
 			So(waitForServe(t, done), ShouldBeNil)
-			So(<-status, ShouldEqual, websocket.StatusGoingAway)
+			select {
+			case <-bus.stopped:
+			default:
+				t.Fatal("Serve returned before the relay stopped")
+			}
 		})
 	})
 }

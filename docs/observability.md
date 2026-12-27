@@ -25,7 +25,7 @@ Grafana opens at `http://localhost:3001` (3000 is the Nuxt dev server) with the 
 
 ## Metrics
 
-All metrics are registered in `backend/internal/infrastructure/metrics`; the support socket handler through `*metrics.SocketMetrics`, workers record theirs through a nil-safe `*metrics.WorkerMetrics` that `worker.AttachMetrics` hands to each worker, so tests and tools can run workers without metrics.
+All metrics are registered in `backend/internal/infrastructure/metrics`. The support sockets record through `*metrics.SocketMetrics`, workers through `*metrics.WorkerMetrics`, which `worker.AttachMetrics` hands to each of them. Both are nil-safe, so tests and tools run without metrics.
 
 ### Workers (`worker` process)
 
@@ -62,11 +62,12 @@ The label is `task`, not `job`: `job` is Prometheus's own scrape label and a cla
 | Metric | Type | Labels | Meaning |
 | --- | --- | --- | --- |
 | `support_ws_connections` | gauge | `audience` | open sockets: `user`, `staff` |
-| `support_ws_commands_total` | counter | `audience`, `type`, `result` | commands from clients: `message`, `read`, `other`; `ok` or `error` |
-| `support_ws_disconnects_total` | counter | `audience`, `reason` | how a socket ended: `client`, `unauthorized`, `protocol`, `unavailable`, `too_many_connections`, `slow`, `ping_timeout`, `shutdown`, `internal` |
+| `support_ws_commands_total` | counter | `audience`, `type`, `result` | commands from clients: `message`, `read`, `other`; `ok`, `rejected` (the client's fault) or `error` (the server's) |
+| `support_ws_disconnects_total` | counter | `audience`, `reason` | how a socket ended: `client`, `unauthorized`, `token_expired`, `protocol`, `unavailable`, `too_many_connections`, `slow`, `ping_timeout`, `shutdown`, `internal` |
 | `support_ws_publish_failures_total` | counter | — | events saved but not published to Redis, so not delivered live |
+| `support_ws_relay_last_received_timestamp_seconds` | gauge | — | last delivery from Redis Pub/Sub to this replica; a heartbeat every 15 s keeps it fresh |
 
-A connection refused before its first `auth` passes is not counted here; it shows in the API log. Dashboard *Support chat*; alerts `SupportDeliveryFailing`, `SupportSocketsDropped`, `SupportCommandErrors`, `SupportUnreadStale`.
+A connection refused before its first `auth` passes is not counted here; it shows in the API log. Dashboard *Support chat*; alerts `SupportDeliveryFailing`, `SupportRelaySilent`, `SupportSocketsDropped`, `SupportCommandErrors`, `SupportUnreadStale`.
 
 ### Resources (both processes, free)
 
@@ -76,7 +77,7 @@ A connection refused before its first `auth` passes is not counted here; it show
 
 Each worker handles one message at a time and one worker runs per event type. Scaling means more replicas of the `worker` process (several consumers of one Redis list are safe, pollers use `FOR UPDATE SKIP LOCKED`). Signals, in order of usefulness:
 
-1. **Busy ratio** `sum by (worker) (rate(worker_process_duration_seconds_sum[5m]))`: over 0.8 for ten minutes means the worker has no slack (alert `WorkerBusy`).
+1. **Busy ratio** `avg by (worker) (sum by (worker, instance) (rate(worker_process_duration_seconds_sum[5m])))`, the average over replicas: over 0.8 for ten minutes means the worker has no slack (alert `WorkerBusy`).
 2. **Queue length** keeps growing (`queue_length`, alert `QueueBacklogGrowing`) while the busy ratio is high.
 3. **Poller saturation**: a large share of ticks with a batch near the 100-row limit.
 4. **p95 time per message** rising: look at `mailer_send_duration_seconds` to tell a slow SMTP server from a slow database.

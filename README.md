@@ -323,6 +323,7 @@ Key variables from `.env.example`:
 | `REDIS_PASSWORD`    | —                | Required by `docker-compose.dev.yml`; production also requires an explicit `REDIS_TLS` |
 | `JWT_SECRET`        | — (empty)        | Must be set; no built-in default  |
 | `CORS_TRUSTED_ORIGINS` | `http://localhost:3000` outside production | Required and https-only in production |
+| `SUPPORT_REOPEN_WINDOW` | `720h` | How long a user may reopen their closed support chat (Go duration) |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_SENDER` | `SMTP_HOST` = `stub` | Email delivery (worker); the `stub` host needs no credentials and is refused in production, any other host needs username, password and sender |
 | `SLOT_TIME_ZONE` | `Europe/Warsaw` | Time zone the consultation slot schedule is written in |
 | `FAILED_JOB_DIGEST_INTERVAL` | `3h`    | How often the worker emails the admins the new dead-letter queue failures (Go duration; nothing new, no email) |

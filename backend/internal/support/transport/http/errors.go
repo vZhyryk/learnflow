@@ -29,7 +29,7 @@ func (h *Handler) handleErrorResponse(w http.ResponseWriter, r *http.Request, er
 
 	for _, conflict := range conflictErrors {
 		if errors.Is(err, conflict) {
-			h.respond(r, "support_conflict", func() error {
+			h.handleErrorRespond(r, "support_conflict", func() error {
 				return helpers.ErrorResponse(w, http.StatusConflict, conflict.Error())
 			})
 			return
@@ -41,26 +41,26 @@ func (h *Handler) handleErrorResponse(w http.ResponseWriter, r *http.Request, er
 		"ip":         appcontext.IPAddressFromContext(r.Context()),
 		"error_type": fmt.Sprintf("%T", err),
 	})
-	h.respond(r, "server_error_response_write", func() error {
+	h.handleErrorRespond(r, "server_error_response_write", func() error {
 		return helpers.ServerErrorResponse(w)
 	})
 }
 
 func (h *Handler) notFound(w http.ResponseWriter, r *http.Request, caseName string) {
-	h.respond(r, caseName, func() error { return helpers.NotFoundResponse(w) })
+	h.handleErrorRespond(r, caseName, func() error { return helpers.NotFoundResponse(w) })
 }
 
 func (h *Handler) badRequest(w http.ResponseWriter, r *http.Request, caseName string, err error) {
-	h.respond(r, caseName, func() error { return helpers.BadRequestResponse(w, err) })
+	h.handleErrorRespond(r, caseName, func() error { return helpers.BadRequestResponse(w, err) })
 }
 
-// respond runs fn and logs (never returns) a failure to write the response.
-func (h *Handler) respond(r *http.Request, caseName string, fn func() error) {
+// handleErrorRespond runs fn and logs (never returns) a failure to write the response.
+func (h *Handler) handleErrorRespond(r *http.Request, caseName string, fn func() error) {
 	helpers.LogRespondError(h.jsonLogger, r, caseName, nil, fn)
 }
 
 func (h *Handler) write(w http.ResponseWriter, r *http.Request, body helpers.Envelope) {
-	h.respond(r, "support_response_write", func() error {
+	h.handleErrorRespond(r, "support_response_write", func() error {
 		return helpers.WriteJSON(w, http.StatusOK, body, nil)
 	})
 }

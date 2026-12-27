@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"sync"
+	"time"
 
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/shared/rediskeys"
 )
 
@@ -15,6 +17,12 @@ type Bus interface {
 	Publish(ctx context.Context, channel string, payload []byte) error
 	Subscribe(ctx context.Context, channel string, subscribed func(), receive func(payload []byte))
 }
+
+// heartbeatType is an envelope that only proves the subscription delivers; it never reaches a socket.
+const heartbeatType = "relay.heartbeat"
+
+// heartbeatInterval is how often each replica publishes a heartbeat; a variable for tests.
+var heartbeatInterval = 15 * time.Second
 
 // envelope is a message on its way between replicas.
 type envelope struct {
@@ -27,16 +35,17 @@ type envelope struct {
 // Relay carries messages between replicas: each one publishes to the bus and delivers to its own hub only what
 // it receives from there, its own messages included.
 type Relay struct {
-	hub   *Hub
-	bus   Bus
-	lg    *logger.Logger
-	ready chan struct{}
-	once  sync.Once
+	hub     *Hub
+	bus     Bus
+	lg      *logger.Logger
+	ready   chan struct{}
+	once    sync.Once
+	metrics *metrics.SocketMetrics
 }
 
 // NewRelay returns a relay between bus and hub; Run has to be started for anything to be delivered.
-func NewRelay(hub *Hub, bus Bus, lg *logger.Logger) *Relay {
-	return &Relay{hub: hub, bus: bus, lg: lg, ready: make(chan struct{})}
+func NewRelay(hub *Hub, bus Bus, lg *logger.Logger, socketMetrics *metrics.SocketMetrics) *Relay {
+	return &Relay{hub: hub, bus: bus, lg: lg, ready: make(chan struct{}), metrics: socketMetrics}
 }
 
 // Publish sends msg to userID's and the staff connections of every replica, except the connection with id except.
@@ -57,10 +66,45 @@ func (r *Relay) Publish(ctx context.Context, userID string, msg ServerMessage, e
 
 // Run delivers what arrives on the bus until ctx is done.
 func (r *Relay) Run(ctx context.Context) {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	defer cancel()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		r.heartbeat(ctx, heartbeatInterval)
+	}()
+
 	r.bus.Subscribe(ctx, rediskeys.SocketEvents, r.subscribed, r.deliver)
 }
 
-// Ready is closed once the first subscription is confirmed.
+// heartbeat keeps something on the bus, so that a silent subscription can be told from a quiet chat.
+func (r *Relay) heartbeat(ctx context.Context, interval time.Duration) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			r.lg.Error(fmt.Errorf("ws.heartbeat: panic: %v", rec), nil)
+		}
+	}()
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+
+		if err := r.Publish(ctx, "", ServerMessage{Type: heartbeatType}, ""); err != nil && ctx.Err() == nil {
+			r.lg.Error(fmt.Errorf("ws.heartbeat: %w", err), nil)
+		}
+	}
+}
+
+// Ready is closed once the first subscription is confirmed. Only tests wait for it.
 func (r *Relay) Ready() <-chan struct{} { return r.ready }
 
 // subscribed runs at start and again after every lost Redis connection (go-redis resubscribes by itself). Events
@@ -74,6 +118,10 @@ func (r *Relay) deliver(payload []byte) {
 	var e envelope
 	if err := json.Unmarshal(payload, &e); err != nil {
 		r.lg.Error(fmt.Errorf("ws.deliver: %w", err), nil)
+		return
+	}
+	r.metrics.RelayReceived()
+	if e.Type == heartbeatType {
 		return
 	}
 	r.hub.Broadcast(e.UserID, ServerMessage{Type: e.Type, Data: e.Data}, e.Except)

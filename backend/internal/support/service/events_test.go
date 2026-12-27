@@ -3,6 +3,7 @@ package supportservice
 import (
 	"context"
 	"testing"
+	"time"
 
 	auditdomain "learnflow_backend/internal/audit/domain"
 	"learnflow_backend/internal/shared/testutil"
@@ -67,5 +68,72 @@ func TestBroadcastEvents(t *testing.T) {
 		So(s.Reopen(ctx, "chat-1", supportdomain.Actor{ID: "admin-1", Staff: true}), ShouldBeNil)
 		So(sent.events, ShouldHaveLength, 1)
 		So(sent.events[0].Status.Status, ShouldEqual, supportdomain.ChatOpen)
+	})
+}
+
+func TestNoBroadcast(t *testing.T) {
+	ctx := context.Background()
+	const upTo = "33333333-3333-4333-8333-333333333333"
+	body := supportdomain.NewMessage{Body: "hi"}
+
+	Convey("Given a transaction that fails to commit, nothing is broadcast", t, func() {
+		staff := supportdomain.Actor{ID: "admin-1", Staff: true}
+		open, openSent := broadcasting(newTestRepo(supportdomain.ChatOpen))
+		closed, closedSent := broadcasting(newTestRepo(supportdomain.ChatClosed))
+		open.transactor, closed.transactor = failingCommit{}, failingCommit{}
+
+		_, err := open.SendUserMessage(ctx, "user-1", body)
+		So(err, ShouldWrap, testutil.ErrDBUnexpected)
+		_, err = open.SendStaffMessage(ctx, "chat-1", "admin-1", body)
+		So(err, ShouldWrap, testutil.ErrDBUnexpected)
+		So(open.Close(ctx, "chat-1", "admin-1"), ShouldWrap, testutil.ErrDBUnexpected)
+		So(closed.Reopen(ctx, "chat-1", staff), ShouldWrap, testutil.ErrDBUnexpected)
+		So(openSent.events, ShouldBeEmpty)
+		So(closedSent.events, ShouldBeEmpty)
+	})
+
+	Convey("Given an audit log that fails, closing and reopening fail and broadcast nothing", t, func() {
+		var actions []*auditdomain.AdminAction
+		failing := testutil.CapturingAdminActions(&actions, testutil.ErrDBUnexpected)
+		open, openSent := broadcasting(newTestRepo(supportdomain.ChatOpen))
+		closed, closedSent := broadcasting(newTestRepo(supportdomain.ChatClosed))
+		open.audit, closed.audit = failing, failing
+
+		So(open.Close(ctx, "chat-1", "admin-1"), ShouldWrap, testutil.ErrDBUnexpected)
+		So(closed.Reopen(ctx, "chat-1", supportdomain.Actor{ID: "admin-1", Staff: true}), ShouldWrap, testutil.ErrDBUnexpected)
+		So(openSent.events, ShouldBeEmpty)
+		So(closedSent.events, ShouldBeEmpty)
+	})
+
+	Convey("Given nothing left to mark, reading broadcasts nothing", t, func() {
+		repo := newTestRepo(supportdomain.ChatOpen)
+		repo.marked = 0
+		s, sent := broadcasting(repo)
+
+		changed, err := s.MarkRead(ctx, "chat-1", upTo, supportdomain.Actor{ID: "user-1"})
+		So(err, ShouldBeNil)
+		So(changed, ShouldEqual, 0)
+		So(sent.events, ShouldBeEmpty)
+	})
+}
+
+func TestReopenWindowFromConfig(t *testing.T) {
+	ctx := context.Background()
+
+	Convey("Given a one hour reopen window", t, func() {
+		repo := newTestRepo(supportdomain.ChatClosed)
+		var actions []*auditdomain.AdminAction
+		s := New(repo, testutil.CapturingAdminActions(&actions, nil), testutil.NoopTransactor{}, &mockBroadcaster{}, time.Hour)
+		s.now = func() time.Time { return testNow }
+		closedAgo := func(d time.Duration) {
+			at := testNow.Add(-d)
+			repo.chat.ClosedAt = &at
+		}
+		user := supportdomain.Actor{ID: "user-1"}
+
+		closedAgo(2 * time.Hour)
+		So(s.Reopen(ctx, "chat-1", user), ShouldWrap, supportdomain.ErrReopenExpired)
+		closedAgo(30 * time.Minute)
+		So(s.Reopen(ctx, "chat-1", user), ShouldBeNil)
 	})
 }

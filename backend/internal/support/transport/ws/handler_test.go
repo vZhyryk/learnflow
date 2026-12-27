@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -76,7 +75,7 @@ func newServer(t *testing.T, svc supportdomain.SocketService) *httptest.Server {
 	t.Helper()
 
 	mux := http.NewServeMux()
-	supportws.NewHandler(svc, ws.NewHub(), testutil.NewTestLogger()).RegisterRoutes(mux, alice.New(session), alice.New(session))
+	supportws.NewHandler(svc, ws.NewHub(), testutil.NewTestLogger(), nil).RegisterRoutes(mux, alice.New(session), alice.New(session))
 	return serveMux(t, mux)
 }
 
@@ -93,16 +92,7 @@ func serveMux(t *testing.T, mux *http.ServeMux) *httptest.Server {
 func connect(ctx context.Context, t *testing.T, server *httptest.Server, path string) *websocket.Conn {
 	t.Helper()
 
-	client, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+path, nil)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	if resp.Body != nil {
-		if err := resp.Body.Close(); err != nil {
-			t.Log(err)
-		}
-	}
-	t.Cleanup(func() { client.CloseNow() }) //nolint:errcheck,gosec // test cleanup
+	client := testutil.DialSocket(ctx, t, server.URL+path)
 	if err := client.Write(ctx, websocket.MessageText, []byte(`{"type":"auth","token":"t"}`)); err != nil {
 		t.Fatalf("auth: %v", err)
 	}
@@ -153,7 +143,7 @@ func TestSocketCommands(t *testing.T) {
 			for client, isStaff := range map[*websocket.Conn]string{user: "false", staff: "true"} {
 				reply := exchange(ctx, t, client, "read", `{"chat_id":"`+chatID+`","up_to":"`+msgID+`"}`)
 				So(reply.Type, ShouldEqual, "read")
-				So(reply.Data, ShouldResemble, map[string]any{"chat_id": chatID, "up_to": msgID, "count": float64(2)})
+				So(reply.Data, ShouldResemble, map[string]any{"chat_id": chatID, "up_to": msgID, "count": float64(2), "by_staff": isStaff == "true"})
 				So(svc.args, ShouldResemble, []string{chatID, msgID, userID, isStaff})
 			}
 		})
@@ -214,7 +204,7 @@ func TestSocketConnectionLimit(t *testing.T) {
 func TestSocketWithoutSession(t *testing.T) {
 	Convey("Given a route wired without the socket middleware", t, func() {
 		mux := http.NewServeMux()
-		supportws.NewHandler(&mockService{}, ws.NewHub(), testutil.NewTestLogger()).RegisterRoutes(mux, alice.New(), alice.New())
+		supportws.NewHandler(&mockService{}, ws.NewHub(), testutil.NewTestLogger(), nil).RegisterRoutes(mux, alice.New(), alice.New())
 
 		Convey("It answers 500 instead of panicking", func() {
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/support/ws", http.NoBody)

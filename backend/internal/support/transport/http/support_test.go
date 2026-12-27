@@ -24,20 +24,20 @@ func request(method, path, body string) *http.Request {
 }
 
 var routes = []struct {
-	method, path, body, call string
-	actor                    supportdomain.Actor
+	method, path, body, call, key string
+	actor                         supportdomain.Actor
 }{
-	{http.MethodGet, userBase + "/chat", "", "open", supportdomain.Actor{ID: "user-123"}},
-	{http.MethodGet, userBase + "/chat/unread", "", "unread", supportdomain.Actor{ID: "user-123"}},
-	{http.MethodGet, userBase + "/chats", "", "userChats", supportdomain.Actor{ID: "user-123"}},
-	{http.MethodGet, userBase + "/chats/" + chatID + "/messages", "", "messages", supportdomain.Actor{ID: "user-123"}},
-	{http.MethodGet, userBase + "/chats/" + chatID + "/messages?after=m1", "", "after", supportdomain.Actor{ID: "user-123"}},
-	{http.MethodPost, userBase + "/chats/" + chatID + "/reopen", "", "reopen", supportdomain.Actor{ID: "user-123"}},
-	{http.MethodGet, adminBase, "", "chats", supportdomain.Actor{}},
-	{http.MethodGet, adminBase + "/" + chatID + "/messages", "", "messages", supportdomain.Actor{ID: "user-123", Staff: true}},
-	{http.MethodGet, adminBase + "/" + chatID + "/messages?after=m1", "", "after", supportdomain.Actor{ID: "user-123", Staff: true}},
-	{http.MethodPut, adminBase + "/" + chatID + "/status", `{"status":"closed"}`, "close", supportdomain.Actor{ID: "user-123"}},
-	{http.MethodPut, adminBase + "/" + chatID + "/status", `{"status":"open"}`, "reopen", supportdomain.Actor{ID: "user-123", Staff: true}},
+	{http.MethodGet, userBase + "/chat", "", "open", `"chat"`, supportdomain.Actor{ID: "user-123"}},
+	{http.MethodGet, userBase + "/chat/unread", "", "unread", `"unread_count"`, supportdomain.Actor{ID: "user-123"}},
+	{http.MethodGet, userBase + "/chats", "", "userChats", `"chats"`, supportdomain.Actor{ID: "user-123"}},
+	{http.MethodGet, userBase + "/chats/" + chatID + "/messages", "", "messages", `"messages"`, supportdomain.Actor{ID: "user-123"}},
+	{http.MethodGet, userBase + "/chats/" + chatID + "/messages?after=m1", "", "after", `"has_more"`, supportdomain.Actor{ID: "user-123"}},
+	{http.MethodPost, userBase + "/chats/" + chatID + "/reopen", "", "reopen", `"status"`, supportdomain.Actor{ID: "user-123"}},
+	{http.MethodGet, adminBase, "", "chats", `"chats"`, supportdomain.Actor{}},
+	{http.MethodGet, adminBase + "/" + chatID + "/messages", "", "messages", `"messages"`, supportdomain.Actor{ID: "user-123", Staff: true}},
+	{http.MethodGet, adminBase + "/" + chatID + "/messages?after=m1", "", "after", `"has_more"`, supportdomain.Actor{ID: "user-123", Staff: true}},
+	{http.MethodPut, adminBase + "/" + chatID + "/status", `{"status":"closed"}`, "close", `"status"`, supportdomain.Actor{ID: "user-123"}},
+	{http.MethodPut, adminBase + "/" + chatID + "/status", `{"status":"open"}`, "reopen", `"status"`, supportdomain.Actor{ID: "user-123", Staff: true}},
 }
 
 func TestSupportRoutes(t *testing.T) {
@@ -47,8 +47,16 @@ func TestSupportRoutes(t *testing.T) {
 				svc := &mockService{}
 				mux := newMux(svc)
 
-				So(testutil.ServeHTTP(mux, request(route.method, route.path, route.body)).Code, ShouldEqual, http.StatusOK)
+				w := testutil.ServeHTTP(mux, request(route.method, route.path, route.body))
+				So(w.Code, ShouldEqual, http.StatusOK)
+				So(w.Body.String(), ShouldContainSubstring, route.key+":")
 				So(svc.call, ShouldEqual, route.call)
+				if strings.Contains(route.path, chatID) {
+					So(svc.chatID, ShouldEqual, chatID)
+				}
+				if route.call == "after" {
+					So(svc.after, ShouldEqual, "m1")
+				}
 				So(svc.actor, ShouldResemble, route.actor)
 
 				svc.err = testutil.ErrDBUnexpected
@@ -90,6 +98,7 @@ func TestSupportBadInput(t *testing.T) {
 		Convey("When the chat id is not a UUID, every chat route is a 404", func() {
 			So(status(http.MethodGet, userBase+"/chats/x/messages", ""), ShouldEqual, http.StatusNotFound)
 			So(status(http.MethodPost, userBase+"/chats/x/reopen", ""), ShouldEqual, http.StatusNotFound)
+			So(status(http.MethodGet, adminBase+"/x/messages", ""), ShouldEqual, http.StatusNotFound)
 			So(status(http.MethodPut, adminBase+"/x/status", `{"status":"open"}`), ShouldEqual, http.StatusNotFound)
 			So(svc.call, ShouldBeEmpty)
 		})

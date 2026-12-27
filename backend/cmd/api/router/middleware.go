@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 const blocklistKeys = rediskeys.UserBlockedPrefix + "|" + rediskeys.JTIBlockedPrefix + "|" + rediskeys.TokensRevokedBeforePrefix
@@ -478,6 +479,9 @@ func (route *RouteHandler) RejectNULBytes(next http.Handler) http.Handler {
 // VerifyToken checks the signature and the blocklist and answers nobody, so REST and sockets share it.
 func (route *RouteHandler) VerifyToken(ctx context.Context, token string) (id authdomain.Identity, blocked bool, err error) {
 	claims, err := route.token.ValidateToken(token)
+	if errors.Is(err, jwt.ErrTokenExpired) {
+		return authdomain.Identity{}, false, fmt.Errorf("%w: %w", authdomain.ErrInvalidToken, authdomain.ErrTokenExpired)
+	}
 	if err != nil {
 		return authdomain.Identity{}, false, authdomain.ErrInvalidToken
 	}

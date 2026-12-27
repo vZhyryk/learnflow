@@ -35,10 +35,9 @@ func TestHandlerMetrics(t *testing.T) {
 	defer cancel()
 
 	Convey("Given a handler with metrics", t, func() {
-		reg := prometheus.NewRegistry()
+		reg, svc := prometheus.NewRegistry(), &mockService{}
 		mux := http.NewServeMux()
-		supportws.NewHandler(&mockService{}, ws.NewHub(), testutil.NewTestLogger()).
-			WithMetrics(metrics.NewSocketMetrics(reg)).
+		supportws.NewHandler(svc, ws.NewHub(), testutil.NewTestLogger(), metrics.NewSocketMetrics(reg)).
 			RegisterRoutes(mux, alice.New(session), alice.New(session))
 		client := connect(ctx, t, serveMux(t, mux), "/api/v1/support/ws")
 		user := map[string]string{"audience": "user"}
@@ -52,11 +51,31 @@ func TestHandlerMetrics(t *testing.T) {
 
 			So(eventually(t, reg, "support_ws_connections", user, 1), ShouldBeTrue)
 			So(eventually(t, reg, "support_ws_commands_total", command("message", "ok"), 1), ShouldBeTrue)
-			So(eventually(t, reg, "support_ws_commands_total", command("other", "error"), 1), ShouldBeTrue)
+			So(eventually(t, reg, "support_ws_commands_total", command("other", "rejected"), 1), ShouldBeTrue)
 
 			So(client.Close(websocket.StatusNormalClosure, ""), ShouldBeNil)
 			So(eventually(t, reg, "support_ws_connections", user, 0), ShouldBeTrue)
 			So(eventually(t, reg, "support_ws_disconnects_total", map[string]string{"audience": "user", "reason": "client"}, 1), ShouldBeTrue)
+		})
+
+		Convey("A failure of the server is counted apart from a rejected command", func() {
+			svc.err = testutil.ErrDBUnexpected
+			exchange(ctx, t, client, "message", `{"body":"x"}`)
+
+			So(eventually(t, reg, "support_ws_commands_total", command("message", "error"), 1), ShouldBeTrue)
+		})
+
+		Convey("A connection over the per-user cap is counted as such", func() {
+			server := serveMux(t, mux)
+			// The cap is five and one socket is already open.
+			for range 4 {
+				connect(ctx, t, server, "/api/v1/support/ws")
+			}
+			So(eventually(t, reg, "support_ws_connections", user, 5), ShouldBeTrue)
+			connect(ctx, t, server, "/api/v1/support/ws")
+
+			rejected := map[string]string{"audience": "user", "reason": "too_many_connections"}
+			So(eventually(t, reg, "support_ws_disconnects_total", rejected, 1), ShouldBeTrue)
 		})
 	})
 }

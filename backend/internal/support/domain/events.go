@@ -15,6 +15,8 @@ type ReadReceipt struct {
 	ChatID string `json:"chat_id"`
 	UpTo   string `json:"up_to"`
 	Count  int64  `json:"count"`
+	// ByStaff is the side that read.
+	ByStaff bool `json:"by_staff"`
 }
 
 // StatusChange is the new status of a chat.

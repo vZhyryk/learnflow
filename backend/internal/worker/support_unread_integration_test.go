@@ -61,6 +61,12 @@ func TestSupportUnreadQueries_Integration(t *testing.T) {
 			adminID := testutil.InsertRandomTestUser(t, tx)
 			_, err := tx.Exec(ctx, `UPDATE users SET role = 'admin' WHERE id = $1`, adminID)
 			So(err, ShouldBeNil)
+			staff := func(role, status string) string {
+				id := testutil.InsertRandomTestUser(t, tx)
+				_, err := tx.Exec(ctx, `UPDATE users SET role = $2, status = $3 WHERE id = $1`, id, role, status)
+				So(err, ShouldBeNil)
+				return id
+			}
 			So(tx.QueryRow(ctx, `INSERT INTO support_chats (user_id) VALUES ($1) RETURNING id`, f.userID).Scan(&f.chatID), ShouldBeNil)
 			run := func() { So(queueSupportUnread(ctx, tx), ShouldBeNil) }
 
@@ -94,6 +100,15 @@ func TestSupportUnreadQueries_Integration(t *testing.T) {
 				So(f.forRecipient(events.EventSupportMessageUnread, adminID), ShouldHaveLength, 2)
 			})
 
+			Convey("A subadmin is emailed too and a blocked admin is not", func() {
+				subAdminID, blockedID := staff("subadmin", "active"), staff("admin", "blocked")
+				f.message(f.userID, 4*time.Hour)
+				run()
+
+				So(f.forRecipient(events.EventSupportMessageUnread, subAdminID), ShouldHaveLength, 1)
+				So(f.forRecipient(events.EventSupportMessageUnread, blockedID), ShouldBeEmpty)
+			})
+
 			Convey("An old unread reply queues an email to the user, even in a closed chat", func() {
 				f.message(adminID, 4*time.Hour)
 				_, err := tx.Exec(ctx, `UPDATE support_chats SET status = 'closed', closed_at = now() WHERE id = $1`, f.chatID)
@@ -114,6 +129,27 @@ func TestSupportUnreadQueries_Integration(t *testing.T) {
 				run()
 
 				So(f.queued(events.EventSupportReplyUnread), ShouldBeEmpty)
+				So(f.queued(events.EventSupportMessageUnread), ShouldBeEmpty)
+			})
+		})
+	})
+}
+
+func TestSupportUnreadBlockedUser_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given a blocked user's open chat with an old unread message", t, func() {
+		testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			f := &supportFixture{ctx: ctx, tx: tx, userID: testutil.InsertRandomTestUser(t, tx)}
+			_, err := tx.Exec(ctx, `UPDATE users SET role = 'admin' WHERE id = $1`, testutil.InsertRandomTestUser(t, tx))
+			So(err, ShouldBeNil)
+			So(tx.QueryRow(ctx, `INSERT INTO support_chats (user_id) VALUES ($1) RETURNING id`, f.userID).Scan(&f.chatID), ShouldBeNil)
+			f.message(f.userID, 4*time.Hour)
+			_, err = tx.Exec(ctx, `UPDATE users SET status = 'blocked' WHERE id = $1`, f.userID)
+			So(err, ShouldBeNil)
+
+			Convey("No staff email is queued", func() {
+				So(queueSupportUnread(ctx, tx), ShouldBeNil)
 				So(f.queued(events.EventSupportMessageUnread), ShouldBeEmpty)
 			})
 		})

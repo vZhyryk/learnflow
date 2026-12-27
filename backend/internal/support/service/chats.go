@@ -44,12 +44,9 @@ func (s *Service) GetChats(ctx context.Context, status supportdomain.ChatStatus,
 func (s *Service) Close(ctx context.Context, chatID, adminID string) error {
 	var ownerID string
 	err := s.transactor.InTransaction(ctx, func(ctx context.Context) error {
-		chat, err := s.repo.GetChatForUpdate(ctx, chatID)
+		chat, err := s.lockOpenChat(ctx, chatID)
 		if err != nil {
 			return err
-		}
-		if chat.Status != supportdomain.ChatOpen {
-			return supportdomain.ErrChatClosed
 		}
 		ownerID = chat.UserID
 		if err := s.repo.CloseChat(ctx, chatID); err != nil {
@@ -62,6 +59,18 @@ func (s *Service) Close(ctx context.Context, chatID, adminID string) error {
 	}
 	s.broadcastStatus(ctx, ownerID, chatID, supportdomain.ChatClosed)
 	return nil
+}
+
+// lockOpenChat locks the chat for the transaction and refuses a closed one.
+func (s *Service) lockOpenChat(ctx context.Context, chatID string) (*supportdomain.Chat, error) {
+	chat, err := s.repo.GetChatForUpdate(ctx, chatID)
+	if err != nil {
+		return nil, err
+	}
+	if chat.Status != supportdomain.ChatOpen {
+		return nil, supportdomain.ErrChatClosed
+	}
+	return chat, nil
 }
 
 // Reopen reopens a closed chat: the staff at any time, the user only their own within the reopen window.
@@ -92,7 +101,7 @@ func (s *Service) Reopen(ctx context.Context, chatID string, actor supportdomain
 }
 
 func (s *Service) checkReopen(chat *supportdomain.Chat, actor supportdomain.Actor) error {
-	if !actor.Staff && chat.UserID != actor.ID {
+	if !chat.VisibleTo(actor) {
 		return supportdomain.ErrChatNotFound
 	}
 	if chat.Status != supportdomain.ChatClosed {

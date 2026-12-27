@@ -23,5 +23,5 @@ type Service interface {
 // RegisterSupportRoutes registers the REST and WebSocket routes, each group behind its own chain.
 func RegisterSupportRoutes(mux *http.ServeMux, svc Service, hub *ws.Hub, userChain, adminChain, userSocketChain, staffSocketChain alice.Chain, jsonLogger *logger.Logger, socketMetrics *metrics.SocketMetrics) {
 	supporthttp.NewHTTPHandler(svc, jsonLogger).RegisterRoutes(mux, userChain, adminChain)
-	supportws.NewHandler(svc, hub, jsonLogger).WithMetrics(socketMetrics).RegisterRoutes(mux, userSocketChain, staffSocketChain)
+	supportws.NewHandler(svc, hub, jsonLogger, socketMetrics).RegisterRoutes(mux, userSocketChain, staffSocketChain)
 }

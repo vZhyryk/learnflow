@@ -185,7 +185,10 @@ func TestNewRouterSupportAuth_Integration(t *testing.T) {
 			for _, path := range []string{"/api/v1/support/chat", "/api/v1/support/chat/unread", "/api/v1/support/chats", chats} {
 				So(serveAs(route, http.MethodGet, path, "").Code, ShouldEqual, http.StatusUnauthorized)
 			}
+			const chat = chats + "/33333333-3333-4333-8333-333333333333"
 			So(serveAs(route, http.MethodGet, chats, student).Code, ShouldEqual, http.StatusForbidden)
+			So(serveAs(route, http.MethodGet, chat+"/messages", student).Code, ShouldEqual, http.StatusForbidden)
+			So(serveAs(route, http.MethodPut, chat+"/status", student).Code, ShouldEqual, http.StatusForbidden)
 			So(serveAs(route, http.MethodGet, chats, subAdmin).Code, ShouldEqual, http.StatusOK)
 			So(serveAs(route, http.MethodGet, "/api/v1/support/chat", student).Code, ShouldEqual, http.StatusOK)
 		})

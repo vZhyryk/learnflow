@@ -63,6 +63,11 @@ type Actor struct {
 	Staff bool
 }
 
+// VisibleTo reports whether actor may see the chat: the staff see every chat, a user only their own.
+func (c *Chat) VisibleTo(actor Actor) bool {
+	return actor.Staff || c.UserID == actor.ID
+}
+
 // NewMessage is the client-supplied part of a message.
 type NewMessage struct {
 	Body             string `json:"body"`

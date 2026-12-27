@@ -1,6 +1,13 @@
 package supportrepository
 
 const (
+	// A blocked or deleted user cannot read a reply.
+	reachableUserSQL = `u.deleted_at IS NULL AND u.status NOT IN ('blocked', 'deleted')`
+
+	// The "open" filter is the staff queue: it leaves out chats nobody can answer.
+	chatFilterSQL = `
+		WHERE ($1::text = '' OR c.status = $1) AND ($1::text <> 'open' OR (` + reachableUserSQL + `))`
+
 	chatColumns = `id, user_id, status, created_at, updated_at, closed_at`
 
 	// One statement, so two first messages of one user cannot create two chats.
@@ -31,11 +38,10 @@ const (
 
 	listChatsSQL = chatSummarySelectSQL + `,
 			(SELECT COUNT(*) FROM support_messages m WHERE m.chat_id = c.id AND m.read_at IS NULL AND m.sender_id = c.user_id)` +
-		chatSummaryFromSQL + `
-		WHERE ($1::text = '' OR c.status = $1)
-		ORDER BY (c.status = 'open') DESC, c.updated_at DESC, c.id DESC
+		chatSummaryFromSQL + chatFilterSQL + `
+		ORDER BY (c.status = 'open' AND ` + reachableUserSQL + `) DESC, c.updated_at DESC, c.id DESC
 		LIMIT $2 OFFSET $3`
-	countChatsSQL = `SELECT COUNT(*) FROM support_chats WHERE ($1::text = '' OR status = $1)`
+	countChatsSQL = `SELECT COUNT(*) FROM support_chats c JOIN users u ON u.id = c.user_id` + chatFilterSQL
 
 	touchChatSQL  = `UPDATE support_chats SET updated_at = now() WHERE id = $1`
 	closeChatSQL  = `UPDATE support_chats SET status = 'closed', closed_at = now(), updated_at = now() WHERE id = $1 AND status = 'open'`
@@ -90,5 +96,21 @@ const (
 		SELECT u.id, 'support_message_admin', 'in_app', 'New support message', 'A user has written to support.', 'sent',
 			jsonb_build_object('chat_id', $1::uuid, 'message_id', $2::uuid), now()
 		FROM users u
-		WHERE u.role IN ('admin', 'subadmin') AND u.status = 'active' AND u.deleted_at IS NULL`
+		WHERE u.role IN ('admin', 'subadmin') AND u.status = 'active' AND u.deleted_at IS NULL
+			AND NOT EXISTS (
+				SELECT 1 FROM notifications n
+				WHERE n.user_id = u.id AND n.channel = 'in_app' AND n.read_at IS NULL
+					AND n.kind = 'support_message_admin' AND n.payload_json->>'chat_id' = ($1::uuid)::text
+			)`
+
+	readStaffNotificationsSQL = `
+		UPDATE notifications
+		SET read_at = now()
+		WHERE channel = 'in_app' AND read_at IS NULL AND kind = 'support_message_admin'
+			AND payload_json->>'chat_id' = ($1::uuid)::text
+			AND NOT EXISTS (
+				SELECT 1 FROM support_messages m
+				JOIN support_chats c ON c.id = m.chat_id
+				WHERE m.chat_id = $1 AND m.sender_id = c.user_id AND m.read_at IS NULL
+			)`
 )

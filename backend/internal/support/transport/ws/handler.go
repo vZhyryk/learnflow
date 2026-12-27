@@ -21,10 +21,10 @@ import (
 	"github.com/justinas/alice"
 )
 
-// Message types of the support chat protocol.
+// Message types of the support chat protocol; a command and the event it causes share the name.
 const (
-	typeMessage = "message"
-	typeRead    = "read"
+	typeMessage = string(supportdomain.EventMessage)
+	typeRead    = string(supportdomain.EventRead)
 	typeError   = "error"
 )
 
@@ -60,15 +60,9 @@ type Handler struct {
 	metrics    *metrics.SocketMetrics
 }
 
-// NewHandler returns a socket handler over svc.
-func NewHandler(svc supportdomain.SocketService, hub *ws.Hub, jsonLogger *logger.Logger) *Handler {
-	return &Handler{svc: svc, hub: hub, jsonLogger: jsonLogger, limits: newLimits()}
-}
-
-// WithMetrics makes the handler record socket metrics.
-func (h *Handler) WithMetrics(m *metrics.SocketMetrics) *Handler {
-	h.metrics = m
-	return h
+// NewHandler returns a socket handler over svc; nil socketMetrics records nothing.
+func NewHandler(svc supportdomain.SocketService, hub *ws.Hub, jsonLogger *logger.Logger, socketMetrics *metrics.SocketMetrics) *Handler {
+	return &Handler{svc: svc, hub: hub, jsonLogger: jsonLogger, limits: newLimits(), metrics: socketMetrics}
 }
 
 func audience(staff bool) string {
@@ -97,7 +91,7 @@ func (h *Handler) serve(staff bool) http.HandlerFunc {
 
 		userID := session.User.ID
 		if !h.limits.connect(userID) {
-			h.metrics.Disconnected(audience(staff), "too_many_connections")
+			h.metrics.Disconnected(audience(staff), ws.ReasonTooManyConnections)
 			ws.Close(session.Conn, h.jsonLogger, r, websocket.StatusTryAgainLater, "too many connections")
 			return
 		}
@@ -133,7 +127,7 @@ func (h *Handler) answer(r *http.Request, client *ws.Client, actor supportdomain
 
 	reply := ws.ServerMessage{Type: msg.Type, RequestID: msg.RequestID}
 	data, err := h.run(ctx, actor, msg)
-	h.metrics.Command(audience(actor.Staff), commandKind(msg.Type), err == nil)
+	h.metrics.Command(audience(actor.Staff), commandKind(msg.Type), commandResult(err))
 	if err != nil {
 		reply.Type, reply.Error = typeError, h.errorText(r, err)
 	} else {
@@ -179,7 +173,7 @@ func (h *Handler) markRead(ctx context.Context, actor supportdomain.Actor, data 
 	if err != nil {
 		return nil, err
 	}
-	return supportdomain.ReadReceipt{ChatID: data.ChatID, UpTo: data.UpTo, Count: count}, nil
+	return supportdomain.ReadReceipt{ChatID: data.ChatID, UpTo: data.UpTo, Count: count, ByStaff: actor.Staff}, nil
 }
 
 func (h *Handler) send(ctx context.Context, actor supportdomain.Actor, data commandData) (any, error) {
@@ -189,12 +183,31 @@ func (h *Handler) send(ctx context.Context, actor supportdomain.Actor, data comm
 	return h.svc.SendUserMessage(ctx, actor.ID, data.NewMessage)
 }
 
-// errorText returns the text for the client; anything unexpected is logged and hidden.
-func (h *Handler) errorText(r *http.Request, err error) string {
+// clientError returns the known error that err wraps, or nil.
+func clientError(err error) error {
 	for _, known := range clientErrors {
 		if errors.Is(err, known) {
-			return known.Error()
+			return known
 		}
+	}
+	return nil
+}
+
+func commandResult(err error) string {
+	switch {
+	case err == nil:
+		return metrics.CommandOK
+	case clientError(err) != nil:
+		return metrics.CommandRejected
+	default:
+		return metrics.CommandFailed
+	}
+}
+
+// errorText returns the text for the client; anything unexpected is logged and hidden.
+func (h *Handler) errorText(r *http.Request, err error) string {
+	if known := clientError(err); known != nil {
+		return known.Error()
 	}
 	h.logError(r, fmt.Errorf("supportws.answer: %w", err))
 	return "internal error"

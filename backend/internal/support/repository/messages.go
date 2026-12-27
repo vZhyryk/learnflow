@@ -53,6 +53,14 @@ func (rep *Repository) MarkRead(ctx context.Context, chatID, upToID string, read
 	return tag.RowsAffected(), nil
 }
 
+// ReadStaffNotifications marks the chat's staff notifications read once no message of the user is unread.
+func (rep *Repository) ReadStaffNotifications(ctx context.Context, chatID string) error {
+	if _, err := rep.QueryRunner(ctx).Exec(ctx, readStaffNotificationsSQL, chatID); err != nil {
+		return fmt.Errorf("repository.ReadStaffNotifications: %w", err)
+	}
+	return nil
+}
+
 // CountUnread counts the staff messages the user has not read.
 func (rep *Repository) CountUnread(ctx context.Context, userID string) (int, error) {
 	var unread int
@@ -62,7 +70,7 @@ func (rep *Repository) CountUnread(ctx context.Context, userID string) (int, err
 	return unread, nil
 }
 
-// NotifyStaff writes one in-app notification per active admin and subadmin.
+// NotifyStaff writes an in-app notification for each active admin and subadmin who has no unread one for the chat.
 func (rep *Repository) NotifyStaff(ctx context.Context, chatID, messageID string) error {
 	if _, err := rep.QueryRunner(ctx).Exec(ctx, notifyStaffSQL, chatID, messageID); err != nil {
 		return fmt.Errorf("repository.NotifyStaff: %w", err)

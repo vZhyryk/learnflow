@@ -28,7 +28,7 @@ var (
 
 	// ErrInvalidToken is returned when a single-use token cannot be found or has an invalid signature.
 	ErrInvalidToken = errors.New("invalid token")
-	// ErrTokenExpired is returned when a single-use token has passed its expiry time.
+	// ErrTokenExpired is returned when a single-use or access token has passed its expiry time.
 	ErrTokenExpired = errors.New("token expired")
 	// ErrTokenUsed is returned when a single-use token has already been consumed.
 	ErrTokenUsed = errors.New("token already used")

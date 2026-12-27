@@ -21,23 +21,6 @@ import (
 	. "github.com/smartystreets/goconvey/convey"
 )
 
-func dialSocket(ctx context.Context, t *testing.T, url string) *websocket.Conn {
-	t.Helper()
-
-	client, resp, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(url, "http"), nil)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	if resp.Body != nil {
-		if err := resp.Body.Close(); err != nil {
-			t.Log(err)
-		}
-	}
-	t.Cleanup(func() { client.CloseNow() }) //nolint:errcheck,gosec // test cleanup
-
-	return client
-}
-
 func TestSocketAuth_Integration(t *testing.T) {
 	const trusted = "http://localhost:3000"
 
@@ -93,7 +76,7 @@ func TestSocketAuth_Integration(t *testing.T) {
 	})
 }
 
-// chatUser creates a user with the role and removes everything the chat test leaves behind.
+// chatUser creates a user with the role and removes its chats afterwards; the user row stays.
 func chatUser(t *testing.T, role authdomain.UserRole) string {
 	t.Helper()
 
@@ -102,17 +85,7 @@ func chatUser(t *testing.T, role authdomain.UserRole) string {
 	if _, err := pool.Exec(context.Background(), `UPDATE users SET role = $2 WHERE id = $1`, id, role); err != nil {
 		t.Fatalf("set role: %v", err)
 	}
-	t.Cleanup(func() {
-		for _, query := range []string{
-			`DELETE FROM notifications WHERE payload_json->>'chat_id' IN (SELECT id::text FROM support_chats WHERE user_id = $1)`,
-			`DELETE FROM support_messages WHERE chat_id IN (SELECT id FROM support_chats WHERE user_id = $1)`,
-			`DELETE FROM support_chats WHERE user_id = $1`,
-		} {
-			if _, err := pool.Exec(context.Background(), query, id); err != nil {
-				t.Errorf("cleanup: %v", err)
-			}
-		}
-	})
+	t.Cleanup(func() { testutil.DeleteSupportChats(t, pool, id) })
 
 	return id
 }
@@ -131,7 +104,7 @@ func TestSupportSocketFlow_Integration(t *testing.T) {
 		open := func(path, userID string, role authdomain.UserRole) *chatSide {
 			token, err := signer.GenerateAccessToken(&authdomain.User{ID: userID, Role: role}, time.Minute)
 			So(err, ShouldBeNil)
-			side := &chatSide{ctx: ctx, client: dialSocket(ctx, t, server.URL+path), token: token}
+			side := &chatSide{ctx: ctx, client: testutil.DialSocket(ctx, t, server.URL+path), token: token}
 			So(side.client.Write(ctx, websocket.MessageText, fmt.Appendf(nil, `{"type":"auth","token":%q}`, token)), ShouldBeNil)
 			return side
 		}

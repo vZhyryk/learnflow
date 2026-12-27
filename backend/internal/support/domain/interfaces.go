@@ -27,6 +27,8 @@ type Repository interface {
 	ListMessages(ctx context.Context, chatID string, params pagination.Params) ([]*Message, int, error)
 	// ListMessagesAfter returns the messages that follow afterID, oldest first.
 	ListMessagesAfter(ctx context.Context, chatID, afterID string, limit int) ([]*Message, error)
+	// ReadStaffNotifications marks the chat's staff notifications read once no message of the user is unread.
+	ReadStaffNotifications(ctx context.Context, chatID string) error
 	// MarkRead marks the other side's messages up to upToID as read and returns how many changed.
 	MarkRead(ctx context.Context, chatID, upToID string, readerIsStaff bool) (int64, error)
 	// CountUnread counts the staff messages the user has not read, across all their chats.
@@ -41,7 +43,7 @@ type Service interface {
 	GetUserChats(ctx context.Context, userID string, params pagination.Params) ([]*ChatSummary, int, error)
 	GetChats(ctx context.Context, status ChatStatus, params pagination.Params) ([]*ChatSummary, int, error)
 	GetMessages(ctx context.Context, chatID string, actor Actor, params pagination.Params) ([]*Message, int, error)
-	GetMessagesAfter(ctx context.Context, chatID, afterID string, actor Actor) ([]*Message, error)
+	GetMessagesAfter(ctx context.Context, chatID, afterID string, actor Actor) (list []*Message, hasMore bool, err error)
 	CountUnread(ctx context.Context, userID string) (int, error)
 	Close(ctx context.Context, chatID, adminID string) error
 	Reopen(ctx context.Context, chatID string, actor Actor) error

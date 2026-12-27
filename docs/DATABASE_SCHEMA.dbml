@@ -1,6 +1,6 @@
 Project LearnFlowDatabase {
   database_type: "PostgreSQL"
-  Note: 'Synchronized with backend/migrations through migration 000027. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
+  Note: 'Synchronized with backend/migrations through migration 000028. UUID PKs by default, timestamptz for timestamps, jsonb for metadata fields, and text plus CHECK constraints for statuses and enum-like values.'
 }
 
 Table users {
@@ -690,7 +690,7 @@ Table support_chats {
   status text [not null, default: 'open', note: 'CHECK: open | closed']
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
-  closed_at timestamptz
+  closed_at timestamptz [note: "CHECK support_chats_closed_at_check: set exactly when status = closed"]
 
   indexes {
     user_id [name: 'idx_support_chats_user_id']

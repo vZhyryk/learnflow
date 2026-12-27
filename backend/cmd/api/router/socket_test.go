@@ -2,6 +2,7 @@ package router
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -58,6 +59,15 @@ func TestVerifyToken(t *testing.T) {
 				So(err, ShouldEqual, authdomain.ErrInvalidToken)
 				So(blocked, ShouldBeFalse)
 			}
+		})
+
+		Convey("An expired token is told apart from a bad one", func() {
+			expired, err := route.token.GenerateAccessToken(&authdomain.User{ID: "user-1"}, -time.Minute)
+			So(err, ShouldBeNil)
+
+			_, _, err = route.VerifyToken(t.Context(), expired)
+			So(errors.Is(err, authdomain.ErrTokenExpired), ShouldBeTrue)
+			So(errors.Is(err, authdomain.ErrInvalidToken), ShouldBeTrue)
 		})
 
 		Convey("A good token returns its identity together with the Redis error", func() {

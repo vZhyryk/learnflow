@@ -23,7 +23,7 @@ func TestTwoReplicas_Integration(t *testing.T) {
 		client := testutil.NewTestRedisClient(t)
 		replica := func() (*Hub, *Relay) {
 			hub := NewHub()
-			relay := NewRelay(hub, redisinfra.NewInstance(client), testutil.NewTestLogger())
+			relay := NewRelay(hub, redisinfra.NewInstance(client), testutil.NewTestLogger(), nil)
 			go relay.Run(ctx)
 			<-relay.Ready()
 			return hub, relay

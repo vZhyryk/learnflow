@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
+	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/shared/testutil"
 
+	"github.com/prometheus/client_golang/prometheus"
 	. "github.com/smartystreets/goconvey/convey"
 )
 
@@ -33,7 +36,7 @@ func TestRelay(t *testing.T) {
 
 	Convey("Given a running relay with two connections of a user", t, func() {
 		hub, bus := NewHub(), &memoryBus{}
-		relay := NewRelay(hub, bus, testutil.NewTestLogger())
+		relay := NewRelay(hub, bus, testutil.NewTestLogger(), nil)
 		relay.Run(ctx)
 		bus.subscribed()
 		first, second := queued(), queued()
@@ -69,6 +72,50 @@ func TestRelay(t *testing.T) {
 		Convey("Garbage on the bus is skipped", func() {
 			bus.receive([]byte("{"))
 			So(len(second.queue), ShouldEqual, 0)
+		})
+	})
+}
+
+// queueBus is a bus whose subscription runs until ctx is done, like the Redis one.
+type queueBus struct{ payloads chan []byte }
+
+func (b queueBus) Publish(ctx context.Context, _ string, payload []byte) error {
+	select {
+	case b.payloads <- payload:
+	case <-ctx.Done():
+	}
+	return nil
+}
+
+func (b queueBus) Subscribe(ctx context.Context, _ string, _ func(), receive func([]byte)) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case payload := <-b.payloads:
+			receive(payload)
+		}
+	}
+}
+
+func TestRelayHeartbeat(t *testing.T) {
+	Convey("Given a running relay with a staff connection", t, func() {
+		defer shorten(&heartbeatInterval, 10*time.Millisecond)()
+
+		hub, reg := NewHub(), prometheus.NewRegistry()
+		staff := queued()
+		hub.Register(staff, "admin-1", true)
+		relay := NewRelay(hub, queueBus{payloads: make(chan []byte)}, testutil.NewTestLogger(), metrics.NewSocketMetrics(reg))
+
+		Convey("Its heartbeats move the metric and reach no socket", func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			defer cancel()
+			relay.Run(ctx)
+
+			last, ok := testutil.MetricValue(t, reg, "support_ws_relay_last_received_timestamp_seconds", nil)
+			So(ok, ShouldBeTrue)
+			So(last, ShouldBeGreaterThan, 0)
+			So(len(staff.queue), ShouldEqual, 0)
 		})
 	})
 }

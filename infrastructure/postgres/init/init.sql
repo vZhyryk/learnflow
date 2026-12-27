@@ -839,7 +839,8 @@ CREATE TABLE support_chats (
         CONSTRAINT support_chats_status_check CHECK (status IN ('open', 'closed')),
     created_at  timestamptz NOT NULL DEFAULT now(),
     updated_at  timestamptz NOT NULL DEFAULT now(),
-    closed_at   timestamptz
+    closed_at   timestamptz,
+    CONSTRAINT support_chats_closed_at_check CHECK ((status = 'closed') = (closed_at IS NOT NULL))
 );
 
 -- One active (open) chat per user at a time; closed chats are retained for history

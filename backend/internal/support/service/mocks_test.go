@@ -18,6 +18,10 @@ type mockRepo struct {
 	chat  *supportdomain.Chat
 	errs  map[string]error
 	calls []string
+	// marked is how many messages MarkRead reports as changed.
+	marked int64
+	// following is how many messages ListMessagesAfter has; it returns no more than the limit.
+	following int
 }
 
 func (m *mockRepo) do(name string) error {
@@ -63,11 +67,12 @@ func (m *mockRepo) CreateMessage(_ context.Context, chatID, senderID string, msg
 func (m *mockRepo) ListMessages(context.Context, string, pagination.Params) ([]*supportdomain.Message, int, error) {
 	return []*supportdomain.Message{{}}, 1, m.do("messages")
 }
-func (m *mockRepo) ListMessagesAfter(context.Context, string, string, int) ([]*supportdomain.Message, error) {
-	return []*supportdomain.Message{{}}, m.do("after")
+func (m *mockRepo) ListMessagesAfter(_ context.Context, _, _ string, limit int) ([]*supportdomain.Message, error) {
+	return make([]*supportdomain.Message, min(m.following, limit)), m.do("after")
 }
+func (m *mockRepo) ReadStaffNotifications(context.Context, string) error { return m.do("readNotes") }
 func (m *mockRepo) MarkRead(context.Context, string, string, bool) (int64, error) {
-	return 2, m.do("read")
+	return m.marked, m.do("read")
 }
 func (m *mockRepo) CountUnread(context.Context, string) (int, error) { return 3, m.do("unread") }
 func (m *mockRepo) NotifyStaff(context.Context, string, string) error {
@@ -75,7 +80,7 @@ func (m *mockRepo) NotifyStaff(context.Context, string, string) error {
 }
 
 func newTestRepo(status supportdomain.ChatStatus) *mockRepo {
-	return &mockRepo{chat: &supportdomain.Chat{ID: "chat-1", UserID: "user-1", Status: status}, errs: map[string]error{}}
+	return &mockRepo{chat: &supportdomain.Chat{ID: "chat-1", UserID: "user-1", Status: status}, errs: map[string]error{}, marked: 2, following: 1}
 }
 
 func newTestService(repo *mockRepo, actions *[]*auditdomain.AdminAction) *Service {
@@ -94,4 +99,14 @@ func (m *mockBroadcaster) Broadcast(_ context.Context, event supportdomain.Event
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.events = append(m.events, event)
+}
+
+// failingCommit runs fn and then fails, as a COMMIT that is rejected would.
+type failingCommit struct{}
+
+func (failingCommit) InTransaction(ctx context.Context, fn func(context.Context) error) error {
+	if err := fn(ctx); err != nil {
+		return err
+	}
+	return testutil.ErrDBUnexpected
 }

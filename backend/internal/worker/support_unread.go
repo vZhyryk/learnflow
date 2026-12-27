@@ -12,10 +12,8 @@ import (
 // supportUnreadAfter is how long a support message waits to be read before its recipient gets an email.
 const supportUnreadAfter = 3 * time.Hour
 
-// One statement marks the unread messages of one side and writes their events, so both happen or neither does.
-// A chat is due when such a message is older than the delay and no unread one of that side is already covered:
-// reading the chat therefore re-arms it. The second "email_queued_at IS NULL" makes a concurrent run skip rows
-// this one has just marked. %[1]s picks the side, %[2]s the chats, %[3]s the recipients of a due chat.
+// Marks and queues in one statement; a chat is due again once it is read. The last "email_queued_at IS NULL" guards
+// concurrent runs. %[1]s picks the side, %[2]s the chats, %[3]s the recipients.
 const supportUnreadTemplate = `
 	WITH due AS (
 		SELECT c.id AS chat_id, c.user_id
@@ -48,9 +46,12 @@ const supportUnreadTemplate = `
 	LEFT JOIN user_profiles p ON p.user_id = r.id
 `
 
+// A closed chat was dealt with, and a blocked or deleted user cannot read a reply.
+const supportStaffChats = `c.status = 'open' AND EXISTS (SELECT 1 FROM users u
+	WHERE u.id = c.user_id AND u.deleted_at IS NULL AND u.status NOT IN ('blocked', 'deleted'))`
+
 var (
-	// A user's message in a closed chat needs no staff email: closing it means it was dealt with.
-	querySupportMessageUnread = fmt.Sprintf(supportUnreadTemplate, "=", "c.status = 'open'", "r.role IN ('admin', 'subadmin')")
+	querySupportMessageUnread = fmt.Sprintf(supportUnreadTemplate, "=", supportStaffChats, "r.role IN ('admin', 'subadmin')")
 	querySupportReplyUnread   = fmt.Sprintf(supportUnreadTemplate, "<>", "true", "r.id = d.user_id")
 )
 

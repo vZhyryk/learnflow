@@ -96,7 +96,7 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 	transactor := db.NewTransactor(a.DB)
 	outbox := events.NewOutboxWriter(a.DB)
 
-	chains := route.buildChains()
+	chains, sockets := route.buildChains()
 	adminStaticWithAuth := chains.StaticWithAuth.Append(route.RequireRole(staffRoles...))
 	onlyAdminStaticWithAuth := chains.StaticWithAuth.Append(route.RequireRole(authdomain.RoleAdmin))
 
@@ -142,7 +142,7 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 
 	route.registerUserDataRoutes(router, chains.StaticWithAuth, activityRepo)
 
-	route.registerSupportRoutes(router, adminAction, transactor, chains.StaticWithAuth, adminStaticWithAuth, chains.Socket, chains.StaffSocket)
+	route.registerSupportRoutes(router, adminAction, transactor, chains.StaticWithAuth, adminStaticWithAuth, sockets)
 
 	progressSvc := route.registerProgressRoutes(router, contentRepo, accessChecker, activityRepo, transactor, chains.StaticWithAuth, adminStaticWithAuth)
 
@@ -202,11 +202,11 @@ func (route *RouteHandler) registerUserDataRoutes(router *http.ServeMux, authCha
 }
 
 // registerSupportRoutes wires the support chat: userChain for the signed-in user, adminChain for admins and subadmins.
-func (route *RouteHandler) registerSupportRoutes(router *http.ServeMux, adminAction *auditrepository.Audit, transactor *db.PgxTransactor, userChain, adminChain, userSocketChain, staffSocketChain alice.Chain) {
+func (route *RouteHandler) registerSupportRoutes(router *http.ServeMux, adminAction *auditrepository.Audit, transactor *db.PgxTransactor, userChain, adminChain alice.Chain, sockets socketChains) {
 	route.Hub = ws.NewHub()
-	route.Relay = ws.NewRelay(route.Hub, route.App.Redis, route.App.Logger)
+	route.Relay = ws.NewRelay(route.Hub, route.App.Redis, route.App.Logger, route.App.SocketMetrics)
 	svc := supportservice.New(supportrepository.NewRepository(route.App.DB), adminAction, transactor, supportws.NewBroadcaster(route.Relay, route.App.Logger, route.App.SocketMetrics), route.App.Config.SupportReopenWindow)
-	support.RegisterSupportRoutes(router, svc, route.Hub, userChain, adminChain, userSocketChain, staffSocketChain, route.App.Logger, route.App.SocketMetrics)
+	support.RegisterSupportRoutes(router, svc, route.Hub, userChain, adminChain, sockets.user, sockets.staff, route.App.Logger, route.App.SocketMetrics)
 }
 
 // registerProgressRoutes wires the progress module: userChain for the signed-in user, adminChain for admins and subadmins.
@@ -329,9 +329,12 @@ func (route *RouteHandler) ipTokenKey(r *http.Request) string {
 	return ipKey(r) + ":" + route.getTokenFromBody(r)
 }
 
+// socketChains are the middleware chains of the WebSocket upgrades.
+type socketChains struct{ user, staff alice.Chain }
+
 // buildChains sets up the auth route limits; login and password reset also have a looser per-IP limit,
 // so one IP cannot try endless different emails.
-func (route *RouteHandler) buildChains() authhttp.AuthRouteChains {
+func (route *RouteHandler) buildChains() (authhttp.AuthRouteChains, socketChains) {
 	cfg := route.App.Config.Limiter
 
 	static := route.NewRouteRateLimiter("static", cfg.Rps, time.Second, cfg.Burst, ipKey)
@@ -344,6 +347,11 @@ func (route *RouteHandler) buildChains() authhttp.AuthRouteChains {
 	resetPerIP := route.NewRouteRateLimiter("password_reset_ip", 10, time.Hour, 10, ipKey)
 	resetPerEmail := route.NewRouteRateLimiter("password_reset", 2, time.Hour, 2, route.ipEmailKey)
 
+	sockets := socketChains{
+		user:  route.SetSocketChain(static).Append(route.AuthenticateUserSocket),
+		staff: route.SetSocketChain(static).Append(route.AuthenticateStaffSocket),
+	}
+
 	return authhttp.AuthRouteChains{
 		Static:         route.SetChain(static),
 		Login:          route.SetChain(loginPerIP, loginPerEmail),
@@ -351,9 +359,7 @@ func (route *RouteHandler) buildChains() authhttp.AuthRouteChains {
 		PassReset:      route.SetChain(resetPerIP, resetPerEmail),
 		EmailVerify:    route.SetChain(emailVerify),
 		StaticWithAuth: route.SetChain(static).Append(route.AuthenticateUser),
-		Socket:         route.SetSocketChain(static).Append(route.AuthenticateUserSocket),
-		StaffSocket:    route.SetSocketChain(static).Append(route.AuthenticateStaffSocket),
-	}
+	}, sockets
 }
 
 // Readiness checks DB and Redis connectivity and returns 200 if the service is ready to handle traffic.

@@ -6,12 +6,15 @@ import "github.com/coder/websocket"
 const (
 	ReasonClient       = "client"
 	ReasonUnauthorized = "unauthorized"
+	ReasonTokenExpired = "token_expired"
 	ReasonProtocol     = "protocol"
 	ReasonUnavailable  = "unavailable"
 	ReasonSlow         = "slow"
 	ReasonPingTimeout  = "ping_timeout"
 	ReasonShutdown     = "shutdown"
 	ReasonInternal     = "internal"
+	// ReasonTooManyConnections is for a connection a handler refuses before using the session.
+	ReasonTooManyConnections = "too_many_connections"
 )
 
 // CloseReason tells why the server ended the connection; ReasonClient when it did not.
@@ -39,6 +42,8 @@ func reasonOf(code websocket.StatusCode, text string) string {
 	switch {
 	case code == websocket.StatusPolicyViolation && text == "unauthorized":
 		return ReasonUnauthorized
+	case code == websocket.StatusPolicyViolation && text == "token expired":
+		return ReasonTokenExpired
 	case code == websocket.StatusTryAgainLater:
 		return ReasonUnavailable
 	case code == websocket.StatusGoingAway:

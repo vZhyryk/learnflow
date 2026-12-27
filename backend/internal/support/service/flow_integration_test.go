@@ -15,7 +15,6 @@ import (
 	supportdomain "learnflow_backend/internal/support/domain"
 	supportrepository "learnflow_backend/internal/support/repository"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	. "github.com/smartystreets/goconvey/convey"
 )
@@ -28,19 +27,7 @@ func newIntegrationService(t *testing.T) (*Service, *pgxpool.Pool, func() string
 
 	newUser := func() string {
 		id := testutil.InsertRandomTestUser(t, pool)
-		t.Cleanup(func() {
-			deleteChatAudit(t, pool, id)
-			for _, query := range []string{
-				`DELETE FROM notifications WHERE payload_json->>'chat_id' IN (SELECT id::text FROM support_chats WHERE user_id = $1)`,
-				`UPDATE support_messages SET reply_to_message_id = NULL WHERE chat_id IN (SELECT id FROM support_chats WHERE user_id = $1)`,
-				`DELETE FROM support_messages WHERE chat_id IN (SELECT id FROM support_chats WHERE user_id = $1)`,
-				`DELETE FROM support_chats WHERE user_id = $1`,
-			} {
-				if _, err := pool.Exec(context.Background(), query, id); err != nil {
-					t.Errorf("cleanup: %v", err)
-				}
-			}
-		})
+		t.Cleanup(func() { testutil.DeleteSupportChats(t, pool, id) })
 		return id
 	}
 	return s, pool, newUser
@@ -96,10 +83,11 @@ func TestConversation_Integration(t *testing.T) {
 			So(*answer.ReplyToBody, ShouldEqual, question.Body)
 			So(answer.FromStaff, ShouldBeTrue)
 
-			after, err := s.GetMessagesAfter(ctx, question.ChatID, question.ID, user)
+			after, hasMore, err := s.GetMessagesAfter(ctx, question.ChatID, question.ID, user)
 			So(err, ShouldBeNil)
 			So(after, ShouldHaveLength, 1)
 			So(after[0].ID, ShouldEqual, answer.ID)
+			So(hasMore, ShouldBeFalse)
 
 			unread, err := s.CountUnread(ctx, userID)
 			So(err, ShouldBeNil)
@@ -113,9 +101,8 @@ func TestConversation_Integration(t *testing.T) {
 			So(err, ShouldBeNil)
 			So(chats[0].UnreadCount, ShouldEqual, 0)
 
-			all, _, err := s.GetChats(ctx, supportdomain.ChatOpen, params)
-			So(err, ShouldBeNil)
-			So(all, ShouldNotBeEmpty)
+			So(listed(ctx, s, supportdomain.ChatOpen), ShouldContain, question.ChatID)
+			So(listed(ctx, s, supportdomain.ChatClosed), ShouldNotContain, question.ChatID)
 
 			page, total, err := s.GetMessages(ctx, question.ChatID, admin, params)
 			So(err, ShouldBeNil)
@@ -145,20 +132,85 @@ func TestConversation_Integration(t *testing.T) {
 	})
 }
 
-// deleteChatAudit removes the user's audit rows through testutil, since admin_actions rejects a plain DELETE.
-func deleteChatAudit(t *testing.T, pool *pgxpool.Pool, userID string) {
-	t.Helper()
-	rows, err := pool.Query(context.Background(), `SELECT id::text FROM support_chats WHERE user_id = $1`, userID)
-	if err != nil {
-		t.Errorf("cleanup: %v", err)
-		return
+func TestMarkReadUpTo_Integration(t *testing.T) {
+	ctx := context.Background()
+	s, _, newUser := newIntegrationService(t)
+
+	Convey("Given two unread support replies", t, func() {
+		userID, adminID := newUser(), newUser()
+		question, err := s.SendUserMessage(ctx, userID, supportdomain.NewMessage{Body: "help"})
+		So(err, ShouldBeNil)
+		first, err := s.SendStaffMessage(ctx, question.ChatID, adminID, supportdomain.NewMessage{Body: "reload"})
+		So(err, ShouldBeNil)
+		_, err = s.SendStaffMessage(ctx, question.ChatID, adminID, supportdomain.NewMessage{Body: "did it help?"})
+		So(err, ShouldBeNil)
+
+		Convey("Reading up to the first leaves the later one unread", func() {
+			changed, err := s.MarkRead(ctx, question.ChatID, first.ID, supportdomain.Actor{ID: userID})
+			So(err, ShouldBeNil)
+			So(changed, ShouldEqual, 1)
+
+			unread, err := s.CountUnread(ctx, userID)
+			So(err, ShouldBeNil)
+			So(unread, ShouldEqual, 1)
+		})
+	})
+}
+
+// listed returns the ids of the newest chats with the status; the database is shared with other tests.
+func listed(ctx context.Context, s *Service, status supportdomain.ChatStatus) []string {
+	chats, _, err := s.GetChats(ctx, status, pagination.NewParams(1, 100))
+	So(err, ShouldBeNil)
+	ids := make([]string, len(chats))
+	for i, chat := range chats {
+		ids[i] = chat.ID
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		t.Errorf("cleanup: %v", err)
-		return
-	}
-	for _, id := range ids {
-		testutil.DeleteAdminActionsByTarget(t, pool, id)
-	}
+	return ids
+}
+
+func TestStaffNotifications_Integration(t *testing.T) {
+	ctx := context.Background()
+	s, pool, newUser := newIntegrationService(t)
+
+	Convey("Given an admin and a user who has written twice", t, func() {
+		userID, adminID := newUser(), newUser()
+		_, err := pool.Exec(ctx, `UPDATE users SET role = 'admin' WHERE id = $1`, adminID)
+		So(err, ShouldBeNil)
+		first, err := s.SendUserMessage(ctx, userID, supportdomain.NewMessage{Body: "help"})
+		So(err, ShouldBeNil)
+		second, err := s.SendUserMessage(ctx, userID, supportdomain.NewMessage{Body: "anyone?"})
+		So(err, ShouldBeNil)
+
+		admin := supportdomain.Actor{ID: adminID, Staff: true}
+		unread := func() int {
+			return testutil.CountRows(t, pool, `SELECT COUNT(*) FROM notifications
+				WHERE user_id = $1 AND read_at IS NULL AND payload_json->>'chat_id' = $2`, adminID, first.ChatID)
+		}
+
+		Convey("There is one notification until all of it is read, then a new message makes a new one", func() {
+			So(unread(), ShouldEqual, 1)
+
+			_, err := s.MarkRead(ctx, first.ChatID, first.ID, admin)
+			So(err, ShouldBeNil)
+			So(unread(), ShouldEqual, 1)
+
+			_, err = s.MarkRead(ctx, first.ChatID, second.ID, admin)
+			So(err, ShouldBeNil)
+			So(unread(), ShouldEqual, 0)
+
+			_, err = s.SendUserMessage(ctx, userID, supportdomain.NewMessage{Body: "one more"})
+			So(err, ShouldBeNil)
+			So(unread(), ShouldEqual, 1)
+		})
+
+		Convey("A blocked user's chat leaves the queue but stays in the full list", func() {
+			_, err := pool.Exec(ctx, `UPDATE users SET status = 'blocked' WHERE id = $1`, userID)
+			So(err, ShouldBeNil)
+
+			So(listed(ctx, s, supportdomain.ChatOpen), ShouldNotContain, first.ChatID)
+			_, total, err := s.GetChats(ctx, "", pagination.NewParams(1, 100))
+			So(err, ShouldBeNil)
+			So(total, ShouldBeGreaterThan, 0)
+		})
+	})
 }

@@ -8,6 +8,7 @@ type SocketMetrics struct {
 	commands    *prometheus.CounterVec
 	disconnects *prometheus.CounterVec
 	publishFail prometheus.Counter
+	relayLast   prometheus.Gauge
 }
 
 // NewSocketMetrics creates the socket metrics and registers them with reg.
@@ -25,8 +26,12 @@ func NewSocketMetrics(reg prometheus.Registerer) *SocketMetrics {
 		publishFail: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "support_ws_publish_failures_total", Help: "Support chat events that could not be published to the other replicas.",
 		}),
+		relayLast: prometheus.NewGauge(prometheus.GaugeOpts{
+			Name: "support_ws_relay_last_received_timestamp_seconds",
+			Help: "When this replica last received anything from the bus, heartbeats included.",
+		}),
 	}
-	reg.MustRegister(m.connections, m.commands, m.disconnects, m.publishFail)
+	reg.MustRegister(m.connections, m.commands, m.disconnects, m.publishFail, m.relayLast)
 
 	return m
 }
@@ -53,15 +58,17 @@ func (m *SocketMetrics) Disconnected(audience, reason string) {
 	m.disconnects.WithLabelValues(audience, reason).Inc()
 }
 
-// Command counts one command; kind must come from a fixed set, never straight from the client.
-func (m *SocketMetrics) Command(audience, kind string, ok bool) {
+// Results of a socket command; only CommandFailed is the server's fault.
+const (
+	CommandOK       = "ok"
+	CommandRejected = "rejected"
+	CommandFailed   = "error"
+)
+
+// Command counts one command; kind and result must come from a fixed set, never straight from the client.
+func (m *SocketMetrics) Command(audience, kind, result string) {
 	if m == nil {
 		return
-	}
-
-	result := "ok"
-	if !ok {
-		result = "error"
 	}
 	m.commands.WithLabelValues(audience, kind, result).Inc()
 }
@@ -72,4 +79,12 @@ func (m *SocketMetrics) PublishFailed() {
 		return
 	}
 	m.publishFail.Inc()
+}
+
+// RelayReceived records that the subscription of this replica has just delivered something.
+func (m *SocketMetrics) RelayReceived() {
+	if m == nil {
+		return
+	}
+	m.relayLast.SetToCurrentTime()
 }

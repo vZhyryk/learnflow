@@ -42,9 +42,9 @@ func (m *mockService) GetMessages(_ context.Context, chatID string, actor suppor
 	return []*supportdomain.Message{{}}, 1, m.err
 }
 
-func (m *mockService) GetMessagesAfter(_ context.Context, chatID, afterID string, actor supportdomain.Actor) ([]*supportdomain.Message, error) {
+func (m *mockService) GetMessagesAfter(_ context.Context, chatID, afterID string, actor supportdomain.Actor) ([]*supportdomain.Message, bool, error) {
 	m.call, m.chatID, m.after, m.actor = "after", chatID, afterID, actor
-	return []*supportdomain.Message{{}}, m.err
+	return []*supportdomain.Message{{}}, true, m.err
 }
 
 func (m *mockService) CountUnread(_ context.Context, userID string) (int, error) {
