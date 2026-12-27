@@ -51,9 +51,13 @@ const supportUnreadTemplate = `
 const supportStaffChats = `c.status = 'open' AND EXISTS (SELECT 1 FROM users u
 	WHERE u.id = c.user_id AND u.deleted_at IS NULL AND u.status NOT IN ('blocked', 'deleted'))`
 
+// Messages of a user who cannot be emailed stay unmarked, so reactivation still sends the email.
+const supportActiveOwner = `EXISTS (SELECT 1 FROM users u
+	WHERE u.id = c.user_id AND u.deleted_at IS NULL AND u.status = 'active')`
+
 var (
 	querySupportMessageUnread = fmt.Sprintf(supportUnreadTemplate, "=", supportStaffChats, "r.role IN ('admin', 'subadmin')")
-	querySupportReplyUnread   = fmt.Sprintf(supportUnreadTemplate, "<>", "true", "r.id = d.user_id")
+	querySupportReplyUnread   = fmt.Sprintf(supportUnreadTemplate, "<>", supportActiveOwner, "r.id = d.user_id")
 )
 
 // SupportUnread tags the ScheduledWorker instantiation that queues emails about unread support messages.

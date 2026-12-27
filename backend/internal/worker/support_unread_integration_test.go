@@ -155,3 +155,28 @@ func TestSupportUnreadBlockedUser_Integration(t *testing.T) {
 		})
 	})
 }
+
+func TestSupportUnreadReactivatedUser_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given an old unread reply to a blocked user", t, func() {
+		testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			f := &supportFixture{ctx: ctx, tx: tx, userID: testutil.InsertRandomTestUser(t, tx)}
+			So(tx.QueryRow(ctx, `INSERT INTO support_chats (user_id) VALUES ($1) RETURNING id`, f.userID).Scan(&f.chatID), ShouldBeNil)
+			f.message(testutil.InsertRandomTestUser(t, tx), 4*time.Hour)
+			setStatus := func(status string) {
+				_, err := tx.Exec(ctx, `UPDATE users SET status = $2 WHERE id = $1`, f.userID, status)
+				So(err, ShouldBeNil)
+			}
+			setStatus("blocked")
+			So(queueSupportUnread(ctx, tx), ShouldBeNil)
+			So(f.queued(events.EventSupportReplyUnread), ShouldBeEmpty)
+
+			Convey("The email is queued once they are unblocked", func() {
+				setStatus("active")
+				So(queueSupportUnread(ctx, tx), ShouldBeNil)
+				So(f.forRecipient(events.EventSupportReplyUnread, f.userID), ShouldHaveLength, 1)
+			})
+		})
+	})
+}

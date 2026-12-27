@@ -22,15 +22,15 @@ LearnFlow is a **personal engineering project** simulating a real SaaS platform 
 
 The product covers a course catalog, video/book/presentation content, consultation booking, notifications, analytics, admin tooling and, later, payments (Stripe + Przelewy24) and P&L reporting.
 
-**Current status:** the backend for Phases 1–4 is done (auth, courses and content, admin, consultations with the event flow, progress, metrics, CI). **In progress: Phase 4.1, Support Chat**: chat API over REST and WebSocket with delivery between replicas and the unread email works, with alerts and a Grafana dashboard. The frontend starts in Phase 5 and payments in Phase 7.
+**Current status:** the backend for Phases 1–4.1 is done (auth, courses and content, admin, consultations with the event flow, progress, support chat over REST and WebSocket, metrics, CI). **In progress: Phase 5, Frontend Auth & Shell.** Payments come in Phase 7.
 
 ### At a glance
 
 | Area | Numbers |
 | --- | --- |
-| HTTP API | about 120 routes on stdlib `net/http` |
-| Database | 42 tables, 26 migrations |
-| Go code | about 29k lines, plus 58k lines of tests in 340 test files (67 files run against real Postgres/Redis) |
+| HTTP API | about 130 routes on stdlib `net/http` |
+| Database | 42 tables, 29 migrations |
+| Go code | about 32k lines, plus 62k lines of tests in 361 test files (71 files run against real Postgres/Redis) |
 | Coverage | about 93 % merged unit + integration, CI gate at 92 % |
 | Static analysis | 24 golangci-lint linters, ESLint, SonarCloud, govulncheck, gitleaks, actionlint |
 | Monitoring | 23 Prometheus alert rules, 4 Grafana dashboards |
@@ -122,8 +122,8 @@ The backend lives under `backend/internal/`.
 | `review/` | ✅ | Reviews and ratings for courses, content and articles; stats; access-checked |
 | `notes/` | ✅ | Personal notes, optionally linked to a course or content item; search |
 | `consultations/` | ✅ | Generated slots, briefs, bookings, reschedule and cancel, consultant actions |
-| `notifications/` | ✅ inbox | In-app inbox; emails and reminders run in `worker/`; a user's support message notifies the staff |
-| `support/` | 🔄 | Support chat: history, unread count, close and reopen over REST; messages, read marks and status over WebSocket |
+| `notifications/` | ✅ inbox | In-app inbox; emails and reminders run in `worker/`; support messages notify the other side |
+| `support/` | ✅ | Support chat: history, unread count, close and reopen over REST; messages (safe to resend), read marks and status over WebSocket |
 | `activity/` | ✅ | User history (`GET /api/v1/history`); payment events come with Phase 7 |
 | `progress/` | ✅ | Content completion and course progress, admin view per user |
 | `admin/` | ✅ | Users (block, delete, role), access grants, announcements, dead-letter list, audit journal |
@@ -406,8 +406,8 @@ cd frontend && npm run type-check
 | 2.2   | 2FA / TOTP (future)                                                          | ⬜ Planned     |
 | 3     | Courses, Content & Admin — catalog, content, reviews, notes, announcements   | ✅ Complete — leftovers moved to later phases |
 | 4     | Consultation Event Flow — bookings, emails, reminders, notifications, history, progress, metrics | ✅ Complete |
-| **4.1** | **Support Chat — WebSocket server, real-time messaging, subadmin role** | **🔄 In progress** |
-| 5     | Frontend Auth & Shell — Nuxt SSR auth forms, JWT state, protected routing    | ⬜ Planned     |
+| **4.1** | **Support Chat — WebSocket server, real-time messaging, subadmin role** | ✅ Complete |
+| **5** | **Frontend Auth & Shell — Nuxt SSR auth forms, JWT state, protected routing** | **🔄 In progress** |
 | 6     | Frontend Content, Consultations & Admin — views, brief form, admin panel     | ⬜ Planned     |
 | 6.1   | Spike — course discounts and coupons                                         | ⬜ Planned     |
 | 7     | Payments & Course Access — Stripe, Przelewy24, webhooks, UTM attribution     | ⬜ Planned     |
