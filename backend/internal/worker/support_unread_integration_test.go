@@ -180,3 +180,29 @@ func TestSupportUnreadReactivatedUser_Integration(t *testing.T) {
 		})
 	})
 }
+
+func TestSupportUnreadNoActiveStaff_Integration(t *testing.T) {
+	pool := testutil.NewTestPool(t)
+
+	Convey("Given an old unread message while no staff account is active", t, func() {
+		testutil.WithTestTx(t, pool, func(ctx context.Context, tx pgx.Tx) {
+			f := &supportFixture{ctx: ctx, tx: tx, userID: testutil.InsertRandomTestUser(t, tx)}
+			adminID := testutil.InsertRandomTestUser(t, tx)
+			_, err := tx.Exec(ctx, `UPDATE users SET role = 'admin' WHERE id = $1`, adminID)
+			So(err, ShouldBeNil)
+			_, err = tx.Exec(ctx, `UPDATE users SET status = 'blocked' WHERE role IN ('admin', 'subadmin')`)
+			So(err, ShouldBeNil)
+			So(tx.QueryRow(ctx, `INSERT INTO support_chats (user_id) VALUES ($1) RETURNING id`, f.userID).Scan(&f.chatID), ShouldBeNil)
+			f.message(f.userID, 4*time.Hour)
+			So(queueSupportUnread(ctx, tx), ShouldBeNil)
+			So(f.queued(events.EventSupportMessageUnread), ShouldBeEmpty)
+
+			Convey("The staff email is queued once an account is active again", func() {
+				_, err := tx.Exec(ctx, `UPDATE users SET status = 'active' WHERE id = $1`, adminID)
+				So(err, ShouldBeNil)
+				So(queueSupportUnread(ctx, tx), ShouldBeNil)
+				So(f.forRecipient(events.EventSupportMessageUnread, adminID), ShouldHaveLength, 1)
+			})
+		})
+	})
+}

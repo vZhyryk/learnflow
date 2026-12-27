@@ -47,9 +47,11 @@ const supportUnreadTemplate = `
 	LEFT JOIN user_profiles p ON p.user_id = r.id
 `
 
-// A closed chat was dealt with, and a blocked or deleted user cannot read a reply.
+// A closed chat was dealt with; without an active staff member the messages wait unmarked.
 const supportStaffChats = `c.status = 'open' AND EXISTS (SELECT 1 FROM users u
-	WHERE u.id = c.user_id AND u.deleted_at IS NULL AND u.status NOT IN ('blocked', 'deleted'))`
+	WHERE u.id = c.user_id AND u.deleted_at IS NULL AND u.status NOT IN ('blocked', 'deleted'))
+	AND EXISTS (SELECT 1 FROM users s
+		WHERE s.role IN ('admin', 'subadmin') AND s.deleted_at IS NULL AND s.status = 'active')`
 
 // Messages of a user who cannot be emailed stay unmarked, so reactivation still sends the email.
 const supportActiveOwner = `EXISTS (SELECT 1 FROM users u
