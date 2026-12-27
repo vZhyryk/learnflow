@@ -29,6 +29,16 @@ func TestListContentItem(t *testing.T) {
 			So(w.Code, ShouldEqual, http.StatusOK)
 		})
 
+		Convey("The paid content is not given out", func() {
+			svc.getAllContentItems = func(context.Context, contentdomain.ContentItemStatus, pagination.Params) ([]*contentdomain.ContentItem, int, error) {
+				return []*contentdomain.ContentItem{{Slug: "s", Body: testutil.Ptr("chapter one")}}, 1, nil
+			}
+
+			w := testutil.ServeHTTP(mux, newReq("", nil))
+
+			So(w.Body.String(), ShouldNotContainSubstring, "chapter one")
+		})
+
 		Convey("Unexpected service error → 500", func() {
 			svcErr = testutil.ErrDBUnexpected
 			w := testutil.ServeHTTP(mux, withUser(newReq("", nil)))

@@ -157,10 +157,10 @@ func (c *ContentItem) checkMediaReady() error {
 	return nil
 }
 
-// WithoutMedia returns a copy for public responses: the media links are the paid part and need access.
-func (c *ContentItem) WithoutMedia() *ContentItem {
+// WithoutPaidContent returns a copy for public responses: the body and media links need access.
+func (c *ContentItem) WithoutPaidContent() *ContentItem {
 	public := *c
-	public.VideoURL, public.FileURL = nil, nil
+	public.Body, public.VideoURL, public.FileURL = nil, nil, nil
 
 	return &public
 }

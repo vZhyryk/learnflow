@@ -28,7 +28,7 @@ func uniqueEventType(prefix string) string {
 }
 
 // newRunIntegrationWorker wires an EmailWorker to the real Redis and Postgres so Run's whole loop
-// (BLPop, validate, idempotency, process, retry, DLQ) runs end to end.
+// (BRPop, validate, idempotency, process, retry, DLQ) runs end to end.
 func newRunIntegrationWorker(t *testing.T, eventType string, process func(map[string]string) error) (*EmailWorker[testPayload], *pgxpool.Pool) {
 	t.Helper()
 
@@ -115,7 +115,7 @@ func waitForListDrained(t *testing.T, w *EmailWorker[testPayload], eventType str
 }
 
 // stopRunAndWait cancels Run and fails the test if it does not return. The production Redis client never sets
-// ContextTimeoutEnabled, so an in-flight BLPop ends only after its 5s timeout; the wait must exceed that.
+// ContextTimeoutEnabled, so an in-flight BRPop ends only after its 5s timeout; the wait must exceed that.
 func stopRunAndWait(t *testing.T, cancel context.CancelFunc, done <-chan struct{}) {
 	t.Helper()
 
@@ -150,7 +150,7 @@ func waitForDLQRow(t *testing.T, pool *pgxpool.Pool, eventType string) (attempts
 
 func TestRun_ProcessesMessageSuccessfully_Integration(t *testing.T) {
 	Convey("Run", t, func() {
-		Convey("When BLPop receives a valid, not-yet-processed message, Process runs exactly once", func() {
+		Convey("When BRPop receives a valid, not-yet-processed message, Process runs exactly once", func() {
 			eventType := uniqueEventType("run-success")
 			var callCount atomic.Int32
 			processedCh := make(chan map[string]string, 1)

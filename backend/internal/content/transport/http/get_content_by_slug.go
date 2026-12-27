@@ -14,7 +14,7 @@ func (h *Handler) getContentItemBySlug(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = helpers.WriteJSON(w, http.StatusOK, helpers.Envelope{"content_item": contentItem.WithoutMedia()}, nil)
+	err = helpers.WriteJSON(w, http.StatusOK, helpers.Envelope{"content_item": contentItem.WithoutPaidContent()}, nil)
 	if err != nil {
 		h.jsonLogger.Error(err, map[string]any{"path": r.URL.Path})
 	}

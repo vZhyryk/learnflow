@@ -23,12 +23,12 @@ func newTestEmailWorker() *EmailWorker[testPayload] {
 	}
 }
 
-func TestHandleRunBLPopErrorsRedisNil(t *testing.T) {
+func TestHandleRunBRPopErrorsRedisNil(t *testing.T) {
 	Convey("Given an EmailWorker", t, func() {
-		Convey("When BLPop returns redis.Nil (no message available)", func() {
+		Convey("When BRPop returns redis.Nil (no message available)", func() {
 			w := newTestEmailWorker()
 
-			shouldContinue, shouldReturn := handleRunBLPopErrors(redis.Nil, w.cfg.EventType, w.logger)
+			shouldContinue, shouldReturn := handleRunBRPopErrors(redis.Nil, w.cfg.EventType, w.logger)
 
 			So(shouldContinue, ShouldBeTrue)
 			So(shouldReturn, ShouldBeFalse)
@@ -36,30 +36,30 @@ func TestHandleRunBLPopErrorsRedisNil(t *testing.T) {
 	})
 }
 
-func TestHandleRunBLPopErrorsContextCanceled(t *testing.T) {
+func TestHandleRunBRPopErrorsContextCanceled(t *testing.T) {
 	Convey("Given an EmailWorker", t, func() {
-		Convey("When BLPop fails because the context was canceled", func() {
+		Convey("When BRPop fails because the context was canceled", func() {
 			w := newTestEmailWorker()
 
-			shouldContinue, shouldReturn := handleRunBLPopErrors(context.Canceled, w.cfg.EventType, w.logger)
+			shouldContinue, shouldReturn := handleRunBRPopErrors(context.Canceled, w.cfg.EventType, w.logger)
 
 			So(shouldContinue, ShouldBeFalse)
 			So(shouldReturn, ShouldBeTrue)
 		})
 
-		Convey("When BLPop fails because the context deadline was exceeded", func() {
+		Convey("When BRPop fails because the context deadline was exceeded", func() {
 			w := newTestEmailWorker()
 
-			shouldContinue, shouldReturn := handleRunBLPopErrors(context.DeadlineExceeded, w.cfg.EventType, w.logger)
+			shouldContinue, shouldReturn := handleRunBRPopErrors(context.DeadlineExceeded, w.cfg.EventType, w.logger)
 
 			So(shouldContinue, ShouldBeFalse)
 			So(shouldReturn, ShouldBeTrue)
 		})
 
-		Convey("When BLPop fails with a context error wrapped by another error", func() {
+		Convey("When BRPop fails with a context error wrapped by another error", func() {
 			w := newTestEmailWorker()
 
-			shouldContinue, shouldReturn := handleRunBLPopErrors(fmt.Errorf("blpop: %w", context.Canceled), w.cfg.EventType, w.logger)
+			shouldContinue, shouldReturn := handleRunBRPopErrors(fmt.Errorf("brpop: %w", context.Canceled), w.cfg.EventType, w.logger)
 
 			So(shouldContinue, ShouldBeFalse)
 			So(shouldReturn, ShouldBeTrue)
@@ -67,12 +67,12 @@ func TestHandleRunBLPopErrorsContextCanceled(t *testing.T) {
 	})
 }
 
-func TestHandleRunBLPopErrorsUnexpectedError(t *testing.T) {
+func TestHandleRunBRPopErrorsUnexpectedError(t *testing.T) {
 	Convey("Given an EmailWorker", t, func() {
-		Convey("When BLPop fails with an unexpected, non-context error", func() {
+		Convey("When BRPop fails with an unexpected, non-context error", func() {
 			w := newTestEmailWorker()
 
-			shouldContinue, shouldReturn := handleRunBLPopErrors(testutil.ErrRedisUnavailable, w.cfg.EventType, w.logger)
+			shouldContinue, shouldReturn := handleRunBRPopErrors(testutil.ErrRedisUnavailable, w.cfg.EventType, w.logger)
 
 			So(shouldContinue, ShouldBeTrue)
 			So(shouldReturn, ShouldBeFalse)
@@ -80,12 +80,12 @@ func TestHandleRunBLPopErrorsUnexpectedError(t *testing.T) {
 	})
 }
 
-func TestHandleRunBLPopErrorsNoError(t *testing.T) {
+func TestHandleRunBRPopErrorsNoError(t *testing.T) {
 	Convey("Given an EmailWorker", t, func() {
-		Convey("When BLPop succeeds", func() {
+		Convey("When BRPop succeeds", func() {
 			w := newTestEmailWorker()
 
-			shouldContinue, shouldReturn := handleRunBLPopErrors(nil, w.cfg.EventType, w.logger)
+			shouldContinue, shouldReturn := handleRunBRPopErrors(nil, w.cfg.EventType, w.logger)
 
 			So(shouldContinue, ShouldBeFalse)
 			So(shouldReturn, ShouldBeFalse)
@@ -146,11 +146,11 @@ func TestHandleMessage(t *testing.T) {
 	})
 }
 
-func TestWaitAfterBLPopError(t *testing.T) {
-	Convey("Given a backoff after a failed BLPop", t, func() {
+func TestWaitAfterBRPopError(t *testing.T) {
+	Convey("Given a backoff after a failed BRPop", t, func() {
 		Convey("It waits for the whole pause while the context is alive", func() {
 			start := time.Now()
-			waitAfterBLPopError(context.Background(), 30*time.Millisecond)
+			waitAfterBRPopError(context.Background(), 30*time.Millisecond)
 
 			So(time.Since(start), ShouldBeGreaterThanOrEqualTo, 30*time.Millisecond)
 		})
@@ -160,7 +160,7 @@ func TestWaitAfterBLPopError(t *testing.T) {
 			cancel()
 
 			start := time.Now()
-			waitAfterBLPopError(ctx, time.Minute)
+			waitAfterBRPopError(ctx, time.Minute)
 
 			So(time.Since(start), ShouldBeLessThan, time.Second)
 		})

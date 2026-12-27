@@ -16,7 +16,7 @@ func (h *Handler) listContentItems(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for i, item := range contentList {
-		contentList[i] = item.WithoutMedia()
+		contentList[i] = item.WithoutPaidContent()
 	}
 
 	err = helpers.WriteJSON(w, http.StatusOK, helpers.Envelope{"content_items": contentList, "total": total}, nil)
