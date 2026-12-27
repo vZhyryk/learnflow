@@ -26,7 +26,7 @@ func (h *Hub) Register(c *Client, userID string, staff bool) (unregister func())
 
 	// An upgrade that finished after Shutdown must not outlive it.
 	if h.down {
-		go c.goAway()
+		go c.closeWith(websocket.StatusGoingAway, "server shutting down")
 	}
 	if staff {
 		h.staff[c] = struct{}{}
@@ -43,22 +43,41 @@ func (h *Hub) Register(c *Client, userID string, staff bool) (unregister func())
 // Shutdown closes every connection, and any registered later, with "going away" so clients reconnect elsewhere.
 // http.Server.Shutdown does not track hijacked connections, so this has to be called next to it.
 func (h *Hub) Shutdown() {
+	closeAll(h.shutDown(), websocket.StatusGoingAway, "server shutting down")
+}
+
+// DisconnectAll closes every connection with "try again later"; new ones are still accepted.
+func (h *Hub) DisconnectAll() {
+	h.mu.RLock()
+	all := h.all()
+	h.mu.RUnlock()
+
+	closeAll(all, websocket.StatusTryAgainLater, "events were missed")
+}
+
+func closeAll(clients []*Client, code websocket.StatusCode, reason string) {
 	var wg sync.WaitGroup
-	for _, c := range h.takeAll() {
+	for _, c := range clients {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			c.goAway()
+			c.closeWith(code, reason)
 		}()
 	}
 	wg.Wait()
 }
 
-func (h *Hub) takeAll() []*Client {
+func (h *Hub) shutDown() []*Client {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	h.down = true
+
+	return h.all()
+}
+
+// all lists the connections; the caller holds mu.
+func (h *Hub) all() []*Client {
 	all := make([]*Client, 0, len(h.staff)+len(h.users))
 	for c := range h.staff {
 		all = append(all, c)
@@ -72,21 +91,21 @@ func (h *Hub) takeAll() []*Client {
 	return all
 }
 
-// goAway performs the close handshake, which the handler's pending Read completes.
-func (c *Client) goAway() {
-	defer c.session.recoverPanic("ws.goAway")
+// closeWith performs the close handshake, which the handler's pending Read completes.
+func (c *Client) closeWith(code websocket.StatusCode, reason string) {
+	defer c.session.recoverPanic("ws.closeWith")
 
-	c.session.close(websocket.StatusGoingAway, "server shutting down")
+	c.session.close(code, reason)
 }
 
-// Broadcast sends msg to userID's connections and to every staff connection, except the one that caused it.
-func (h *Hub) Broadcast(userID string, msg ServerMessage, except *Client) {
+// Broadcast sends msg to userID's connections and to every staff connection, except the one with id except.
+func (h *Hub) Broadcast(userID string, msg ServerMessage, except string) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
 	for _, group := range []map[*Client]struct{}{h.users[userID], h.staff} {
 		for c := range group {
-			if c != except {
+			if except == "" || c.id != except {
 				c.Send(msg)
 			}
 		}

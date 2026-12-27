@@ -1,6 +1,6 @@
 # ADR-007: Support Chat — Transport, Authentication and Chat Model
 
-**Status:** Accepted — partly implemented (Phase 4.1). Not built yet: delivery between replicas (Redis Pub/Sub), the unread email, metrics.
+**Status:** Implemented (Phase 4.1).
 
 ## Context
 
@@ -55,15 +55,27 @@ A failed command answers `{"type":"error","error":"..."}` and keeps the connecti
 | --- | --- | --- |
 | 1008 `unauthorized` | token invalid, expired, blocked, other user or role | log out |
 | 1008 `auth expected`, 1003, 1009 | frontend bug | do not retry in a loop |
-| 1013 | Redis unavailable or too many connections | reconnect with a delay |
+| 1013 | Redis unavailable, too many connections, or the replica missed events | reconnect with a delay and fetch with `?after=` |
 | 1001, 1006, 1011 | shutdown of this replica, network loss, server error | reconnect with a delay |
 | 1000 | closed on purpose | nothing |
 
 Reconnect with a growing delay (1 s up to 30 s, with jitter); refresh the access token first if it has expired; send `auth`; fetch what was missed with `?after=`.
 
-**Code layout.** One connection per client. `internal/infrastructure/ws` owns it: authentication, `Session.Read` returning only verified commands, a 30 s token recheck and ping, each in its own goroutine with its own `recover`. `internal/infrastructure/ws` also holds the hub (which connections this process has) and a queue with its own writer per connection. `internal/support/transport/ws` runs the chat commands, broadcasts the service's events through the hub and knows nothing about tokens. The service broadcasts only after commit, through `supportdomain.Broadcaster` (not `events.Publisher`, which is the task queue); Redis Pub/Sub will replace that implementation.
+**Code layout.** One connection per client. `internal/infrastructure/ws` owns it: authentication, `Session.Read` returning only verified commands, a 30 s token recheck and ping, each in its own goroutine with its own `recover`. `internal/infrastructure/ws` also holds the hub (which connections this process has) and a queue with its own writer per connection. `internal/support/transport/ws` runs the chat commands, broadcasts the service's events through the hub and knows nothing about tokens. The service broadcasts only after commit, through `supportdomain.Broadcaster` (not `events.Publisher`, which is the task queue).
 
-**Delivery between replicas (planned).** Messages are written to PostgreSQL first and published to Redis Pub/Sub after commit; each API process has a hub for its own connections.
+**Delivery between replicas.** Messages are written to PostgreSQL first and published to the Redis channel `ws:events` after commit. `ws.Relay` in each API process feeds its own hub only from that subscription, so its own messages take the same path. The connection that caused an event is excluded by its random id. A publish failure is only logged.
+
+**Why sockets are dropped on resubscribe.** `Relay.subscribed()` runs on every confirmation of `SUBSCRIBE`: at start and again each time `go-redis` reconnects and subscribes on its own. Pub/Sub keeps nothing, so events published in between are lost and the process cannot tell which or for whom. It closes all its sockets with 1013 so that clients reconnect and reload from the database.
+
+| What happens | Effect |
+| --- | --- |
+| API starts | `subscribed()` runs, there is nobody to disconnect |
+| API stops or crashes | unrelated: `Hub.Shutdown()` (1001) or the TCP connection just breaks |
+| Redis restarts, network drops, ping times out, Redis cuts a slow subscriber; the API stays up | all sockets of that replica are closed with 1013 |
+
+`?after=` returns only newer messages; to catch up on read marks the client reloads the last page of history.
+
+**Unread email.** A worker job runs every 5 minutes. One statement per side marks the messages unread for over 3 h (`email_queued_at`) and writes the outbox events, one per active recipient. Staff are emailed only about open chats; the user also about a reply in a closed one. Reading the chat re-arms it.
 
 **Missed messages.** After reconnecting, the client fetches everything after the last message it has (`?after=<message_id>`) from the database over REST and drops duplicates by `id`.
 

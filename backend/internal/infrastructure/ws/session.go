@@ -48,8 +48,9 @@ type Session struct {
 	lg     *logger.Logger
 	r      *http.Request
 
-	mu    sync.Mutex
-	token string
+	mu     sync.Mutex
+	token  string
+	reason string
 }
 
 // WithSession puts the session into ctx.
@@ -201,6 +202,10 @@ func (s *Session) keepAlive(ctx context.Context, interval, timeout time.Duration
 		cancel()
 		if err != nil {
 			if ctx.Err() == nil {
+				// Any other ping failure means the peer is already gone.
+				if errors.Is(err, context.DeadlineExceeded) {
+					s.setReason(ReasonPingTimeout)
+				}
 				CloseNow(s.Conn, s.lg, s.r)
 			}
 			return
@@ -245,6 +250,7 @@ func (s *Session) watch(ctx context.Context, interval time.Duration) {
 }
 
 func (s *Session) close(code websocket.StatusCode, reason string) {
+	s.setReason(reasonOf(code, reason))
 	Close(s.Conn, s.lg, s.r, code, reason)
 }
 

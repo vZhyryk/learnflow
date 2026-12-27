@@ -21,13 +21,14 @@ func TestHubBroadcast(t *testing.T) {
 	Convey("Given a user with two connections, another user and a staff member", t, func() {
 		hub := NewHub()
 		first, second, other, staff := queued(), queued(), queued(), queued()
+		first.id, second.id, other.id, staff.id = "a", "b", "c", "d"
 		leave := hub.Register(first, "user-1", false)
 		hub.Register(second, "user-1", false)
 		hub.Register(other, "user-2", false)
 		leaveStaff := hub.Register(staff, "admin-1", true)
 
 		Convey("The owner and the staff get the message, except the sender", func() {
-			hub.Broadcast("user-1", ServerMessage{Type: "message"}, first)
+			hub.Broadcast("user-1", ServerMessage{Type: "message"}, first.ID())
 
 			So(len(first.queue), ShouldEqual, 0)
 			So(len(second.queue), ShouldEqual, 1)
@@ -38,7 +39,7 @@ func TestHubBroadcast(t *testing.T) {
 		Convey("Removed connections get nothing and empty users are forgotten", func() {
 			leave()
 			leaveStaff()
-			hub.Broadcast("user-1", ServerMessage{Type: "message"}, nil)
+			hub.Broadcast("user-1", ServerMessage{Type: "message"}, "")
 			So(len(first.queue), ShouldEqual, 0)
 			So(len(staff.queue), ShouldEqual, 0)
 			So(len(second.queue), ShouldEqual, 1)

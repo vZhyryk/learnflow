@@ -88,6 +88,14 @@ groups:
         annotations:
           summary: "The failed-job burst check has not run successfully for over 10 minutes"
 
+      # The job runs every 5 minutes; 900 s = two missed runs plus slack.
+      - alert: SupportUnreadStale
+        expr: time() - (max(job_last_success_timestamp_seconds{task="support_unread"}) or max(process_start_time_seconds{job="worker"})) > 900
+        labels:
+          severity: warning
+        annotations:
+          summary: "Unread support messages have not been queued for email for over 15 minutes"
+
       # The second arm covers a task that runs but has not succeeded since the worker started.
       - alert: DailyTaskStale
         expr: time() - max by (task) (job_last_success_timestamp_seconds{task=~"generate_slots|expire_bookings|.*_cleanup.*"}) > 176400 or (sum by (task) (job_runs_total{task=~"generate_slots|expire_bookings|.*_cleanup.*"}) > 0 unless max by (task) (job_last_success_timestamp_seconds)) and on () (time() - max(process_start_time_seconds{job="worker"}) > 176400)
@@ -95,6 +103,30 @@ groups:
           severity: warning
         annotations:
           summary: "Task {{ $labels.task }} has not run successfully for over 49 hours"
+
+  - name: learnflow-support
+    rules:
+      - alert: SupportDeliveryFailing
+        expr: sum(increase(support_ws_publish_failures_total[5m])) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Chat events could not be published to Redis: messages are saved but not delivered live"
+
+      - alert: SupportSocketsDropped
+        expr: sum(increase(support_ws_disconnects_total{reason=~"unavailable|internal"}[10m])) > 10
+        labels:
+          severity: warning
+        annotations:
+          summary: "The server closed more than 10 chat sockets in 10 minutes (Redis trouble or errors)"
+
+      - alert: SupportCommandErrors
+        expr: sum(rate(support_ws_commands_total{result="error"}[10m])) / sum(rate(support_ws_commands_total[10m])) > 0.25 and sum(increase(support_ws_commands_total[10m])) > 20
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Over a quarter of chat commands end in an error"
 
   - name: learnflow-resources
     rules:

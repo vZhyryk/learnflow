@@ -1,6 +1,9 @@
 // Package rediskeys holds Redis key formats shared by the auth middleware and the services.
 package rediskeys
 
+// SocketEvents is the Pub/Sub channel on which API replicas exchange messages for their WebSocket clients.
+const SocketEvents = "ws:events"
+
 const (
 	// UserBlockedPrefix prefixes the key that makes the middleware reject a user's access tokens.
 	UserBlockedPrefix = "user_blocked:"

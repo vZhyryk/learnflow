@@ -42,6 +42,7 @@ func (server *Server) Serve() error {
 	}
 
 	server.closeSocketsOnShutdown(srv)
+	server.runRelay()
 
 	shutdownError := make(chan error)
 
@@ -107,4 +108,18 @@ func (server *Server) closeSocketsOnShutdown(srv *http.Server) {
 		defer server.App.Wg.Done()
 		hub.Shutdown()
 	})
+}
+
+// runRelay receives the other replicas' messages until the application context is cancelled.
+func (server *Server) runRelay() {
+	relay := server.Router.Relay
+	if relay == nil {
+		return
+	}
+
+	server.App.Wg.Add(1)
+	go func() {
+		defer server.App.Wg.Done()
+		relay.Run(server.App.Ctx)
+	}()
 }

@@ -22,7 +22,7 @@ LearnFlow is a **personal engineering project** simulating a real SaaS platform 
 
 The product covers a course catalog, video/book/presentation content, consultation booking, notifications, analytics, admin tooling and, later, payments (Stripe + Przelewy24) and P&L reporting.
 
-**Current status:** the backend for Phases 1–4 is done (auth, courses and content, admin, consultations with the event flow, progress, metrics, CI). **In progress: Phase 4.1, Support Chat**: chat API over REST and WebSocket works on one API replica; delivery between replicas, the unread email and chat metrics are left. The frontend starts in Phase 5 and payments in Phase 7.
+**Current status:** the backend for Phases 1–4 is done (auth, courses and content, admin, consultations with the event flow, progress, metrics, CI). **In progress: Phase 4.1, Support Chat**: chat API over REST and WebSocket with delivery between replicas and the unread email works, with alerts and a Grafana dashboard. The frontend starts in Phase 5 and payments in Phase 7.
 
 ### At a glance
 
@@ -33,7 +33,7 @@ The product covers a course catalog, video/book/presentation content, consultati
 | Go code | about 29k lines, plus 58k lines of tests in 340 test files (67 files run against real Postgres/Redis) |
 | Coverage | about 93 % merged unit + integration, CI gate at 92 % |
 | Static analysis | 24 golangci-lint linters, ESLint, SonarCloud, govulncheck, gitleaks, actionlint |
-| Monitoring | 19 Prometheus alert rules, 3 Grafana dashboards |
+| Monitoring | 23 Prometheus alert rules, 4 Grafana dashboards |
 | CI | 3 GitHub Actions workflows, Python CI scripts with their own tests and `mypy --strict` |
 
 ---
@@ -163,7 +163,7 @@ Key infrastructure and security choices are documented as ADRs in `docs/adr/`:
 | [004](docs/adr/004-jwt-session-security.md)            | JWT blocklist + zero-downtime secret rotation  | Redis JTI blocklist for instant logout; dual-secret validation rotates `JWT_SECRET` without invalidating live sessions |
 | [005](docs/adr/005-refresh-token-replay-detection.md)  | Refresh token rotation + replay detection      | Reuse of a rotated-out refresh token (theft or race) revokes all sessions for that user                              |
 | [006](docs/adr/006-fail-closed-rate-limiting.md)       | Rate limiter fails closed on Redis error       | A Redis outage blocks `/auth/*` rather than silently disabling brute-force protection                               |
-| [007](docs/adr/007-support-chat-transport.md)          | Support chat: JWT over WebSocket, Redis Pub/Sub (planned) | Same token as REST, re-checked on an open connection; works with several API replicas |
+| [007](docs/adr/007-support-chat-transport.md)          | Support chat: JWT over WebSocket, Redis Pub/Sub | Same token as REST, re-checked on an open connection; works with several API replicas |
 
 ### Choices made while building
 
@@ -474,7 +474,6 @@ learnflow/
 
 - The frontend is a scaffold: no pages, no tests.
 - Payments, file storage and analytics are not built.
-- Support chat delivers live messages only within one API replica and sends no email yet.
 - No deployment pipeline; the project has never run in production.
 - `npm audit` reports critical findings in the frontend dependencies; CI only reports them.
 - `/metrics` has no authentication and must stay on an internal network.

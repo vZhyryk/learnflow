@@ -21,11 +21,11 @@ make run_full         # both of the above in order
 make lint_prometheus  # promtool check of the config and the alert rules (Docker)
 ```
 
-Grafana opens at `http://localhost:3001` (3000 is the Nuxt dev server) with the folder **LearnFlow**: *Workers and queues*, *Resources*, *API and business*. Dashboards and the data source are provisioned from `infrastructure/grafana/`; edit the JSON files, not the UI (`allowUiUpdates: false`).
+Grafana opens at `http://localhost:3001` (3000 is the Nuxt dev server) with the folder **LearnFlow**: *Workers and queues*, *Resources*, *API and business*, *Support chat*. Dashboards and the data source are provisioned from `infrastructure/grafana/`; edit the JSON files, not the UI (`allowUiUpdates: false`).
 
 ## Metrics
 
-All metrics are registered in `backend/internal/infrastructure/metrics`; workers record them through a nil-safe `*metrics.WorkerMetrics` that `worker.AttachMetrics` hands to each worker, so tests and tools can run workers without metrics.
+All metrics are registered in `backend/internal/infrastructure/metrics`; the support socket handler through `*metrics.SocketMetrics`, workers record theirs through a nil-safe `*metrics.WorkerMetrics` that `worker.AttachMetrics` hands to each worker, so tests and tools can run workers without metrics.
 
 ### Workers (`worker` process)
 
@@ -57,6 +57,17 @@ The label is `task`, not `job`: `job` is Prometheus's own scrape label and a cla
 
 `http_requests_total{method,route,status}`, `http_request_duration_seconds{method,route}`, `http_requests_in_flight`. `route` is the mux pattern (`/v1/consultations/bookings/{id}`), never the raw path, so the label set stays small; unknown paths all land in `/`. Answers the mux itself gives (405) do not reach the middleware and are not counted.
 
+### Support chat sockets (`api` process)
+
+| Metric | Type | Labels | Meaning |
+| --- | --- | --- | --- |
+| `support_ws_connections` | gauge | `audience` | open sockets: `user`, `staff` |
+| `support_ws_commands_total` | counter | `audience`, `type`, `result` | commands from clients: `message`, `read`, `other`; `ok` or `error` |
+| `support_ws_disconnects_total` | counter | `audience`, `reason` | how a socket ended: `client`, `unauthorized`, `protocol`, `unavailable`, `too_many_connections`, `slow`, `ping_timeout`, `shutdown`, `internal` |
+| `support_ws_publish_failures_total` | counter | — | events saved but not published to Redis, so not delivered live |
+
+A connection refused before its first `auth` passes is not counted here; it shows in the API log. Dashboard *Support chat*; alerts `SupportDeliveryFailing`, `SupportSocketsDropped`, `SupportCommandErrors`, `SupportUnreadStale`.
+
 ### Resources (both processes, free)
 
 `go_*` (heap, goroutines, GC, `go_gc_gomemlimit_bytes`), `process_*` (resident memory, CPU, descriptors), the database pool `db_*` (saturation is measured against `db_max_connections`) and the Redis pool `redis_pool_*`; containers from cAdvisor (`container_*`, memory, CPU, throttling, OOM kills).
@@ -75,7 +86,7 @@ With several replicas Prometheus adds `instance`; use `sum by (worker)` for rate
 
 ## Alert rules
 
-`infrastructure/prometheus/rules/learnflow.yml`: a process down, busy workers, a growing queue, a lagging outbox, late reminders, a growing or stale dead-letter queue, a worker panic, a stale scheduled task, memory near the limits, a saturated database pool, **Redis pool timeouts**, failing metric collection, API 5xx ratio and latency. Dashboards and rules may use only metrics the code exports; `TestDashboardsUseOnlyExportedMetrics` and `TestAlertRulesUseOnlyExportedMetrics` enforce it.
+`infrastructure/prometheus/rules/learnflow.yml`: a process down, busy workers, a growing queue, a lagging outbox, late reminders, a growing or stale dead-letter queue, a worker panic, a stale scheduled task, memory near the limits, a saturated database pool, **Redis pool timeouts**, failing metric collection, API 5xx ratio and latency, support chat delivery, dropped sockets, command errors and a stale unread-email job. Dashboards and rules may use only metrics the code exports; `TestDashboardsUseOnlyExportedMetrics` and `TestAlertRulesUseOnlyExportedMetrics` enforce it.
 
 ## Alert delivery
 

@@ -64,6 +64,8 @@ type App struct {
 	Redis  *redis.Instance
 	// Metrics records the HTTP request metrics; nil (tests) records nothing.
 	Metrics *metrics.HTTPMetrics
+	// SocketMetrics records the support chat socket metrics; nil records nothing.
+	SocketMetrics *metrics.SocketMetrics
 }
 
 // noCopy prevents App from being copied after first use.

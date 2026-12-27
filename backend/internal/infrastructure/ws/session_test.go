@@ -434,3 +434,30 @@ func TestSessionRecheckOfAReplacedToken(t *testing.T) {
 		})
 	})
 }
+
+func TestCloseReason(t *testing.T) {
+	Convey("Given the ways a connection is ended", t, func() {
+		for _, tc := range []struct {
+			code websocket.StatusCode
+			text string
+			want string
+		}{
+			{websocket.StatusPolicyViolation, "unauthorized", ReasonUnauthorized},
+			{websocket.StatusPolicyViolation, "auth expected", ReasonProtocol},
+			{websocket.StatusUnsupportedData, "invalid JSON", ReasonProtocol},
+			{websocket.StatusTryAgainLater, "try again later", ReasonUnavailable},
+			{websocket.StatusGoingAway, "server shutting down", ReasonShutdown},
+			{websocket.StatusInternalError, "internal error", ReasonInternal},
+		} {
+			So(reasonOf(tc.code, tc.text), ShouldEqual, tc.want)
+		}
+
+		Convey("The first reason wins and without one the client left", func() {
+			s := &Session{}
+			So(s.CloseReason(), ShouldEqual, ReasonClient)
+			s.setReason(ReasonSlow)
+			s.setReason(ReasonProtocol)
+			So(s.CloseReason(), ShouldEqual, ReasonSlow)
+		})
+	})
+}

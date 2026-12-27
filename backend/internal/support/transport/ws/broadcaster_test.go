@@ -2,9 +2,12 @@ package supportws_test
 
 import (
 	"context"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"net/http"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 
 	"learnflow_backend/internal/infrastructure/ws"
 	"learnflow_backend/internal/shared/testutil"
@@ -32,7 +35,7 @@ func TestBroadcasterReachesTheOtherSide(t *testing.T) {
 		So(exchange(ctx, t, staff, "message", `{"body":"x","chat_id":"`+chatID+`"}`).Type, ShouldEqual, "message")
 
 		Convey("Each kind of event arrives with its data on both sides", func() {
-			broadcaster := supportws.NewBroadcaster(hub)
+			broadcaster := supportws.NewBroadcaster(&hubRelay{hub: hub}, testutil.NewTestLogger(), nil)
 			for _, event := range []supportdomain.Event{
 				{Type: supportdomain.EventMessage, Message: &supportdomain.Message{ID: msgID}},
 				{Type: supportdomain.EventRead, Read: &supportdomain.ReadReceipt{ChatID: chatID}},
@@ -49,5 +52,32 @@ func TestBroadcasterReachesTheOtherSide(t *testing.T) {
 				So(toStaff, ShouldResemble, toUser)
 			}
 		})
+	})
+}
+
+// hubRelay delivers straight to one hub, as a single replica would after the bus round trip.
+type hubRelay struct {
+	hub *ws.Hub
+	err error
+}
+
+func (r *hubRelay) Publish(_ context.Context, userID string, msg ws.ServerMessage, except string) error {
+	if r.err == nil {
+		r.hub.Broadcast(userID, msg, except)
+	}
+	return r.err
+}
+
+func TestBroadcasterPublishFailure(t *testing.T) {
+	Convey("Given an unreachable bus, broadcasting is logged and counted", t, func() {
+		relay := &hubRelay{err: testutil.ErrRedisUnavailable}
+		reg := prometheus.NewRegistry()
+		broadcaster := supportws.NewBroadcaster(relay, testutil.NewTestLogger(), metrics.NewSocketMetrics(reg))
+
+		broadcaster.Broadcast(context.Background(), supportdomain.Event{Type: supportdomain.EventStatus})
+
+		failures, ok := testutil.MetricValue(t, reg, "support_ws_publish_failures_total", nil)
+		So(ok, ShouldBeTrue)
+		So(failures, ShouldEqual, 1)
 	})
 }

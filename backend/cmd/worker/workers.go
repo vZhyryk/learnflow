@@ -21,6 +21,7 @@ const (
 	cleanUpPollInterval    = 24 * time.Hour
 	slotGenerationInterval = 24 * time.Hour
 	bookingExpiryInterval  = time.Hour
+	supportUnreadInterval  = 5 * time.Minute
 )
 
 // workerDeps are the shared dependencies every worker is built from.
@@ -60,6 +61,7 @@ func buildWorkers(d workerDeps) []worker.Worker {
 		worker.NewExpireBookingsWorker(log, bookingExpiryInterval, d.consultationSvc),
 		worker.NewFailedJobDigestWorker(log, env.GetDurationEnv("FAILED_JOB_DIGEST_INTERVAL", 3*time.Hour), d.alerter),
 		worker.NewFailedJobBurstWorker(log, d.alerter),
+		worker.NewSupportUnreadWorker(d.db, log, supportUnreadInterval),
 	}
 	workers = append(workers, worker.NewEmailWorkers(worker.EmailDeps{QueryRunner: d.db, Redis: d.redis.Raw(), Logger: log, Mailer: d.app.Mailer, BaseURL: d.baseURL})...)
 

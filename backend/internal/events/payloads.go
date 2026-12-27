@@ -477,3 +477,39 @@ func (p BookingCancelPayload) RequiredFields() []Field {
 		{Name: "Duration", IsValid: func() bool { return p.Duration != "" }},
 	}
 }
+
+// SupportUnreadPayload tells one recipient about messages of a support chat left unread. MessageID is the oldest
+// of the batch, so a later batch of the same chat is a new email.
+type SupportUnreadPayload struct {
+	RecipientID string `json:"recipient_id"`
+	ChatID      string `json:"chat_id"`
+	MessageID   string `json:"message_id"`
+	Name        string `json:"name"`
+	Email       string `json:"email"`
+	Count       int    `json:"count"`
+}
+
+// GetIdempotencyKey returns the fields that identify a unique batch for a recipient.
+func (p SupportUnreadPayload) GetIdempotencyKey() []string {
+	return []string{p.ChatID, p.MessageID, p.RecipientID}
+}
+
+// GetEmail returns the recipient's address.
+func (p SupportUnreadPayload) GetEmail() string { return p.Email }
+
+// NotificationData is what the notification row keeps of the payload.
+func (p SupportUnreadPayload) NotificationData() map[string]any {
+	return map[string]any{"chat_id": p.ChatID, "message_id": p.MessageID}
+}
+
+// RequiredFields lists the fields the worker validates before sending.
+func (p SupportUnreadPayload) RequiredFields() []Field {
+	return []Field{
+		{Name: "RecipientID", IsValid: func() bool { return p.RecipientID != "" }},
+		{Name: "ChatID", IsValid: func() bool { return p.ChatID != "" }},
+		{Name: "MessageID", IsValid: func() bool { return p.MessageID != "" }},
+		{Name: "Name", IsValid: func() bool { return p.Name != "" }},
+		{Name: "Email", IsValid: func() bool { return p.Email != "" }},
+		{Name: "Count", IsValid: func() bool { return p.Count > 0 }},
+	}
+}

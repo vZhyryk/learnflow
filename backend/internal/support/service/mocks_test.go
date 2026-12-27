@@ -2,6 +2,7 @@ package supportservice
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	auditdomain "learnflow_backend/internal/audit/domain"
@@ -83,9 +84,14 @@ func newTestService(repo *mockRepo, actions *[]*auditdomain.AdminAction) *Servic
 	return s
 }
 
-// mockBroadcaster records what was broadcast.
-type mockBroadcaster struct{ events []supportdomain.Event }
+// mockBroadcaster records what was broadcast; the parallel tests call it from several goroutines.
+type mockBroadcaster struct {
+	mu     sync.Mutex
+	events []supportdomain.Event
+}
 
 func (m *mockBroadcaster) Broadcast(_ context.Context, event supportdomain.Event) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.events = append(m.events, event)
 }

@@ -46,13 +46,14 @@ func main() {
 	defer cancel()
 
 	application := &app.App{
-		Config:  appConfig,
-		Logger:  jsonLogger,
-		DB:      dbInstance,
-		Ctx:     ctx,
-		Cancel:  cancel,
-		Redis:   redisClient,
-		Metrics: metrics.NewHTTPMetrics(prometheus.DefaultRegisterer),
+		Config:        appConfig,
+		Logger:        jsonLogger,
+		DB:            dbInstance,
+		Ctx:           ctx,
+		Cancel:        cancel,
+		Redis:         redisClient,
+		Metrics:       metrics.NewHTTPMetrics(prometheus.DefaultRegisterer),
+		SocketMetrics: metrics.NewSocketMetrics(prometheus.DefaultRegisterer),
 	}
 
 	r, err := router.NewRouter(application)

@@ -75,7 +75,9 @@ type RouteHandler struct {
 	Router http.Handler
 	App    *app.App
 	// Hub holds the open sockets; the server closes them on shutdown.
-	Hub   *ws.Hub
+	Hub *ws.Hub
+	// Relay links Hub with the other replicas; the server runs it.
+	Relay *ws.Relay
 	token *tokens.Tokens
 }
 
@@ -202,8 +204,9 @@ func (route *RouteHandler) registerUserDataRoutes(router *http.ServeMux, authCha
 // registerSupportRoutes wires the support chat: userChain for the signed-in user, adminChain for admins and subadmins.
 func (route *RouteHandler) registerSupportRoutes(router *http.ServeMux, adminAction *auditrepository.Audit, transactor *db.PgxTransactor, userChain, adminChain, userSocketChain, staffSocketChain alice.Chain) {
 	route.Hub = ws.NewHub()
-	svc := supportservice.New(supportrepository.NewRepository(route.App.DB), adminAction, transactor, supportws.NewBroadcaster(route.Hub), route.App.Config.SupportReopenWindow)
-	support.RegisterSupportRoutes(router, svc, route.Hub, userChain, adminChain, userSocketChain, staffSocketChain, route.App.Logger)
+	route.Relay = ws.NewRelay(route.Hub, route.App.Redis, route.App.Logger)
+	svc := supportservice.New(supportrepository.NewRepository(route.App.DB), adminAction, transactor, supportws.NewBroadcaster(route.Relay, route.App.Logger, route.App.SocketMetrics), route.App.Config.SupportReopenWindow)
+	support.RegisterSupportRoutes(router, svc, route.Hub, userChain, adminChain, userSocketChain, staffSocketChain, route.App.Logger, route.App.SocketMetrics)
 }
 
 // registerProgressRoutes wires the progress module: userChain for the signed-in user, adminChain for admins and subadmins.

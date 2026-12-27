@@ -2,6 +2,7 @@ package ws
 
 import (
 	"context"
+	"crypto/rand"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ type clientKey struct{}
 
 // Client is the writing side of a session: a bounded queue drained by its own goroutine.
 type Client struct {
+	id      string
 	session *Session
 	queue   chan ServerMessage
 	once    sync.Once
@@ -25,10 +27,18 @@ type Client struct {
 
 // NewClient starts the writer, which stops when ctx is done.
 func NewClient(ctx context.Context, session *Session) *Client {
-	c := &Client{session: session, queue: make(chan ServerMessage, queueSize)}
+	c := &Client{id: rand.Text(), session: session, queue: make(chan ServerMessage, queueSize)}
 	go c.write(ctx)
 
 	return c
+}
+
+// ID identifies the connection across replicas; empty for a nil client.
+func (c *Client) ID() string {
+	if c == nil {
+		return ""
+	}
+	return c.id
 }
 
 // WithClient marks ctx with the client that caused the work, so a broadcast can skip it.
@@ -58,6 +68,7 @@ func (c *Client) Send(msg ServerMessage) {
 func (c *Client) drop() {
 	defer c.session.recoverPanic("ws.drop")
 
+	c.session.setReason(ReasonSlow)
 	CloseNow(c.session.Conn, c.session.lg, c.session.r)
 }
 

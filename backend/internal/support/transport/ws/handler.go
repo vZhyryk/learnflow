@@ -11,6 +11,7 @@ import (
 
 	"learnflow_backend/internal/infrastructure/helpers"
 	"learnflow_backend/internal/infrastructure/logger"
+	"learnflow_backend/internal/infrastructure/metrics"
 	"learnflow_backend/internal/infrastructure/ws"
 	appcontext "learnflow_backend/internal/shared/context"
 	"learnflow_backend/internal/shared/validator"
@@ -56,11 +57,25 @@ type Handler struct {
 	hub        *ws.Hub
 	jsonLogger *logger.Logger
 	limits     *limits
+	metrics    *metrics.SocketMetrics
 }
 
 // NewHandler returns a socket handler over svc.
 func NewHandler(svc supportdomain.SocketService, hub *ws.Hub, jsonLogger *logger.Logger) *Handler {
 	return &Handler{svc: svc, hub: hub, jsonLogger: jsonLogger, limits: newLimits()}
+}
+
+// WithMetrics makes the handler record socket metrics.
+func (h *Handler) WithMetrics(m *metrics.SocketMetrics) *Handler {
+	h.metrics = m
+	return h
+}
+
+func audience(staff bool) string {
+	if staff {
+		return "staff"
+	}
+	return "user"
 }
 
 // RegisterRoutes mounts the sockets; each chain must put an authenticated ws.Session into the context.
@@ -82,6 +97,7 @@ func (h *Handler) serve(staff bool) http.HandlerFunc {
 
 		userID := session.User.ID
 		if !h.limits.connect(userID) {
+			h.metrics.Disconnected(audience(staff), "too_many_connections")
 			ws.Close(session.Conn, h.jsonLogger, r, websocket.StatusTryAgainLater, "too many connections")
 			return
 		}
@@ -90,6 +106,8 @@ func (h *Handler) serve(staff bool) http.HandlerFunc {
 		client := ws.NewClient(r.Context(), session)
 		unregister := h.hub.Register(client, userID, staff)
 		defer unregister()
+		closed := h.metrics.Connected(audience(staff))
+		defer func() { closed(session.CloseReason()) }()
 
 		h.readLoop(r.WithContext(ws.WithClient(r.Context(), client)), session, client, supportdomain.Actor{ID: userID, Staff: staff})
 	}
@@ -115,6 +133,7 @@ func (h *Handler) answer(r *http.Request, client *ws.Client, actor supportdomain
 
 	reply := ws.ServerMessage{Type: msg.Type, RequestID: msg.RequestID}
 	data, err := h.run(ctx, actor, msg)
+	h.metrics.Command(audience(actor.Staff), commandKind(msg.Type), err == nil)
 	if err != nil {
 		reply.Type, reply.Error = typeError, h.errorText(r, err)
 	} else {
@@ -122,6 +141,14 @@ func (h *Handler) answer(r *http.Request, client *ws.Client, actor supportdomain
 	}
 
 	client.Send(reply)
+}
+
+// commandKind keeps the metric label bounded: a client may send any type.
+func commandKind(kind string) string {
+	if kind == typeMessage || kind == typeRead {
+		return kind
+	}
+	return "other"
 }
 
 func (h *Handler) run(ctx context.Context, actor supportdomain.Actor, msg ws.ClientMessage) (any, error) {

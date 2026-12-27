@@ -125,6 +125,8 @@ func TestSupportSocketFlow_Integration(t *testing.T) {
 		defer server.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
+		go route.Relay.Run(ctx)
+		<-route.Relay.Ready()
 
 		open := func(path, userID string, role authdomain.UserRole) *chatSide {
 			token, err := signer.GenerateAccessToken(&authdomain.User{ID: userID, Role: role}, time.Minute)
