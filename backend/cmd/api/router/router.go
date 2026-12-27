@@ -44,6 +44,7 @@ import (
 	"learnflow_backend/internal/events"
 	"learnflow_backend/internal/infrastructure/db"
 	"learnflow_backend/internal/infrastructure/helpers"
+	"learnflow_backend/internal/infrastructure/ws"
 	"learnflow_backend/internal/notes"
 	notesrepository "learnflow_backend/internal/notes/repository"
 	notesservice "learnflow_backend/internal/notes/service"
@@ -58,6 +59,10 @@ import (
 	reviewservice "learnflow_backend/internal/review/service"
 	appcontext "learnflow_backend/internal/shared/context"
 	"learnflow_backend/internal/shared/tokens"
+	"learnflow_backend/internal/support"
+	supportrepository "learnflow_backend/internal/support/repository"
+	supportservice "learnflow_backend/internal/support/service"
+	supportws "learnflow_backend/internal/support/transport/ws"
 	"learnflow_backend/internal/users"
 	usersrepository "learnflow_backend/internal/users/repository"
 	usersservice "learnflow_backend/internal/users/service"
@@ -69,7 +74,9 @@ import (
 type RouteHandler struct {
 	Router http.Handler
 	App    *app.App
-	token  *tokens.Tokens
+	// Hub holds the open sockets; the server closes them on shutdown.
+	Hub   *ws.Hub
+	token *tokens.Tokens
 }
 
 // NewRouter registers all routes and returns a RouteHandler ready to serve.
@@ -88,7 +95,7 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 	outbox := events.NewOutboxWriter(a.DB)
 
 	chains := route.buildChains()
-	adminStaticWithAuth := chains.StaticWithAuth.Append(route.RequireRole(authdomain.RoleAdmin, authdomain.RoleSubAdmin))
+	adminStaticWithAuth := chains.StaticWithAuth.Append(route.RequireRole(staffRoles...))
 	onlyAdminStaticWithAuth := chains.StaticWithAuth.Append(route.RequireRole(authdomain.RoleAdmin))
 
 	// Auth Routes
@@ -132,6 +139,8 @@ func NewRouter(a *app.App) (*RouteHandler, error) {
 	notes.RegisterNotesRoutes(router, notesSvc, chains.StaticWithAuth, a.Logger)
 
 	route.registerUserDataRoutes(router, chains.StaticWithAuth, activityRepo)
+
+	route.registerSupportRoutes(router, adminAction, transactor, chains.StaticWithAuth, adminStaticWithAuth, chains.Socket, chains.StaffSocket)
 
 	progressSvc := route.registerProgressRoutes(router, contentRepo, accessChecker, activityRepo, transactor, chains.StaticWithAuth, adminStaticWithAuth)
 
@@ -188,6 +197,13 @@ func (route *RouteHandler) registerUserDataRoutes(router *http.ServeMux, authCha
 
 	notificationsSvc := notificationsservice.New(notificationsrepository.NewRepository(route.App.DB))
 	notifications.RegisterNotificationsRoutes(router, notificationsSvc, authChain, route.App.Logger)
+}
+
+// registerSupportRoutes wires the support chat: userChain for the signed-in user, adminChain for admins and subadmins.
+func (route *RouteHandler) registerSupportRoutes(router *http.ServeMux, adminAction *auditrepository.Audit, transactor *db.PgxTransactor, userChain, adminChain, userSocketChain, staffSocketChain alice.Chain) {
+	route.Hub = ws.NewHub()
+	svc := supportservice.New(supportrepository.NewRepository(route.App.DB), adminAction, transactor, supportws.NewBroadcaster(route.Hub), route.App.Config.SupportReopenWindow)
+	support.RegisterSupportRoutes(router, svc, route.Hub, userChain, adminChain, userSocketChain, staffSocketChain, route.App.Logger)
 }
 
 // registerProgressRoutes wires the progress module: userChain for the signed-in user, adminChain for admins and subadmins.
@@ -332,6 +348,8 @@ func (route *RouteHandler) buildChains() authhttp.AuthRouteChains {
 		PassReset:      route.SetChain(resetPerIP, resetPerEmail),
 		EmailVerify:    route.SetChain(emailVerify),
 		StaticWithAuth: route.SetChain(static).Append(route.AuthenticateUser),
+		Socket:         route.SetSocketChain(static).Append(route.AuthenticateUserSocket),
+		StaffSocket:    route.SetSocketChain(static).Append(route.AuthenticateStaffSocket),
 	}
 }
 
@@ -366,4 +384,10 @@ func (route *RouteHandler) SetChain(limiters ...alice.Constructor) alice.Chain {
 		Append(route.EnableCORS, route.RejectNULBytes).
 		Append(limiters...).
 		Append(route.Timeout, route.SetSecurityHeaders)
+}
+
+// SetSocketChain is SetChain without what a hijacked connection cannot use: CORS, timeout, headers and metrics.
+func (route *RouteHandler) SetSocketChain(limiters ...alice.Constructor) alice.Chain {
+	return alice.New(route.SetIPAddress, route.SetRequestID, route.RequestLogger, route.RecoverPanic).
+		Append(limiters...)
 }

@@ -84,7 +84,7 @@ func TestAdminActionFilterValidate(t *testing.T) {
 		for _, action := range []AdminActionType{
 			ActionAssignSubadmin, ActionRevokeSubadmin, ActionDeleteUser, ActionRestoreUser, ActionBlockUser, ActionUnblockUser,
 			ActionConfirmBooking, ActionCancelBooking, ActionGrantItemAccess, ActionIssueRefund, ActionRecordExpense,
-			ActionRescheduleBooking, ActionCloseSupportChat, ActionCreateGiftCoupon, ActionRevokeGiftCoupon,
+			ActionRescheduleBooking, ActionCloseSupportChat, ActionReopenSupportChat, ActionCreateGiftCoupon, ActionRevokeGiftCoupon,
 			ActionPublishItem, ActionDeleteItem, ActionArchiveItem, ActionCreateItem, ActionUpdateItem, ActionApproveItem,
 		} {
 			filter := AdminActionFilter{ActionType: action}

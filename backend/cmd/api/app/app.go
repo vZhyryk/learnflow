@@ -27,6 +27,8 @@ type Config struct {
 
 	TrustedProxies []net.IPNet // TRUSTED_PROXIES
 
+	SupportReopenWindow time.Duration // SUPPORT_REOPEN_WINDOW
+
 	Limiter struct {
 		Rps     float64 // -limiter-rps flag, falls back to LIMITER_RPS
 		Burst   int     // -limiter-burst flag, falls back to LIMITER_BURST

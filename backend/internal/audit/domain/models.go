@@ -28,6 +28,7 @@ const (
 	ActionRecordExpense     AdminActionType = "record_expense"
 	ActionRescheduleBooking AdminActionType = "reschedule_booking"
 	ActionCloseSupportChat  AdminActionType = "close_support_chat"
+	ActionReopenSupportChat AdminActionType = "reopen_support_chat"
 	ActionCreateGiftCoupon  AdminActionType = "create_gift_coupon"
 	ActionRevokeGiftCoupon  AdminActionType = "revoke_gift_coupon"
 	ActionPublishItem       AdminActionType = "publish_item"
@@ -72,6 +73,7 @@ var adminActionTypes = map[AdminActionType]struct{}{
 	ActionRecordExpense:     {},
 	ActionRescheduleBooking: {},
 	ActionCloseSupportChat:  {},
+	ActionReopenSupportChat: {},
 	ActionCreateGiftCoupon:  {},
 	ActionRevokeGiftCoupon:  {},
 	ActionPublishItem:       {},

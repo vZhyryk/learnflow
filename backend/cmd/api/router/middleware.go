@@ -2,18 +2,25 @@ package router
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	authdomain "learnflow_backend/internal/auth/domain"
 	"learnflow_backend/internal/infrastructure/helpers"
+	"learnflow_backend/internal/infrastructure/ws"
 	appcontext "learnflow_backend/internal/shared/context"
 	"learnflow_backend/internal/shared/rediskeys"
+	"maps"
 	"net"
 	"net/http"
 	"runtime/debug"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/coder/websocket"
 )
+
+const blocklistKeys = rediskeys.UserBlockedPrefix + "|" + rediskeys.JTIBlockedPrefix + "|" + rediskeys.TokensRevokedBeforePrefix
 
 // RecoverPanic recovers from panics, logs the error, and returns a 500 response.
 // It must run after SetIPAddress and SetRequestID so the log entry can carry both.
@@ -214,34 +221,89 @@ func (route *RouteHandler) AuthenticateUser(next http.Handler) http.Handler {
 			return
 		}
 
-		tokenStr := parts[1]
-		claims, err := route.token.ValidateToken(tokenStr)
-		if err != nil {
+		id, blocked, err := route.VerifyToken(r.Context(), parts[1])
+		if errors.Is(err, authdomain.ErrInvalidToken) {
 			helpers.LogRespondError(route.App.Logger, r, "auth_invalid_token_response_write", authProps, func() error {
 				return helpers.InvalidCredentialsResponse(w)
 			})
 			return
 		}
 
-		jti := claims.ID
-		answered := route.authUserRedis(w, r, map[string]any{"user_id": claims.Subject, "jti": jti}, func() (bool, string, error) {
-			exists, blockErr := route.App.Redis.IsBlocked(r.Context(), claims.Subject, jti, claims.IssuedAt.Time)
-			return exists, rediskeys.UserBlockedPrefix + "|" + rediskeys.JTIBlockedPrefix + "|" + rediskeys.TokensRevokedBeforePrefix, blockErr
-		})
+		answered := route.authUserRedis(w, r, map[string]any{"user_id": id.User.ID, "jti": id.JTI},
+			func() (bool, string, error) { return blocked, blocklistKeys, err })
 		if answered {
 			return
 		}
 
-		user := &authdomain.User{
-			ID:   claims.Subject,
-			Role: authdomain.UserRole(claims.Role),
+		ctx := r.Context()
+		ctx = appcontext.WithUser(ctx, id.User)
+		ctx = appcontext.WithJTI(ctx, id.JTI)
+		ctx = appcontext.WithAccessTokenExpiresAt(ctx, id.ExpiresAt)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// AuthenticateUserSocket upgrades the request and puts an authenticated ws.Session into the context.
+func (route *RouteHandler) AuthenticateUserSocket(next http.Handler) http.Handler {
+	return route.authenticateSocket(route.VerifyToken, next)
+}
+
+// AuthenticateStaffSocket is AuthenticateUserSocket for admins and subadmins whose role is not revoked.
+func (route *RouteHandler) AuthenticateStaffSocket(next http.Handler) http.Handler {
+	return route.authenticateSocket(route.verifyStaffToken, next)
+}
+
+// socketOptions lets the CORS trusted origins open a socket besides the API's own host.
+func (route *RouteHandler) socketOptions() *websocket.AcceptOptions {
+	return &websocket.AcceptOptions{OriginPatterns: slices.Collect(maps.Keys(route.App.Config.Cors.TrustedOrigins))}
+}
+
+// verifyStaffToken reports a non-staff or revoked role as blocked, so the connection closes as unauthorized.
+func (route *RouteHandler) verifyStaffToken(ctx context.Context, token string) (authdomain.Identity, bool, error) {
+	id, blocked, err := route.VerifyToken(ctx, token)
+	if err != nil || blocked {
+		return id, blocked, err
+	}
+	revoked, err := route.checkRole(ctx, id.User, staffRoles)
+	if errors.Is(err, errRoleForbidden) {
+		return id, true, nil
+	}
+
+	return id, revoked, err
+}
+
+func (route *RouteHandler) authenticateSocket(verify ws.VerifyFunc, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, route.socketOptions())
+		if err != nil {
+			route.App.Logger.Error(fmt.Errorf("auth_socket_accept_failed: %w", err), map[string]any{
+				"method":     r.Method,
+				"path":       r.URL.Path,
+				"ip":         appcontext.IPAddressFromContext(r.Context()),
+				"request_id": appcontext.RequestIDFromContext(r.Context()),
+				"err":        err,
+			})
+			return
+		}
+		defer ws.CloseNow(conn, route.App.Logger, r)
+
+		// Cancelling stops the session's token recheck when the handler returns.
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+
+		session, err := ws.Authenticate(ctx, conn, route.App.Logger, r, verify)
+		if err != nil {
+			if !errors.Is(err, ws.ErrClient) {
+				route.App.Logger.Error(err, map[string]any{
+					"path":       r.URL.Path,
+					"ip":         appcontext.IPAddressFromContext(ctx),
+					"request_id": appcontext.RequestIDFromContext(ctx),
+				})
+			}
+			return
 		}
 
-		ctx := r.Context()
-		ctx = appcontext.WithUser(ctx, user)
-		ctx = appcontext.WithJTI(ctx, jti)
-		ctx = appcontext.WithAccessTokenExpiresAt(ctx, claims.ExpiresAt.Time)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r.WithContext(ws.WithSession(ctx, session)))
 	})
 }
 
@@ -368,9 +430,25 @@ func (route *RouteHandler) RequireRole(allowed ...authdomain.UserRole) func(http
 	}
 }
 
+// staffRoles are the roles of the admin routes and the staff socket.
+var staffRoles = []authdomain.UserRole{authdomain.RoleAdmin, authdomain.RoleSubAdmin}
+
+var errRoleForbidden = errors.New("role is not allowed")
+
+// checkRole is the role rule shared by REST and sockets: errRoleForbidden for a role outside allowed, otherwise
+// whether the role has been revoked.
+func (route *RouteHandler) checkRole(ctx context.Context, user *authdomain.User, allowed []authdomain.UserRole) (revoked bool, err error) {
+	if !slices.Contains(allowed, user.Role) {
+		return false, errRoleForbidden
+	}
+
+	return route.App.Redis.IsUserRoleRevoked(ctx, user.ID)
+}
+
 // roleAllowed reports whether the user's role is allowed and not revoked; otherwise it has already answered the request.
 func (route *RouteHandler) roleAllowed(w http.ResponseWriter, r *http.Request, user *authdomain.User, allowed []authdomain.UserRole) bool {
-	if !slices.Contains(allowed, user.Role) {
+	revoked, err := route.checkRole(r.Context(), user, allowed)
+	if errors.Is(err, errRoleForbidden) {
 		helpers.LogRespondError(route.App.Logger, r, "require_role_forbidden", map[string]any{"user_id": user.ID, "role": user.Role}, func() error {
 			return helpers.ForbiddenResponse(w, helpers.Envelope{"error": "forbidden", "code": "forbidden"})
 		})
@@ -378,10 +456,8 @@ func (route *RouteHandler) roleAllowed(w http.ResponseWriter, r *http.Request, u
 		return false
 	}
 
-	answered := route.authUserRedis(w, r, map[string]any{"user_id": user.ID}, func() (bool, string, error) {
-		exists, redisErr := route.App.Redis.IsUserRoleRevoked(r.Context(), user.ID)
-		return exists, rediskeys.UserRoleRevokedPrefix, redisErr
-	})
+	answered := route.authUserRedis(w, r, map[string]any{"user_id": user.ID},
+		func() (bool, string, error) { return revoked, rediskeys.UserRoleRevokedPrefix, err })
 
 	return !answered
 }
@@ -397,4 +473,21 @@ func (route *RouteHandler) RejectNULBytes(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// VerifyToken checks the signature and the blocklist and answers nobody, so REST and sockets share it.
+func (route *RouteHandler) VerifyToken(ctx context.Context, token string) (id authdomain.Identity, blocked bool, err error) {
+	claims, err := route.token.ValidateToken(token)
+	if err != nil {
+		return authdomain.Identity{}, false, authdomain.ErrInvalidToken
+	}
+
+	id = authdomain.Identity{
+		User:      &authdomain.User{ID: claims.Subject, Role: authdomain.UserRole(claims.Role)},
+		JTI:       claims.ID,
+		ExpiresAt: claims.ExpiresAt.Time,
+	}
+	blocked, err = route.App.Redis.IsBlocked(ctx, claims.Subject, claims.ID, claims.IssuedAt.Time)
+
+	return id, blocked, err
 }
